@@ -1,0 +1,130 @@
+import "@/config/config"
+import "@/filesystem/drivers/localDriver"
+import "@/filesystem/drivers/s3Driver"
+
+// File storage, as Laravel's Storage: files kept by path on a disk.
+// FILESYSTEM_DISK picks the default disk:
+//
+//     local   under storage/app on this machine
+//     s3      an S3 bucket: AWS_BUCKET, AWS_DEFAULT_REGION,
+//             AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and AWS_ENDPOINT for
+//             MinIO, R2 or Spaces
+//
+//     storage.put("avatars/" + user.id + ".png", image)
+//     let text: string = storage.get("reports/today.csv")
+//     storage.disk("s3").put("backups/db.sql", dump)
+
+struct Disk {
+    driver: string
+    root: string
+    bucket: s3Driver.Bucket
+
+    fn put(path: string, contents: string, contentType: string = ""): bool {
+        if (driver == "s3") {
+            return s3Driver.put(bucket, path, contents, contentType)
+        }
+
+        return localDriver.put(root + "/" + path, contents)
+    }
+
+    // get is a file's contents, or "" when there is none.
+    fn get(path: string): string {
+        if (driver == "s3") {
+            let r: s3Driver.Reply = s3Driver.get(bucket, path)
+            if (r.status != 200) {
+                return ""
+            }
+
+            return r.body
+        }
+
+        if (!localDriver.exists(root + "/" + path)) {
+            return ""
+        }
+
+        return localDriver.get(root + "/" + path)
+    }
+
+    fn exists(path: string): bool {
+        if (driver == "s3") {
+            return s3Driver.exists(bucket, path)
+        }
+
+        return localDriver.exists(root + "/" + path)
+    }
+
+    fn missing(path: string): bool {
+        return !exists(path)
+    }
+
+    fn delete(path: string): bool {
+        if (driver == "s3") {
+            return s3Driver.delete(bucket, path)
+        }
+
+        return localDriver.delete(root + "/" + path)
+    }
+
+    // url is where the file is served: under APP_URL/storage for the local
+    // disk, as php artisan storage:link arranges, or the object's address.
+    fn url(path: string): string {
+        if (driver == "s3") {
+            return s3Driver.url(bucket, path)
+        }
+
+        return config.get("app.url", "") + "/storage/" + path
+    }
+
+    // path is where a local file is on this machine.
+    fn path(file: string): string {
+        return root + "/" + file
+    }
+}
+
+// disk is a disk by name: "local", "public" or "s3".
+fn disk(name: string): Disk {
+    let bucket: s3Driver.Bucket = s3Driver.Bucket {
+        name: config.get("filesystems.s3.bucket"),
+        region: config.get("filesystems.s3.region", "us-east-1"),
+        key: config.get("filesystems.s3.key"),
+        secret: config.get("filesystems.s3.secret"),
+        endpoint: config.get("filesystems.s3.endpoint")
+    }
+    if (name == "s3") {
+        return Disk { driver: "s3", root: "", bucket: bucket }
+    }
+
+    if (name == "public") {
+        return Disk {
+            driver: "local",
+            root: config.get("filesystems.public.root", "storage/app/public"),
+            bucket: bucket
+        }
+    }
+
+    return Disk { driver: "local", root: config.get("filesystems.local.root", "storage/app"), bucket: bucket }
+}
+
+fn defaultDisk(): Disk {
+    return disk(config.get("filesystems.default", "local"))
+}
+
+fn put(path: string, contents: string): bool {
+    return defaultDisk().put(path, contents)
+}
+
+fn get(path: string): string {
+    return defaultDisk().get(path)
+}
+
+fn exists(path: string): bool {
+    return defaultDisk().exists(path)
+}
+
+fn delete(path: string): bool {
+    return defaultDisk().delete(path)
+}
+
+fn url(path: string): string {
+    return defaultDisk().url(path)
+}

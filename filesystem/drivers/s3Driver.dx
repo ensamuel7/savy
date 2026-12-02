@@ -1,0 +1,156 @@
+import "crypto"
+import "http"
+import "num"
+import "time"
+import "@/support/strings"
+
+// Files in Amazon S3, or a service that speaks its API (MinIO, Cloudflare R2,
+// DigitalOcean Spaces) at an endpoint of its own. Every request is signed with
+// AWS Signature Version 4.
+
+struct Bucket {
+    name: string
+    region: string
+    key: string
+    secret: string
+    endpoint: string
+}
+
+struct Reply {
+    status: int
+    body: string
+    headers: string
+}
+
+fn put(b: Bucket, path: string, contents: string, contentType: string): bool {
+    return request(b, "PUT", path, contents, contentType).status == 200
+}
+
+fn get(b: Bucket, path: string): Reply {
+    return request(b, "GET", path, "", "")
+}
+
+fn exists(b: Bucket, path: string): bool {
+    return request(b, "HEAD", path, "", "").status == 200
+}
+
+fn delete(b: Bucket, path: string): bool {
+    let status: int = request(b, "DELETE", path, "", "").status
+    return status == 204 || status == 200
+}
+
+// url is the object's address: public when the bucket allows it.
+fn url(b: Bucket, path: string): string {
+    return base(b) + "/" + encodePath(path)
+}
+
+// request sends one signed request.
+fn request(b: Bucket, method: string, path: string, body: string, contentType: string): Reply {
+    let now: long = time.unixNow()
+    let amzDate: string = time.format(now, "%Y%m%dT%H%M%SZ")
+    let day: string = time.format(now, "%Y%m%d")
+    let target: string = url(b, path)
+    let host: string = hostOf(target)
+    let uri: string = target.substring(target.indexOf(host) + host.len(), target.len())
+    let payloadHash: string = crypto.sha256Hex(body)
+
+    let canonical: string =
+        method +
+        "\n" +
+        uri +
+        "\n\n" +
+        "host:" +
+        host +
+        "\nx-amz-content-sha256:" +
+        payloadHash +
+        "\nx-amz-date:" +
+        amzDate +
+        "\n\nhost;x-amz-content-sha256;x-amz-date\n" +
+        payloadHash
+    let scope: string = day + "/" + b.region + "/s3/aws4_request"
+    let toSign: string = "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + crypto.sha256Hex(canonical)
+
+    let kDate: string = crypto.hmacSha256Hex("AWS4" + b.secret, day)
+    let kRegion: string = crypto.hmacSha256HexKey(kDate, b.region)
+    let kService: string = crypto.hmacSha256HexKey(kRegion, "s3")
+    let kSigning: string = crypto.hmacSha256HexKey(kService, "aws4_request")
+    let signature: string = crypto.hmacSha256HexKey(kSigning, toSign)
+
+    let headers: string[] = [
+        "Authorization: AWS4-HMAC-SHA256 Credential=" +
+        b.key +
+        "/" +
+        scope +
+        ", SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=" +
+        signature,
+        "x-amz-content-sha256: " + payloadHash,
+        "x-amz-date: " + amzDate
+    ]
+    if (!contentType.isEmpty()) {
+        headers.push("Content-Type: " + contentType)
+    }
+
+    let res: http.HttpResponse =
+        http.requestWith(method, target, body, strings.join(headers, "\n"), http.HttpOptions { timeoutMs: 30000 })
+    return Reply { status: res.statusCode, body: res.body, headers: res.headers }
+}
+
+// base is the bucket's address: virtual-hosted on AWS, path-style at an
+// endpoint of the bucket's own.
+fn base(b: Bucket): string {
+    if (!b.endpoint.isEmpty()) {
+        let e: string = b.endpoint
+        if (e.endsWith("/")) {
+            e = e.substring(0, e.len() - 1)
+        }
+
+        return e + "/" + b.name
+    }
+
+    return "https://" + b.name + ".s3." + b.region + ".amazonaws.com"
+}
+
+// encodePath percent-encodes each part of a key, as SigV4's canonical URI
+// needs, leaving the slashes between them.
+fn encodePath(path: string): string {
+    let parts: string[] = []
+    foreach (path.split("/") as part) {
+        parts.push(encodePart(part))
+    }
+
+    return strings.join(parts, "/")
+}
+
+private fn encodePart(s: string): string {
+    let out: StringBuilder = StringBuilder()
+    let hex: string = "0123456789ABCDEF"
+    for (let i: int = 0; i < s.len(); i++) {
+        let c: char = s.charAt(i)
+        let n: int = num.toInt(c)
+        if (
+            (c >= 'a' && c <= 'z') ||
+            (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') ||
+            c == '-' ||
+            c == '_' ||
+            c == '.' ||
+            c == '~'
+        ) {
+            out.append("" + c)
+        } else {
+            out.append("%" + hex.charAt(n / 16) + hex.charAt(n % 16))
+        }
+    }
+
+    return out.toString()
+}
+
+private fn hostOf(target: string): string {
+    let rest: string = target.substring(target.indexOf("://") + 3, target.len())
+    let slash: int = rest.indexOf("/")
+    if (slash < 0) {
+        return rest
+    }
+
+    return rest.substring(0, slash)
+}

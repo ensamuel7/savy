@@ -1,0 +1,47 @@
+import "file"
+
+// Files on this machine, under the disk's root.
+
+fn put(path: string, contents: string): bool {
+    let dir: string = directoryOf(path)
+    if (!dir.isEmpty()) {
+        file.mkdirp(dir)
+    }
+
+    return file.writeAtomic(path, contents, "0644")
+}
+
+fn get(path: string): string {
+    return file.read(path)
+}
+
+fn exists(path: string): bool {
+    return file.exists(path)
+}
+
+fn delete(path: string): bool {
+    return file.remove(path)
+}
+
+fn size(path: string): int {
+    return file.size(path)
+}
+
+fn list(dir: string): string[] {
+    return file.list(dir)
+}
+
+private fn directoryOf(path: string): string {
+    let at: int = -1
+    for (let i: int = 0; i < path.len(); i++) {
+        if (path.charAt(i) == '/') {
+            at = i
+        }
+    }
+
+    if (at <= 0) {
+        return ""
+    }
+
+    return path.substring(0, at)
+}

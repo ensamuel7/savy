@@ -103,6 +103,7 @@ th{color:var(--heading);font-weight:600}
     <a href="#helpers">String helpers</a>
     <a href="#mail">Mail</a>
     <a href="#notifications">Notifications</a>
+    <a href="#storage">File storage</a>
     <a href="#cache">Cache</a>
     <a href="#broadcasting">Broadcasting</a>
     <a href="#queues">Queues</a>
@@ -134,7 +135,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.54 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+  <p>Savy needs dex 0.9.55 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
 cd myapp
 cp .env.example .env
@@ -202,6 +203,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
     <tr><td><code>savy/support/str</code></td><td>Support\Str</td><td>String helpers</td></tr>
     <tr><td><code>savy/mail/mail</code></td><td>Mail</td><td>Messages over SMTP, now or queued</td></tr>
     <tr><td><code>savy/notifications/notify</code></td><td>Notifications</td><td>Mail, database and broadcast notifications</td></tr>
+    <tr><td><code>savy/filesystem/storage</code></td><td>Storage</td><td>Files on the local disk or S3</td></tr>
     <tr><td><code>savy/cache/cache</code></td><td>Cache</td><td>Values by key on the array, database or Redis store</td></tr>
     <tr><td><code>savy/broadcasting/broadcast</code></td><td>Broadcasting</td><td>Events to browsers: Savy's Pusher-protocol server or LiveThing</td></tr>
     <tr><td><code>savy/queue/queue</code></td><td>Queue</td><td>Jobs on the database or Redis, workers, retries</td></tr>
@@ -807,6 +809,28 @@ notify.markAsRead(unread[0].id)
 notify.markAllAsRead(me.id)</code></pre>
   <p>The broadcast channel sends on <code>private-users.&lt;id&gt;</code> as Laravel's <code>BroadcastNotificationCreated</code>, with <code>id</code> and <code>type</code>, so Laravel Echo's own <code>.notification()</code> hears it:</p>
 <pre><code>echo.private("users." + userId).notification((n) =&gt; toast(n.type, n))</code></pre>
+</section>
+
+<section id="storage">
+  <h2>File storage</h2>
+  <p><code>savy/filesystem/storage</code> keeps files by path on a disk, as Laravel's <code>Storage</code>. <code>FILESYSTEM_DISK</code> picks the default:</p>
+  <table>
+    <tr><th>Disk</th><th>Where</th></tr>
+    <tr><td><code>local</code></td><td><code>storage/app</code> on this machine</td></tr>
+    <tr><td><code>public</code></td><td><code>storage/app/public</code>, served under <code>/storage</code></td></tr>
+    <tr><td><code>s3</code></td><td>An S3 bucket, at AWS or at <code>AWS_ENDPOINT</code> for MinIO, Cloudflare R2 or DigitalOcean Spaces. Each request is signed with AWS Signature Version 4.</td></tr>
+  </table>
+<pre><code>import "savy/filesystem/storage"
+
+storage.put("reports/today.csv", csv)
+let text: string = storage.get("reports/today.csv")     // "" when there is none
+storage.exists("reports/today.csv")
+storage.delete("reports/today.csv")
+
+let s3: storage.Disk = storage.disk("s3")
+s3.put("avatars/" + user.id + ".png", image, "image/png")
+let link: string = s3.url("avatars/" + user.id + ".png")</code></pre>
+  <p>Contents are binary-safe: an image goes up whole, on either disk. A local write goes through a temporary file renamed into place, so a reader sees the old file or the new one, never part of either.</p>
 </section>
 
 <section id="cache">

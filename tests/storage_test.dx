@@ -1,0 +1,20 @@
+import "@/config/config"
+import "@/filesystem/storage"
+import "@/filesystem/drivers/s3Driver"
+
+fn main(): void {
+    config.set("filesystems.local.root", "build/storage-test")
+    let d: storage.Disk = storage.disk("local")
+    assert(d.put("a/b/hello.txt", "hi there"))
+    assert(d.exists("a/b/hello.txt") && !d.missing("a/b/hello.txt"))
+    assert(d.get("a/b/hello.txt") == "hi there")
+    assert(d.get("nope.txt") == "")
+    assert(d.delete("a/b/hello.txt"))
+    assert(d.missing("a/b/hello.txt"))
+    assert(storage.put("top.txt", "x") && storage.get("top.txt") == "x")
+
+    let b: s3Driver.Bucket = s3Driver.Bucket { name: "media", region: "eu-west-2", key: "k", secret: "s", endpoint: "" }
+    assert(s3Driver.url(b, "avatars/a b+c.png") == "https://media.s3.eu-west-2.amazonaws.com/avatars/a%20b%2Bc.png")
+    let m: s3Driver.Bucket = s3Driver.Bucket { name: "media", region: "auto", key: "k", secret: "s", endpoint: "http://127.0.0.1:9000/" }
+    assert(s3Driver.url(m, "x.txt") == "http://127.0.0.1:9000/media/x.txt")
+}
