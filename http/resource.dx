@@ -1,0 +1,13 @@
+// collection makes a resource of each row, as Laravel's
+// UserResource::collection($users). A resource's file defines make, which
+// shapes one row:
+//
+//     return response.ok(resource.collection(users, UserResource.make))
+fn collection<M, R>(rows: M[], make: fn(M): R): R[] {
+    let out: R[] = []
+    foreach (rows as row) {
+        out.push(make(row))
+    }
+
+    return out
+}

@@ -91,6 +91,7 @@ th{color:var(--heading);font-weight:600}
     <a href="#queries">Queries</a>
     <a href="#models">Models</a>
     <a href="#relationships">Relationships</a>
+    <a href="#resources">Resources</a>
     <a href="#migrations">Migrations</a>
     <a href="#seeding">Seeding</a>
     <h4>Background work</h4>
@@ -153,7 +154,9 @@ curl -H "Authorization: Bearer secret" localhost:8000/api/users  # 200</code></p
   app/http/controllers/    handlers, grouped by what they serve
   app/http/middleware/     code that runs before a group's handlers
   app/guards/              code that decides who is asking
-  app/models/              a struct per table, and how to query it
+  app/models/              a struct per table, how to query it, and its relationships
+  app/http/resources/      the shape the API gives a model
+  app/jobs/                queued jobs, and jobs.dx, which names them
   database/migrations/     one file per change to the schema
   database/migrations.dx   the list of them, oldest first
   database/seeders/        rows to start with</code></pre>
@@ -172,6 +175,7 @@ require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect</code></pre>
     <tr><td><code>savy/foundation/app</code></td><td>Foundation\Application</td><td>Boots the app and runs its commands</td></tr>
     <tr><td><code>savy/routing/route</code></td><td>Routing</td><td>Routes, groups, middleware, guards</td></tr>
     <tr><td><code>savy/http/response</code></td><td>Http</td><td>JSON responses</td></tr>
+    <tr><td><code>savy/http/resource</code></td><td>API resources</td><td>A resource of each row: <code>collection</code></td></tr>
     <tr><td><code>savy/http/request</code></td><td>Http\Request</td><td>Body, form and query input</td></tr>
     <tr><td><code>savy/validation/validator</code></td><td>Validation</td><td>Rules in field tags, 422 errors</td></tr>
     <tr><td><code>savy/config/config</code></td><td>Config</td><td>Settings by dotted key</td></tr>
@@ -429,7 +433,7 @@ let removed: int = users.where("id", "=", "2").delete()</code></pre>
 
 <section id="models">
   <h2>Models</h2>
-  <p>A model is a file in <code>app/models/</code>: the struct, and how to query its table.</p>
+  <p>A model is a file in <code>app/models/</code>: the struct, how to query its table, and its relationships.</p>
 <pre><code>import "savy/database/db" as "DB"
 import "savy/database/query" as "builder"
 
@@ -439,50 +443,56 @@ struct User {
     email: string
     isAdmin: bool
     createdAt: string
+    posts: Post[] `db:"-"`
 }
 
 fn query(): builder.Query&lt;User&gt; {
-    return DB.table("users", User {})
+    return DB.table("users", User {}).relations(relations)
 }
 
 fn find(id: long): User? throws Exception {
-    let q: builder.Query&lt;User&gt; = query()
-    return q.find(id)
+    return query().find(id)
 }</code></pre>
-  <p>Import it under the model's name and it reads like Eloquent: <code>User.query().where(...)</code>, <code>User.find(1)</code>. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for.</p>
+  <p>Import it under the model's name and it reads like Eloquent: <code>User.query().where(...)</code>, <code>User.find(1)</code>. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for. A field tagged <code>db:"-"</code> is not a column: it holds a relationship.</p>
 </section>
 
 <section id="relationships">
   <h2>Relationships</h2>
-  <p>A relationship is defined on its model, as in Laravel: a function in the model's file that names the related model and the keys. Two models may import each other, so <code>User</code> can name its posts while <code>Post</code> names its author.</p>
+  <p>A relationship is a field on the model, tagged <code>db:"-"</code>, and a case in the model's <code>relations</code> function, which loads it by name for a list of rows. <code>query()</code> hands that function to the builder, so <code>with()</code> can name it. Two models may import each other, so <code>User</code> can name its posts while <code>Post</code> names its author.</p>
 <pre><code>// app/models/user.dx
 import "savy/database/relation"
 import "@/app/models/post" as "Post"
 import "@/app/models/role" as "Role"
 
-fn posts(users: User[]): relation.Many&lt;Post&gt; throws Exception {
-    return relation.hasMany(users, Post.query().latest(), "user_id")
-}
+fn relations(users: User[], name: string): User[] throws Exception {
+    switch (name) {
+        case "posts": {
+            // A user has many posts, newest first.
+            let posts = relation.hasMany(users, Post.query().latest(), "user_id")
+            for (let i: int = 0; i &lt; users.len(); i++) {
+                users[i].posts = posts.of(users[i].id)
+            }
+        }
+        case "roles": {
+            // A user belongs to many roles, through role_user.
+            let roles = relation.belongsToMany(users, Role.query(), "role_user", "user_id", "role_id")
+            for (let i: int = 0; i &lt; users.len(); i++) {
+                users[i].roles = roles.of(users[i].id)
+            }
+        }
+        default: {
+            throw relation.undefined(name, "User")
+        }
+    }
 
-fn roles(users: User[]): relation.Many&lt;Role&gt; throws Exception {
-    return relation.belongsToMany(users, Role.query(), "role_user", "user_id", "role_id")
-}
-
-// app/models/post.dx
-import "@/app/models/user" as "User"
-
-fn author(posts: Post[]): relation.One&lt;User&gt; throws Exception {
-    return relation.belongsTo(posts, User.query(), "user_id")
+    return users
 }</code></pre>
-  <p>A relationship is loaded for a list of rows at once, with one more query, so a page of users and their posts is two queries however many users it shows. It is what Laravel's eager loading (<code>User::with("posts")</code>) does, and it is the only way Savy loads one, so there is no N+1 to fall into. The controller asks the model:</p>
-<pre><code>let users: User[] = User.query().orderBy("name").get()
-let posts = User.posts(users)
-let roles = User.roles(users)
-
-foreach (users as u) {
-    let mine: Post[] = posts.of(u.id)
-    let theirRoles: Role[] = roles.of(u.id)
-}</code></pre>
+  <p>A controller names the relationships it wants with <code>with()</code>. Each costs one more query, however many rows there are, so a page of users with their posts and roles is three queries:</p>
+<pre><code>let users: User[] = User.query().with(["posts", "roles"]).orderBy("name").get()
+users[0].posts</code></pre>
+  <p>Rows already read take them with <code>loadInto</code>, where Laravel would call <code>load()</code>:</p>
+<pre><code>users = User.query().with(["posts"]).loadInto(users)</code></pre>
+  <p>A relationship is only ever loaded this way, for a list at once, so there is no N+1 to fall into: one not asked for is empty, never a query per row. One the model does not define throws <code>Call to undefined relationship [comments] on model [User]</code>.</p>
   <table>
     <tr><th>Function</th><th>What it loads</th><th><code>of(key)</code> gives</th></tr>
     <tr><td><code>hasMany(parents, related, foreignKey)</code></td><td>A user's posts</td><td><code>Post[]</code></td></tr>
@@ -491,22 +501,27 @@ foreach (users as u) {
     <tr><td><code>belongsToMany(parents, related, pivot, foreignPivotKey, relatedPivotKey)</code></td><td>A user's roles, through <code>role_user</code></td><td><code>Role[]</code></td></tr>
   </table>
   <p>Each takes the local or owner key last, <code>"id"</code> when left out. The related query is any query, so it can be narrowed and ordered: <code>Post.query().where("published", "=", "1").latest()</code>, and each group keeps that order.</p>
-  <h3>Shaping the response</h3>
-  <p>The API's shape is a struct, as a Laravel API resource is:</p>
+  <div class="note cost"><strong>What it costs.</strong> One query per relationship, whose <code>IN</code> list holds each parent's key once. The rows are grouped in two passes, a counting sort: no sorting, no map of arrays, and one array of positions for the whole result. A <code>belongsToMany</code> adds the pivot query and holds a row shared by two parents once.</div>
+</section>
+
+<section id="resources">
+  <h2>Resources</h2>
+  <p>The shape the API gives a model is a struct in <code>app/http/resources/</code>, with a <code>make</code> function that shapes one row, as Laravel's <code>UserResource::make($user)</code>:</p>
 <pre><code>struct UserResource {
     id: long
     name: string
     posts: Post[]
-    roles: Role[]
 }
 
-let out: UserResource[] = []
-foreach (users as u) {
-    out.push(UserResource { id: u.id, name: u.name, posts: posts.of(u.id), roles: roles.of(u.id) })
-}
+fn make(u: User): UserResource {
+    return UserResource { id: u.id, name: u.name, posts: u.posts }
+}</code></pre>
+  <p><code>resource.collection</code> makes one for each row, as <code>UserResource::collection($users)</code>:</p>
+<pre><code>import "savy/http/resource"
+import "@/app/http/resources/userResource" as "UserResource"
 
-return response.ok(out)</code></pre>
-  <div class="note cost"><strong>What it costs.</strong> One query per relationship, whose <code>IN</code> list holds each parent's key once. The rows are grouped in two passes, a counting sort: no sorting, no map of arrays, and one array of positions for the whole result. A <code>belongsToMany</code> adds the pivot query and holds a row shared by two parents once.</div>
+let users: User[] = User.query().with(["posts"]).get()
+return response.ok(resource.collection(users, UserResource.make))</code></pre>
 </section>
 
 <section id="migrations">
@@ -543,11 +558,20 @@ fn register(): void {
 
 <section id="seeding">
   <h2>Seeding</h2>
-  <p>A seeder is a function that adds rows. <code>database/seeders/databaseSeeder.dx</code> is the one <code>db:seed</code> runs:</p>
-<pre><code>import "@/app/models/user" as "User"
+  <p>A seeder is a function that adds rows, one file per table or kind of data:</p>
+<pre><code>// database/seeders/userSeeder.dx
+import "@/app/models/user" as "User"
 
-fn run(): void {
+fn run(): void throws Exception {
     User.query().create({ name: "Ada Lovelace", email: "ada@example.com", api_token: "secret", is_admin: true })
+}</code></pre>
+  <p><code>database/seeders/databaseSeeder.dx</code> is the one <code>db:seed</code> runs. It calls the others in order, as Laravel's <code>$this-&gt;call([...])</code>:</p>
+<pre><code>import "@/database/seeders/userSeeder"
+import "@/database/seeders/postSeeder"
+
+fn run(): void throws Exception {
+    userSeeder.run()
+    postSeeder.run()
 }</code></pre>
 </section>
 
@@ -566,7 +590,7 @@ fn handle(data: json.Value): void {
 
     mail.send(found.email, "Welcome")
 }</code></pre>
-  <p>Dex cannot make a job from a class name, as Laravel does, so jobs are named in <code>app/jobs.dx</code>, and <code>bootstrap/app.dx</code> passes it to <code>withJobs</code>:</p>
+  <p>Dex cannot make a job from a class name, as Laravel does, so jobs are named in <code>app/jobs/jobs.dx</code>, and <code>bootstrap/app.dx</code> passes it to <code>withJobs</code>:</p>
 <pre><code>import "savy/queue/queue"
 import "@/app/jobs/sendWelcomeEmail"
 

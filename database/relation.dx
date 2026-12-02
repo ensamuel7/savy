@@ -166,6 +166,12 @@ fn belongsToMany<P, C>(parents: P[], related: query.Query<C>, pivot: string, for
     return groupedBy(rows, memberOwners, memberRows)
 }
 
+// undefined is the exception for a relationship a model does not define, as
+// Laravel words it: throw relation.undefined(name, "User").
+fn undefined(name: string, model: string): Exception {
+    return Exception("Call to undefined relationship [" + name + "] on model [" + model + "]")
+}
+
 // keysOf reads one column of every row as text, from the field the column
 // maps to: its db tag, or the field whose snake_case is the column.
 fn keysOf<T>(rows: T[], column: string): string[] {

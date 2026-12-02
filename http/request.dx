@@ -66,10 +66,7 @@ fn query(req: http.HttpRequest, key: string, fallback: string = ""): string {
 }
 
 fn has(req: http.HttpRequest, key: string): bool {
-    // Through a local: has called on a call's result would resolve to this
-    // module's own has.
-    let input: json.Value = all(req)
-    return input.has(key)
+    return all(req).has(key)
 }
 
 // bearerToken is the token an Authorization: Bearer header carries, or "".

@@ -26,12 +26,13 @@ fn register(): void {
 | `savy/foundation/app` | Foundation | Boots the app; serves, migrates, seeds, lists routes |
 | `savy/routing/route` | Routing | Routes, groups, middleware, guards |
 | `savy/http/response` | Http | JSON responses |
+| `savy/http/resource` | API resources | A resource of each row, as `Resource::collection` |
 | `savy/http/request` | Http\Request | Body, form and query input |
 | `savy/validation/validator` | Validation | Rules in field tags, Laravel's 422 errors |
 | `savy/config/config` | Config | Settings by dotted key |
 | `savy/support/env` | Support\Env | Reads `.env` |
 | `savy/database/db` | DB | Queries on a table, read into structs |
-| `savy/database/relation` | Eloquent relations | hasMany, hasOne, belongsTo, belongsToMany, one query each |
+| `savy/database/relation` | Eloquent relations | hasMany, hasOne, belongsTo, belongsToMany, loaded by `with()`, one query each |
 | `savy/database/schema` | Schema | Tables, for migrations |
 | `savy/database/migration` | Migrations | Registers migrations |
 | `savy/queue/queue` | Queue | Jobs on the database or Redis, worker threads, retries, failed jobs |
