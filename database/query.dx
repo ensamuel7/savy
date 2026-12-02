@@ -10,14 +10,14 @@ import "@/database/connection"
 // can be kept and narrowed two ways.
 //
 // eager is the relationships with() named, loaded after the rows are read by
-// the model's loader: the function its query() gave relations().
+// the model's load function, which its query() gave relations().
 struct Query<T> {
     from: string
     sample: T
     select: dexqu.Select
     conds: dexqu.Expr[]
     eager: string[]
-    loader: fn(T[], string): T[]
+    loader: fn(T[], string): void
 
     // where adds a condition. The value is bound, never written into the SQL.
     // It is a string, as request input is, and the database reads it as the
@@ -71,16 +71,15 @@ struct Query<T> {
         return narrowed(select.offset(n), conds)
     }
 
-    // relations gives the query the model's loader, which loads a
-    // relationship by name for a list of its rows. A model's query() sets it,
+    // relations gives the query the model's load function, which loads a
+    // relationship by name into a list of its rows. A model's query() sets it,
     // so with() can name the relationships the model defines.
-    fn relations(load: fn(T[], string): T[]): Query<T> {
+    fn relations(load: fn(T[], string): void): Query<T> {
         return Query<T> { from: from, sample: sample, select: select, conds: conds, eager: eager, loader: load }
     }
 
-    // with names relationships to load as well, as Laravel's with(): one more
-    // query each, however many rows there are. get() loads them with the rows
-    // it reads, and loadInto() into rows already read.
+    // with names relationships to load with the rows, as Laravel's with():
+    // one more query each, however many rows there are.
     //
     //     User.query().with(["posts", "roles"]).get()
     fn with(names: string[]): Query<T> {
@@ -90,20 +89,6 @@ struct Query<T> {
         }
 
         return Query<T> { from: from, sample: sample, select: select, conds: conds, eager: all, loader: loader }
-    }
-
-    // loadInto loads the relationships with() named into rows already read,
-    // where Laravel would call load():
-    //
-    //     users = User.query().with(["posts"]).loadInto(users)
-    fn loadInto(rows: T[]): T[] throws Exception {
-        let out: T[] = rows
-        let each: fn(T[], string): T[] = loader
-        foreach (eager as n) {
-            out = each(out, n)
-        }
-
-        return out
     }
 
     fn get(): T[] throws Exception {
@@ -116,8 +101,12 @@ struct Query<T> {
         }
 
         db.finalize(st)
-        if (eager.len() > 0 && out.len() > 0) {
-            return loadInto(out)
+        // The rows are shared, so load fills them in place.
+        let load: fn(T[], string): void = loader
+        if (out.len() > 0) {
+            foreach (eager as name) {
+                load(out, name)
+            }
         }
 
         return out
@@ -226,7 +215,7 @@ fn table<T>(name: string, sample: T): Query<T> {
     let none: dexqu.Expr[] = []
     let nothing: string[] = []
     let model: string = reflect.typeName(sample)
-    let undefined: fn(T[], string): T[] = fn(rows: T[], relation: string): T[] {
+    let undefined: fn(T[], string): void = fn(rows: T[], relation: string): void {
         throw Exception("Call to undefined relationship [" + relation + "] on model [" + model + "]")
     }
 

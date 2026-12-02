@@ -447,7 +447,7 @@ struct User {
 }
 
 fn query(): builder.Query&lt;User&gt; {
-    return DB.table("users", User {}).relations(relations)
+    return DB.table("users", User {}).relations(load)
 }
 
 fn find(id: long): User? throws Exception {
@@ -458,13 +458,13 @@ fn find(id: long): User? throws Exception {
 
 <section id="relationships">
   <h2>Relationships</h2>
-  <p>A relationship is a field on the model, tagged <code>db:"-"</code>, and a case in the model's <code>relations</code> function, which loads it by name for a list of rows. <code>query()</code> hands that function to the builder, so <code>with()</code> can name it. Two models may import each other, so <code>User</code> can name its posts while <code>Post</code> names its author.</p>
+  <p>A relationship is a field on the model, tagged <code>db:"-"</code>, and a case in the model's <code>load</code> function, which loads it by name into a list of rows. <code>query()</code> hands that function to the builder, so <code>with()</code> can name it. Two models may import each other, so <code>User</code> can name its posts while <code>Post</code> names its author.</p>
 <pre><code>// app/models/user.dx
 import "savy/database/relation"
 import "@/app/models/post" as "Post"
 import "@/app/models/role" as "Role"
 
-fn relations(users: User[], name: string): User[] throws Exception {
+fn load(users: User[], name: string): void throws Exception {
     switch (name) {
         case "posts": {
             // A user has many posts, newest first.
@@ -484,14 +484,12 @@ fn relations(users: User[], name: string): User[] throws Exception {
             throw relation.undefined(name, "User")
         }
     }
-
-    return users
 }</code></pre>
   <p>A controller names the relationships it wants with <code>with()</code>. Each costs one more query, however many rows there are, so a page of users with their posts and roles is three queries:</p>
 <pre><code>let users: User[] = User.query().with(["posts", "roles"]).orderBy("name").get()
 users[0].posts</code></pre>
-  <p>Rows already read take them with <code>loadInto</code>, where Laravel would call <code>load()</code>:</p>
-<pre><code>users = User.query().with(["posts"]).loadInto(users)</code></pre>
+  <p>Users already read take one with the model's <code>load</code>, as Laravel's <code>$users-&gt;load("posts")</code>. The array is shared, so the posts land in <code>users</code> itself:</p>
+<pre><code>User.load(users, "posts")</code></pre>
   <p>A relationship is only ever loaded this way, for a list at once, so there is no N+1 to fall into: one not asked for is empty, never a query per row. One the model does not define throws <code>Call to undefined relationship [comments] on model [User]</code>.</p>
   <table>
     <tr><th>Function</th><th>What it loads</th><th><code>of(key)</code> gives</th></tr>
