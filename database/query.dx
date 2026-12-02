@@ -59,8 +59,7 @@ struct Constraint {
     // over applies this on top of a query's own: its conditions are added, and
     // its columns and its order, when it has them, replace the query's.
     fn over(base: Constraint): Constraint {
-        let baseConds: dexqu.Expr[] = base.conds
-        let all: dexqu.Expr[] = baseConds[:]
+        let all: dexqu.Expr[] = base.conds[:]
         foreach (conds as c) {
             all.push(c)
         }
@@ -159,11 +158,7 @@ struct Query<T> {
             return narrowed(narrow)
         }
 
-        let all: string[] = []
-        foreach (narrow.columns as c) {
-            all.push(c)
-        }
-
+        let all: string[] = narrow.columns[:]
         all.push(column)
         return select(all)
     }

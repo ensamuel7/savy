@@ -40,7 +40,7 @@ Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/mai
 
 ## Requirements
 
-dex 0.9.50 or later. An app's `dex.mod` requires Savy and, as `// indirect`, dexqu, because a Dex build reads only the program's `dex.mod`:
+dex 0.9.51 or later. An app's `dex.mod` requires Savy and, as `// indirect`, dexqu, because a Dex build reads only the program's `dex.mod`:
 
 ```
 require github.com/ensamuel7/savy v0.1.0 as savy
