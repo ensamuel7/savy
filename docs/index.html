@@ -563,6 +563,7 @@ fn find(id: long): User? throws Exception {
     return query().find(id)
 }</code></pre>
   <p>Import it under the model's name and it reads like Eloquent: <code>User.query().where(...)</code>, <code>User.find(1)</code>. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for. A field tagged <code>db:"-"</code> is not a column: it holds a relationship.</p>
+  <p>Each field reads the column named in snake_case: <code>isAdmin</code> is <code>is_admin</code>, <code>createdAt</code> is <code>created_at</code>. For any other name, tag the field: <code>isAdmin: bool `db:"admin_flag"`</code>. JSON responses use the field name, so the API returns <code>isAdmin</code>.</p>
 </section>
 
 <section id="relationships">
