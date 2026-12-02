@@ -75,7 +75,7 @@ fn hasMany<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, loca
     let keys: string[] = keysOf(parents, localKey)
     let rows: C[] = []
     if (keys.len() > 0) {
-        rows = related.whereIn(foreignKey, keys).get()
+        rows = related.keeping(foreignKey).whereIn(foreignKey, keys).get()
     }
 
     return grouped(rows, keysOf(rows, foreignKey))
@@ -87,7 +87,7 @@ fn hasOne<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, local
     let keys: string[] = keysOf(parents, localKey)
     let rows: C[] = []
     if (keys.len() > 0) {
-        rows = related.whereIn(foreignKey, keys).get()
+        rows = related.keeping(foreignKey).whereIn(foreignKey, keys).get()
     }
 
     return indexed(rows, keysOf(rows, foreignKey))
@@ -103,7 +103,7 @@ fn belongsTo<P, C>(children: P[], related: query.Query<C>, foreignKey: string, o
     let keys: string[] = distinct(keysOf(children, foreignKey))
     let rows: C[] = []
     if (keys.len() > 0) {
-        rows = related.whereIn(ownerKey, keys).get()
+        rows = related.keeping(ownerKey).whereIn(ownerKey, keys).get()
     }
 
     return indexed(rows, keysOf(rows, ownerKey))
@@ -143,7 +143,7 @@ fn belongsToMany<P, C>(parents: P[], related: query.Query<C>, pivot: string, for
     let rows: C[] = []
     let ids: string[] = distinct(targets)
     if (ids.len() > 0) {
-        rows = related.whereIn(relatedKey, ids).get()
+        rows = related.keeping(relatedKey).whereIn(relatedKey, ids).get()
     }
 
     // Each pivot row is one membership; a related row shared by two parents

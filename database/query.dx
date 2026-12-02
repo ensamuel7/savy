@@ -4,34 +4,128 @@ import "reflect"
 import "time"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
+import "@/support/strings"
+
+// What a query is narrowed by: the columns it selects, its conditions, its
+// order, and how many rows it skips and takes. It names no table, so it can be
+// carried to a relationship's query and applied there:
+//
+//     query.constraint().select(["id", "user_id", "title"]).orderBy("title")
+struct Constraint {
+    columns: string[]
+    conds: dexqu.Expr[]
+    orders: string[]
+    lim: int
+    off: int
+
+    // select limits the columns read, as Laravel's select(). A field whose
+    // column is not named is read as empty.
+    fn select(names: string[]): Constraint {
+        return Constraint { columns: names[:], conds: conds, orders: orders, lim: lim, off: off }
+    }
+
+    fn where(column: string, op: string, value: string): Constraint throws Exception {
+        return whereExpr(compare(dexqu.col(column), op, dexqu.text(value)))
+    }
+
+    fn whereExpr(cond: dexqu.Expr): Constraint {
+        let all: dexqu.Expr[] = conds[:]
+        all.push(cond)
+        return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off }
+    }
+
+    fn orderBy(column: string, direction: string = "asc"): Constraint {
+        let all: string[] = orders[:]
+        all.push(column + " " + direction.toUpper())
+        return Constraint { columns: columns, conds: conds, orders: all, lim: lim, off: off }
+    }
+
+    fn latest(column: string = "created_at"): Constraint {
+        return orderBy(column, "desc")
+    }
+
+    fn oldest(column: string = "created_at"): Constraint {
+        return orderBy(column, "asc")
+    }
+
+    fn limit(n: int): Constraint {
+        return Constraint { columns: columns, conds: conds, orders: orders, lim: n, off: off }
+    }
+
+    fn offset(n: int): Constraint {
+        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: n }
+    }
+
+    // over applies this on top of a query's own: its conditions are added, and
+    // its columns and its order, when it has them, replace the query's.
+    fn over(base: Constraint): Constraint {
+        let baseConds: dexqu.Expr[] = base.conds
+        let all: dexqu.Expr[] = baseConds[:]
+        foreach (conds as c) {
+            all.push(c)
+        }
+
+        let cols: string[] = base.columns
+        if (columns.len() > 0) {
+            cols = columns
+        }
+
+        let order: string[] = base.orders
+        if (orders.len() > 0) {
+            order = orders
+        }
+
+        let n: int = base.lim
+        if (lim >= 0) {
+            n = lim
+        }
+
+        let skip: int = base.off
+        if (off >= 0) {
+            skip = off
+        }
+
+        return Constraint { columns: cols, conds: all, orders: order, lim: n, off: skip }
+    }
+}
+
+// constraint starts an empty one: nothing selected, filtered or ordered.
+fn constraint(): Constraint {
+    let noColumns: string[] = []
+    let noConds: dexqu.Expr[] = []
+    let noOrders: string[] = []
+    return Constraint { columns: noColumns, conds: noConds, orders: noOrders, lim: -1, off: -1 }
+}
 
 // A query on one table, read into T: Laravel's query builder over dexqu. Each
 // method returns a new query and leaves its receiver alone, so a base query
-// can be kept and narrowed two ways.
+// can be kept and narrowed two ways. The SQL is built when the query runs,
+// from the fields, the table and its constraint.
 //
-// eager is the relationships with() named, loaded after the rows are read by
-// the model's load function, which its query() gave relations().
+// eager is the relationships with() named, each with the constraint it was
+// given, loaded after the rows are read by the model's load function, which
+// its query() gave relations().
 struct Query<T> {
     from: string
     sample: T
-    select: dexqu.Select
-    conds: dexqu.Expr[]
+    fields: string[]
+    tags: string[]
+    narrow: Constraint
     eager: string[]
-    loader: fn(T[], string): void
+    eagerBy: Constraint[]
+    loader: fn(T[], string, Constraint): void
 
     // where adds a condition. The value is bound, never written into the SQL.
     // It is a string, as request input is, and the database reads it as the
     // column's type. The operator is one of = != <> < <= > >= like.
     fn where(column: string, op: string, value: string): Query<T> throws Exception {
-        return whereExpr(compare(dexqu.col(column), op, dexqu.text(value)))
+        return narrowed(narrow.where(column, op, value))
     }
 
     // whereExpr adds a condition written with dexqu, for anything where
     // cannot say: q.whereExpr(dexqu.or([...])).
     fn whereExpr(cond: dexqu.Expr): Query<T> {
-        let all: dexqu.Expr[] = conds[:]
-        all.push(cond)
-        return narrowed(select.where(cond), all)
+        return narrowed(narrow.whereExpr(cond))
     }
 
     fn whereIn(column: string, values: string[]): Query<T> {
@@ -51,8 +145,31 @@ struct Query<T> {
         return whereExpr(dexqu.col(column).isNotNull())
     }
 
+    // select limits the columns read, as Laravel's select(["id", "name"]).
+    // The other fields are read as empty. Keep the keys a relationship loads
+    // by, such as id, when it is loaded too.
+    fn select(names: string[]): Query<T> {
+        return narrowed(narrow.select(names))
+    }
+
+    // keeping adds a column to those select() named, if it named any: a
+    // relationship keeps the key it groups its rows by.
+    fn keeping(column: string): Query<T> {
+        if (narrow.columns.len() == 0 || narrow.columns.contains(column)) {
+            return narrowed(narrow)
+        }
+
+        let all: string[] = []
+        foreach (narrow.columns as c) {
+            all.push(c)
+        }
+
+        all.push(column)
+        return select(all)
+    }
+
     fn orderBy(column: string, direction: string = "asc"): Query<T> {
-        return narrowed(select.orderBy(column + " " + direction.toUpper()), conds)
+        return narrowed(narrow.orderBy(column, direction))
     }
 
     fn latest(column: string = "created_at"): Query<T> {
@@ -64,18 +181,25 @@ struct Query<T> {
     }
 
     fn limit(n: int): Query<T> {
-        return narrowed(select.limit(n), conds)
+        return narrowed(narrow.limit(n))
     }
 
     fn offset(n: int): Query<T> {
-        return narrowed(select.offset(n), conds)
+        return narrowed(narrow.offset(n))
+    }
+
+    // constrained applies a constraint on top of this query's own: its
+    // conditions are added, and its columns and order replace these. A model's
+    // load applies the one with() was given to the related query.
+    fn constrained(c: Constraint): Query<T> {
+        return narrowed(c.over(narrow))
     }
 
     // relations gives the query the model's load function, which loads a
     // relationship by name into a list of its rows. A model's query() sets it,
     // so with() can name the relationships the model defines.
-    fn relations(load: fn(T[], string): void): Query<T> {
-        return Query<T> { from: from, sample: sample, select: select, conds: conds, eager: eager, loader: load }
+    fn relations(load: fn(T[], string, Constraint): void): Query<T> {
+        return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: narrow, eager: eager, eagerBy: eagerBy, loader: load }
     }
 
     // with names relationships to load with the rows, as Laravel's with():
@@ -84,15 +208,30 @@ struct Query<T> {
     //     User.query().with(["posts", "roles"]).get()
     fn with(names: string[]): Query<T> {
         let all: string[] = eager[:]
+        let by: Constraint[] = eagerBy[:]
         foreach (names as n) {
             all.push(n)
+            by.push(constraint())
         }
 
-        return Query<T> { from: from, sample: sample, select: select, conds: conds, eager: all, loader: loader }
+        return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: narrow, eager: all, eagerBy: by, loader: loader }
+    }
+
+    // withConstraint loads a relationship narrowed for this query, as
+    // Laravel's with(["posts" => fn ($q) => ...]): its columns, conditions and
+    // order, which replace the order the model gives it.
+    //
+    //     User.query().withConstraint("posts", query.constraint().orderBy("title"))
+    fn withConstraint(name: string, c: Constraint): Query<T> {
+        let names: string[] = eager[:]
+        let by: Constraint[] = eagerBy[:]
+        names.push(name)
+        by.push(c)
+        return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: narrow, eager: names, eagerBy: by, loader: loader }
     }
 
     fn get(): T[] throws Exception {
-        let st: int = connection.prepare(select.build(connection.grammar()))
+        let st: int = connection.prepare(built().build(connection.grammar()))
         let out: T[] = []
         while (db.next(st)) {
             let row: T = sample
@@ -102,10 +241,10 @@ struct Query<T> {
 
         db.finalize(st)
         // The rows are shared, so load fills them in place.
-        let load: fn(T[], string): void = loader
+        let load: fn(T[], string, Constraint): void = loader
         if (out.len() > 0) {
-            foreach (eager as name) {
-                load(out, name)
+            for (let i: int = 0; i < eager.len(); i++) {
+                load(out, eager[i], eagerBy[i])
             }
         }
 
@@ -126,7 +265,7 @@ struct Query<T> {
     }
 
     fn count(): long throws Exception {
-        return connection.scalar(select.count().build(connection.grammar()))
+        return connection.scalar(filtered().count().build(connection.grammar()))
     }
 
     fn exists(): bool throws Exception {
@@ -167,8 +306,8 @@ struct Query<T> {
     fn update(values: json.Value): int throws Exception {
         let changes: json.Value = stamped(values, sample, false)
         let up: dexqu.Update = dexqu.update(from)
-        if (conds.len() > 0) {
-            up = up.where(dexqu.and(conds))
+        if (narrow.conds.len() > 0) {
+            up = up.where(dexqu.and(narrow.conds))
         }
 
         foreach (changes.keys() as c) {
@@ -182,19 +321,85 @@ struct Query<T> {
     // refuses a query with none.
     fn delete(): int throws Exception {
         let del: dexqu.Delete = dexqu.deleteFrom(from)
-        if (conds.len() > 0) {
-            del = del.where(dexqu.and(conds))
+        if (narrow.conds.len() > 0) {
+            del = del.where(dexqu.and(narrow.conds))
         }
 
         return connection.run(del.build(connection.grammar()))
     }
 
-    private fn narrowed(sel: dexqu.Select, all: dexqu.Expr[]): Query<T> {
-        return Query<T> { from: from, sample: sample, select: sel, conds: all, eager: eager, loader: loader }
+    fn toSql(): string throws Exception {
+        return built().build(connection.grammar()).sql
     }
 
-    fn toSql(): string throws Exception {
-        return select.build(connection.grammar()).sql
+    private fn narrowed(c: Constraint): Query<T> {
+        return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: c, eager: eager, eagerBy: eagerBy, loader: loader }
+    }
+
+    // filtered is the table and its conditions, with no columns or order: what
+    // count() counts.
+    private fn filtered(): dexqu.Select {
+        let sel: dexqu.Select = dexqu.from(from)
+        if (narrow.conds.len() > 0) {
+            sel = sel.where(dexqu.and(narrow.conds))
+        }
+
+        return sel
+    }
+
+    // built is the select the query runs. Every field keeps its place in the
+    // projection, so db.fill reads them in order; one whose column select()
+    // did not name is selected as NULL and reads as empty.
+    private fn built(): dexqu.Select throws Exception {
+        let picked: string[] = tags
+        if (narrow.columns.len() > 0) {
+            let columns: string[] = []
+            foreach (narrow.columns as c) {
+                columns.push(c)
+            }
+
+            // A relationship is loaded by the rows' ids.
+            if (eager.len() > 0 && !columns.contains("id")) {
+                columns.push("id")
+            }
+
+            picked = []
+            let known: string[] = []
+            for (let i: int = 0; i < fields.len(); i++) {
+                let column: string = tags[i]
+                if (column.isEmpty()) {
+                    column = strings.snake(fields[i])
+                }
+
+                known.push(column)
+                if (columns.contains(column)) {
+                    picked.push(tags[i])
+                } else {
+                    picked.push("NULL")
+                }
+            }
+
+            foreach (columns as c) {
+                if (!known.contains(c)) {
+                    throw Exception("Unknown column '" + c + "' on " + from)
+                }
+            }
+        }
+
+        let sel: dexqu.Select = filtered().fields(fields, picked)
+        foreach (narrow.orders as o) {
+            sel = sel.orderBy(o)
+        }
+
+        if (narrow.lim >= 0) {
+            sel = sel.limit(narrow.lim)
+        }
+
+        if (narrow.off >= 0) {
+            sel = sel.offset(narrow.off)
+        }
+
+        return sel
     }
 }
 
@@ -212,14 +417,14 @@ fn table<T>(name: string, sample: T): Query<T> {
         }
     }
 
-    let none: dexqu.Expr[] = []
     let nothing: string[] = []
+    let noConstraints: Constraint[] = []
     let model: string = reflect.typeName(sample)
-    let undefined: fn(T[], string): void = fn(rows: T[], relation: string): void {
+    let undefined: fn(T[], string, Constraint): void = fn(rows: T[], relation: string, c: Constraint): void {
         throw Exception("Call to undefined relationship [" + relation + "] on model [" + model + "]")
     }
 
-    return Query<T> { from: name, sample: sample, select: dexqu.from(name).fields(names, tags), conds: none, eager: nothing, loader: undefined }
+    return Query<T> { from: name, sample: sample, fields: names, tags: tags, narrow: constraint(), eager: nothing, eagerBy: noConstraints, loader: undefined }
 }
 
 // stamped adds updated_at, and on a create created_at, when the model has the

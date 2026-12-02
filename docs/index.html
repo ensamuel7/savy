@@ -422,6 +422,9 @@ let admins: long = users.where("is_admin", "=", "1").count()
 let page: User[] = users.latest().limit(20).offset(40).get()</code></pre>
   <p><code>where</code> takes the column, an operator (<code>= != &lt;&gt; &lt; &lt;= &gt; &gt;= like</code>) and the value as a string, as request input arrives. The value is bound, never written into the SQL, and the database reads it as the column's type. There are also <code>whereIn</code>, <code>whereNull</code>, <code>whereNotNull</code>, <code>orderBy</code>, <code>latest</code>, <code>oldest</code>, <code>limit</code>, <code>offset</code> and <code>exists</code>. Anything else can be written with dexqu and passed to <code>whereExpr</code>.</p>
   <p>Each method returns a new query, so a base query can be kept and narrowed two ways without the two interfering.</p>
+  <h3>Choosing columns</h3>
+  <p><code>select</code> reads only the columns named, as Laravel's <code>select()</code>. The struct still comes back whole: a field whose column was not named is empty. A column no field maps to throws <code>Unknown column</code>.</p>
+<pre><code>let names: User[] = users.select(["id", "name"]).orderBy("name").get()</code></pre>
   <h3>Writing</h3>
 <pre><code>let id: long = users.insert({ name: "Ada", email: "ada@example.com" })
 let made: User? = users.create({ name: "Grace", email: "grace@example.com" })
@@ -464,18 +467,18 @@ import "savy/database/relation"
 import "@/app/models/post" as "Post"
 import "@/app/models/role" as "Role"
 
-fn load(users: User[], name: string): void throws Exception {
+fn load(users: User[], name: string, c: builder.Constraint = builder.constraint()): void throws Exception {
     switch (name) {
         case "posts": {
             // A user has many posts, newest first.
-            let posts = relation.hasMany(users, Post.query().latest(), "user_id")
+            let posts = relation.hasMany(users, Post.query().latest().constrained(c), "user_id")
             for (let i: int = 0; i &lt; users.len(); i++) {
                 users[i].posts = posts.of(users[i].id)
             }
         }
         case "roles": {
             // A user belongs to many roles, through role_user.
-            let roles = relation.belongsToMany(users, Role.query(), "role_user", "user_id", "role_id")
+            let roles = relation.belongsToMany(users, Role.query().constrained(c), "role_user", "user_id", "role_id")
             for (let i: int = 0; i &lt; users.len(); i++) {
                 users[i].roles = roles.of(users[i].id)
             }
@@ -488,6 +491,21 @@ fn load(users: User[], name: string): void throws Exception {
   <p>A controller names the relationships it wants with <code>with()</code>. Each costs one more query, however many rows there are, so a page of users with their posts and roles is three queries:</p>
 <pre><code>let users: User[] = User.query().with(["posts", "roles"]).orderBy("name").get()
 users[0].posts</code></pre>
+  <h3>Constraining a relationship</h3>
+  <p><code>withConstraint</code> loads a relationship narrowed for this query, as Laravel's <code>with(["posts" =&gt; fn ($q) =&gt; ...])</code>. A constraint takes <code>select</code>, <code>where</code>, <code>orderBy</code>, <code>latest</code> and <code>oldest</code>; its order replaces the one the model gives the relationship, and its conditions are added to the model's.</p>
+<pre><code>import "savy/database/query"
+
+let users: User[] = User.query()
+    .select(["name", "email"])
+    .with(["roles"])
+    .withConstraint("posts", query.constraint().select(["title"]).orderBy("title"))
+    .get()</code></pre>
+  <p>The keys a relationship is matched by are read whatever is selected: the users' <code>id</code> and the posts' <code>user_id</code> above. The model's <code>load</code> takes the constraint as its third parameter and applies it to each related query with <code>constrained(c)</code>:</p>
+<pre><code>fn load(users: User[], name: string, c: builder.Constraint = builder.constraint()): void throws Exception {
+    switch (name) {
+        case "posts": {
+            let posts = relation.hasMany(users, Post.query().latest().constrained(c), "user_id")
+            ...</code></pre>
   <p>Users already read take one with the model's <code>load</code>, as Laravel's <code>$users-&gt;load("posts")</code>. The array is shared, so the posts land in <code>users</code> itself:</p>
 <pre><code>User.load(users, "posts")</code></pre>
   <p>A relationship is only ever loaded this way, for a list at once, so there is no N+1 to fall into: one not asked for is empty, never a query per row. One the model does not define throws <code>Call to undefined relationship [comments] on model [User]</code>.</p>
