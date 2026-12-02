@@ -110,16 +110,14 @@ th{color:var(--heading);font-weight:600}
   <p class="tagline">A web framework for Dex in the shape of Laravel: routes, controllers, middleware, guards, config, a query builder, models and migrations, compiled to one native binary.</p>
   <p>Savy is to a Dex app what <code>laravel/framework</code> is to a Laravel one. The app is its own project, laid out the way a Laravel app is, and requires Savy as a package. Everything compiles together, so there is no runtime to install and no interpreter between a request and your code.</p>
 <pre><code>import "savy/routing/route"
-import "@/app/http/controllers/userController"
+import "@/app/http/controllers/userController" as "UserController"
 import "@/app/http/middleware/auth"
 
 fn register(): void {
-    let users: userController.UserController = userController.UserController {}
-
     route.group("/api", [auth.check], fn(): void {
-        route.get("/users", users.index)
-        route.get("/users/:id", users.show)
-        route.post("/users", users.store)
+        route.get("/users", UserController.index)
+        route.get("/users/:id", UserController.show)
+        route.post("/users", UserController.store)
     })
 }</code></pre>
 </section>
@@ -232,8 +230,8 @@ fn create(): app.Application {
 
 <section id="routing">
   <h2>Routing</h2>
-<pre><code>route.get("/users", users.index)
-route.post("/users", users.store)
+<pre><code>route.get("/users", UserController.index)
+route.post("/users", UserController.store)
 route.put("/users/:id", users.update)
 route.patch("/users/:id", users.update)
 route.delete("/users/:id", users.destroy)</code></pre>
@@ -244,7 +242,7 @@ route.delete("/users/:id", users.destroy)</code></pre>
   <p>A plain function, a lambda, or a controller's method all fit. An exception a handler lets escape, such as a failed query, is answered with a 500 and logged with the route, rather than stopping the server.</p>
   <h3>Route parameters</h3>
   <p>A segment written <code>:name</code> matches one segment of the path, and its value is in <code>req.params</code>:</p>
-<pre><code>route.get("/users/:id", users.show)
+<pre><code>route.get("/users/:id", UserController.show)
 
 fn show(req: http.HttpRequest): http.HttpResponse {
     return response.ok({ id: req.params.get("id") })
@@ -255,8 +253,8 @@ fn show(req: http.HttpRequest): http.HttpResponse {
   <h2>Groups</h2>
   <p>A group gives every route registered inside it a shared prefix and shared middleware:</p>
 <pre><code>route.group("/api", [auth.check, throttle.limit], fn(): void {
-    route.get("/users", users.index)          // GET /api/users
-    route.post("/users", users.store)         // POST /api/users
+    route.get("/users", UserController.index)          // GET /api/users
+    route.post("/users", UserController.store)         // POST /api/users
 })</code></pre>
   <p>Groups nest. An inner group's prefix follows the outer one's, and the outer group's middleware runs first.</p>
 <pre><code>route.group("/api", [auth.check], fn(): void {
@@ -327,27 +325,42 @@ return response.redirect("/login")</code></pre>
 
 <section id="controllers">
   <h2>Controllers</h2>
-  <p>A controller is a struct whose methods are handlers:</p>
-<pre><code>import "http"
+  <p>A controller is a file in <code>app/http/controllers/</code> whose functions are handlers:</p>
+<pre><code>// app/http/controllers/userController.dx
+import "http"
 import "str"
 import "savy/http/response"
 import "@/app/models/user" as "User"
 
-struct UserController {
-    fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
-        return response.ok(User.query().orderBy("name").get())
+fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
+    return response.ok(User.query().orderBy("name").get())
+}
+
+fn show(req: http.HttpRequest): http.HttpResponse throws Exception {
+    let found: User? = User.find(str.toLong(req.params.get("id")))
+    if (found == null) {
+        return response.notFound()
     }
 
-    fn show(req: http.HttpRequest): http.HttpResponse throws Exception {
-        let found: User? = User.find(str.toLong(req.params.get("id")))
-        if (found == null) {
-            return response.notFound()
-        }
-
-        return response.ok(found)
-    }
+    return response.ok(found)
 }</code></pre>
-  <p>Build one when the routes are registered and hand over its methods: <code>route.get("/users", users.index)</code>. What the handlers share goes in its fields.</p>
+  <p>Import it under the controller's name and the routes read as Laravel's <code>[UserController::class, 'index']</code> do:</p>
+<pre><code>import "@/app/http/controllers/userController" as "UserController"
+
+route.get("/users", UserController.index)
+route.get("/users/:id", UserController.show)</code></pre>
+  <h3>A controller that holds something</h3>
+  <p>When the handlers share something set up once, such as a client for another service, the controller can be a struct whose methods are the handlers and whose fields hold what they share. Build it where the routes are registered and hand over its methods:</p>
+<pre><code>struct PaymentController {
+    gateway: stripe.Client
+
+    fn charge(req: http.HttpRequest): http.HttpResponse throws Exception {
+        return response.ok(gateway.charge(...))
+    }
+}
+
+let payments: PaymentController = PaymentController { gateway: stripe.client(config.get("services.stripe.key")) }
+route.post("/charge", payments.charge)</code></pre>
 </section>
 
 <section id="requests">

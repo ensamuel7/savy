@@ -6,15 +6,13 @@ This repository is the framework, what `laravel/framework` is to Laravel. An app
 
 ```dex
 import "savy/routing/route"
-import "@/app/http/controllers/userController"
+import "@/app/http/controllers/userController" as "UserController"
 import "@/app/http/middleware/auth"
 
 fn register(): void {
-    let users: userController.UserController = userController.UserController {}
-
     route.group("/api", [auth.check], fn(): void {
-        route.get("/users", users.index)
-        route.post("/users", users.store)
+        route.get("/users", UserController.index)
+        route.post("/users", UserController.store)
     })
 }
 ```
