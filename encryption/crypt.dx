@@ -1,0 +1,44 @@
+import "crypto"
+import "@/config/config"
+
+// Encryption with the app's key, as Laravel's Crypt: AES-256-GCM, a fresh
+// nonce each time, so the same value never encrypts the same way twice, and
+// anything altered or cut short fails to decrypt. APP_KEY is the key, 64 hex
+// digits; ./build/main key:generate makes one.
+//
+//     let sealed: string = crypt.encrypt(user.apiSecret)
+//     let secret: string = crypt.decrypt(sealed)
+
+fn encrypt(value: string): string throws Exception {
+    let sealed: string = crypto.encrypt(key(), value)
+    if (sealed.isEmpty()) {
+        throw Exception("The encryption key is not valid: APP_KEY must be 64 hex digits")
+    }
+
+    return sealed
+}
+
+// decrypt throws when the value was not sealed with this key, or was
+// changed since.
+fn decrypt(sealed: string): string throws Exception {
+    let value: string = crypto.decrypt(key(), sealed)
+    if (value.isEmpty() && !sealed.isEmpty()) {
+        throw Exception("The payload is invalid")
+    }
+
+    return value
+}
+
+// generateKey is a new key for APP_KEY.
+fn generateKey(): string {
+    return crypto.randomHex(32)
+}
+
+private fn key(): string throws Exception {
+    let k: string = config.get("app.key")
+    if (k.isEmpty()) {
+        throw Exception("No application encryption key has been specified: set APP_KEY, or run key:generate")
+    }
+
+    return k
+}

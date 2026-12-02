@@ -1,0 +1,51 @@
+import "@/support/str" as "Str"
+import "@/encryption/crypt"
+import "@/hashing/hash"
+import "@/config/config"
+import "@/http/client"
+import "@/broadcasting/channels"
+
+fn main(): void {
+    assert(Str.slug("Hello World, Again!") == "hello-world-again")
+    assert(Str.slug("  Ünïcode -- spaces  ", "_") == "n_code_spaces")
+    assert(Str.camel("user_name") == "userName")
+    assert(Str.studly("user-name") == "UserName")
+    assert(Str.kebab("userName") == "user-name")
+    assert(Str.title("hello wORLD") == "Hello World")
+    assert(Str.limit("abcdef", 3) == "abc...")
+    assert(Str.after("a@b.com", "@") == "b.com")
+    assert(Str.before("a@b.com", "@") == "a")
+    assert(Str.between("[x]", "[", "]") == "x")
+    assert(Str.mask("4242424242", "*", 4) == "4242******")
+    assert(Str.random(24).len() == 24)
+    assert(Str.random() != Str.random())
+    assert(Str.uuid().len() == 36)
+
+    config.set("app.key", crypt.generateKey())
+    try {
+        let sealed: string = crypt.encrypt("secret value")
+        assert(sealed != "secret value")
+        assert(crypt.encrypt("secret value") != sealed)
+        assert(crypt.decrypt(sealed) == "secret value")
+        let thrown: bool = false
+        try {
+            crypt.decrypt(sealed.substring(0, sealed.len() - 4) + "AAAA")
+        } catch (e: Exception) {
+            thrown = e.message == "The payload is invalid"
+        }
+        assert(thrown)
+    } catch (e: Exception) {
+        assert(false)
+    }
+
+    let stored: string = hash.make("hunter2")
+    assert(hash.check("hunter2", stored))
+    assert(!hash.check("hunter3", stored))
+    assert(!hash.check("hunter2", ""))
+
+    assert(client.escape("a b&c=d/é") == "a%20b%26c%3Dd%2F%C3%A9")
+
+    let p: string[] = channels.matched("orders.{id}.items.{item}", "orders.5.items.9")
+    assert(p.len() == 2 && p[0] == "5" && p[1] == "9")
+    assert(channels.matched("orders.{id}", "orders.5.extra").len() == 0)
+}

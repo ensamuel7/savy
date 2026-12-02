@@ -1,0 +1,131 @@
+import "crypto"
+import "http"
+import "num"
+import "str"
+import "time"
+import "@/cache/cache"
+
+type Handler = fn(http.HttpRequest): http.HttpResponse
+type Middleware = fn(http.HttpRequest, Handler): http.HttpResponse
+
+// Rate limiting, as Laravel's RateLimiter: attempts counted by key in the
+// cache, for a window that starts with the first one. It counts in whichever
+// store CACHE_STORE names, so on the database or Redis every process and
+// server shares the count.
+//
+//     if (!rateLimiter.attempt("send-code:" + user.id, 3, 60)) {
+//         return response.send(429, { message: "Too Many Attempts." })
+//     }
+
+// hit counts an attempt and is how many there have been in the window.
+fn hit(key: string, decaySeconds: int = 60): long throws Exception {
+    let expires: long = time.unixNow() + num.toLong(decaySeconds)
+    cache.add("limiter:" + key + ":timer", "" + expires, decaySeconds)
+    cache.add("limiter:" + key, "0", decaySeconds)
+    return cache.increment("limiter:" + key)
+}
+
+fn attempts(key: string): long throws Exception {
+    return str.toLong(cache.get("limiter:" + key, "0"))
+}
+
+fn tooManyAttempts(key: string, maxAttempts: int): bool throws Exception {
+    return attempts(key) >= num.toLong(maxAttempts)
+}
+
+fn remaining(key: string, maxAttempts: int): long throws Exception {
+    let left: long = num.toLong(maxAttempts) - attempts(key)
+    if (left < 0) {
+        return 0
+    }
+
+    return left
+}
+
+// attempt counts an attempt unless the key has had maxAttempts already, and
+// says whether it was allowed.
+fn attempt(key: string, maxAttempts: int, decaySeconds: int = 60): bool throws Exception {
+    if (tooManyAttempts(key, maxAttempts)) {
+        return false
+    }
+
+    hit(key, decaySeconds)
+    return true
+}
+
+// availableIn is how many seconds until the key's window ends.
+fn availableIn(key: string): long throws Exception {
+    let at: long = str.toLong(cache.get("limiter:" + key + ":timer", "0"))
+    let left: long = at - time.unixNow()
+    if (left < 0) {
+        return 0
+    }
+
+    return left
+}
+
+fn clear(key: string): void throws Exception {
+    cache.forget("limiter:" + key)
+    cache.forget("limiter:" + key + ":timer")
+}
+
+// throttle is middleware allowing maxAttempts requests per decaySeconds from
+// each caller, as Laravel's throttle:60,1, answering 429 with Retry-After
+// beyond that:
+//
+//     route.group("/api", [rateLimiter.throttle(60, 60)], fn(): void { ... })
+//
+// A caller is its bearer token when it sends one, otherwise its address as
+// the proxy in front reports it in X-Forwarded-For or X-Real-IP.
+fn throttle(maxAttempts: int, decaySeconds: int = 60): Middleware {
+    return fn(req: http.HttpRequest, next: Handler): http.HttpResponse {
+        let key: string = "throttle:" + caller(req)
+        let allowed: bool = false
+        let left: long = 0
+        let retry: long = 0
+        try {
+            allowed = attempt(key, maxAttempts, decaySeconds)
+            left = remaining(key, maxAttempts)
+            retry = availableIn(key)
+        } catch (e: Exception) {
+            // A cache that cannot be reached does not take the app down.
+            allowed = true
+        }
+
+        let limits: string = "X-RateLimit-Limit: " + maxAttempts + "\nX-RateLimit-Remaining: " + left
+        if (!allowed) {
+            return http.HttpResponse {
+                statusCode: 429,
+                body: "{\"message\":\"Too Many Attempts.\"}",
+                contentType: "application/json",
+                headers: limits + "\nRetry-After: " + retry
+            }
+        }
+
+        let res: http.HttpResponse = next(req)
+        if (res.headers.isEmpty()) {
+            res.headers = limits
+        } else {
+            res.headers = res.headers + "\n" + limits
+        }
+
+        return res
+    }
+}
+
+// caller names who a request comes from, for counting.
+fn caller(req: http.HttpRequest): string {
+    if (req.headers.has("authorization")) {
+        return crypto.sha256Hex(req.headers.get("authorization"))
+    }
+
+    if (req.headers.has("x-forwarded-for")) {
+        return req.headers.get("x-forwarded-for").split(",")[0].trim()
+    }
+
+    if (req.headers.has("x-real-ip")) {
+        return req.headers.get("x-real-ip")
+    }
+
+    return "anonymous"
+}

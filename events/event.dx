@@ -1,0 +1,65 @@
+import "fmt"
+import "json"
+import "@/queue/queue"
+
+// Events, as Laravel's: the app announces that something happened, and the
+// listeners registered for it act. A listener runs as the event is
+// dispatched; a queued one is a job, run by a worker.
+//
+//     // app/events.dx
+//     event.listen("order.shipped", sendShipmentEmail.handle)
+//     event.listenQueued("order.shipped", "update-search-index")
+//
+//     event.dispatch("order.shipped", { orderId: order.id })
+
+type Listener = fn(json.Value): void
+
+let names: string[] = []
+let listeners: Listener[] = []
+let queuedNames: string[] = []
+let queuedJobs: string[] = []
+
+fn listen(name: string, listener: Listener): void {
+    names.push(name)
+    listeners.push(listener)
+}
+
+// listenQueued runs the job registered under jobName with the event's
+// payload, on a queue worker, as a listener that implements ShouldQueue.
+fn listenQueued(name: string, jobName: string): void {
+    queuedNames.push(name)
+    queuedJobs.push(jobName)
+}
+
+// dispatch runs the event's listeners in the order they were registered,
+// then queues its queued ones. A listener that throws stops the rest and the
+// exception reaches the caller, as in Laravel.
+fn dispatch(name: string, payload: json.Value): void throws Exception {
+    for (let i: int = 0; i < names.len(); i++) {
+        if (names[i] == name) {
+            let listener: Listener = listeners[i]
+            listener(payload)
+        }
+    }
+
+    for (let i: int = 0; i < queuedNames.len(); i++) {
+        if (queuedNames[i] == name) {
+            queue.dispatch(queuedJobs[i], payload)
+        }
+    }
+}
+
+fn hasListeners(name: string): bool {
+    return names.contains(name) || queuedNames.contains(name)
+}
+
+// list prints each event and what listens to it: event:list.
+fn list(): void {
+    for (let i: int = 0; i < names.len(); i++) {
+        fmt.println("  " + names[i] + "  listener")
+    }
+
+    for (let i: int = 0; i < queuedNames.len(); i++) {
+        fmt.println("  " + queuedNames[i] + "  queued: " + queuedJobs[i])
+    }
+}

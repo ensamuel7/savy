@@ -1,0 +1,190 @@
+import "http"
+import "json"
+import "num"
+import "time"
+import "@/support/strings"
+
+// An HTTP client, as Laravel's Http facade: a request is built up, then sent.
+//
+//     let res: client.Response = client.request()
+//         .withToken(apiKey)
+//         .timeout(5)
+//         .retry(3, 200)
+//         .post("https://api.example.com/orders", { item: "book" })
+//
+//     if (res.successful()) {
+//         let id: long = res.json()["id"].asLong()
+//     }
+
+struct Response {
+    status: int
+    body: string
+    headers: string
+
+    fn ok(): bool {
+        return status == 200
+    }
+
+    fn successful(): bool {
+        return status >= 200 && status < 300
+    }
+
+    fn failed(): bool {
+        return status == 0 || status >= 400
+    }
+
+    fn clientError(): bool {
+        return status >= 400 && status < 500
+    }
+
+    fn serverError(): bool {
+        return status >= 500
+    }
+
+    fn json(): json.Value {
+        return json.decode(body)
+    }
+
+    // header is a response header, matched case-insensitively, or "".
+    fn header(name: string): string {
+        let want: string = name.toLower() + ":"
+        foreach (headers.split("\n") as line) {
+            if (line.toLower().startsWith(want)) {
+                return line.substring(want.len(), line.len()).trim()
+            }
+        }
+
+        return ""
+    }
+}
+
+struct PendingRequest {
+    headers: string[]
+    timeoutMs: int
+    tries: int
+    sleepMs: int
+    form: bool
+
+    fn withHeader(name: string, value: string): PendingRequest {
+        let all: string[] = headers[:]
+        all.push(name + ": " + value)
+        return PendingRequest { headers: all, timeoutMs: timeoutMs, tries: tries, sleepMs: sleepMs, form: form }
+    }
+
+    fn withToken(token: string): PendingRequest {
+        return withHeader("Authorization", "Bearer " + token)
+    }
+
+    fn accept(contentType: string): PendingRequest {
+        return withHeader("Accept", contentType)
+    }
+
+    // timeout is the most a request may take, in seconds.
+    fn timeout(seconds: int): PendingRequest {
+        return PendingRequest { headers: headers, timeoutMs: seconds * 1000, tries: tries, sleepMs: sleepMs, form: form }
+    }
+
+    // retry sends a request again, up to times in all, when it could not
+    // connect or the server answered 5xx, waiting sleepMs between tries.
+    fn retry(times: int, sleepMs: int = 0): PendingRequest {
+        return PendingRequest { headers: headers, timeoutMs: timeoutMs, tries: times, sleepMs: sleepMs, form: form }
+    }
+
+    // asForm sends a body as a form, application/x-www-form-urlencoded,
+    // rather than JSON.
+    fn asForm(): PendingRequest {
+        return PendingRequest { headers: headers, timeoutMs: timeoutMs, tries: tries, sleepMs: sleepMs, form: true }
+    }
+
+    fn get(url: string): Response {
+        return send("GET", url, "")
+    }
+
+    fn delete(url: string): Response {
+        return send("DELETE", url, "")
+    }
+
+    fn post(url: string, data: json.Value): Response {
+        return send("POST", url, encoded(data))
+    }
+
+    fn put(url: string, data: json.Value): Response {
+        return send("PUT", url, encoded(data))
+    }
+
+    fn patch(url: string, data: json.Value): Response {
+        return send("PATCH", url, encoded(data))
+    }
+
+    fn send(method: string, url: string, body: string): Response {
+        let all: string[] = headers[:]
+        if (!body.isEmpty()) {
+            if (form) {
+                all.push("Content-Type: application/x-www-form-urlencoded")
+            } else {
+                all.push("Content-Type: application/json")
+            }
+        }
+
+        let options: http.HttpOptions = http.HttpOptions { timeoutMs: timeoutMs }
+        let attempts: int = tries
+        if (attempts < 1) {
+            attempts = 1
+        }
+
+        let res: http.HttpResponse = http.requestWith(method, url, body, strings.join(all, "\n"), options)
+        for (let i: int = 1; i < attempts && (res.statusCode == 0 || res.statusCode >= 500); i++) {
+            if (sleepMs > 0) {
+                time.sleep(sleepMs)
+            }
+
+            res = http.requestWith(method, url, body, strings.join(all, "\n"), options)
+        }
+
+        return Response { status: res.statusCode, body: res.body, headers: res.headers }
+    }
+
+    private fn encoded(data: json.Value): string {
+        if (!form) {
+            return json.encode(data)
+        }
+
+        let parts: string[] = []
+        foreach (data.keys() as k) {
+            parts.push(escape(k) + "=" + escape(data[k].asString()))
+        }
+
+        return strings.join(parts, "&")
+    }
+}
+
+// request starts a request with no headers, the default timeout and one try.
+fn request(): PendingRequest {
+    let none: string[] = []
+    return PendingRequest { headers: none, timeoutMs: 0, tries: 1, sleepMs: 0, form: false }
+}
+
+fn get(url: string): Response {
+    return request().get(url)
+}
+
+fn post(url: string, data: json.Value): Response {
+    return request().post(url, data)
+}
+
+// escape percent-encodes a form value.
+fn escape(s: string): string {
+    let out: StringBuilder = StringBuilder()
+    let hex: string = "0123456789ABCDEF"
+    for (let i: int = 0; i < s.len(); i++) {
+        let c: char = s.charAt(i)
+        let n: int = num.toInt(c)
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            out.append("" + c)
+        } else {
+            out.append("%" + hex.charAt(n / 16) + hex.charAt(n % 16))
+        }
+    }
+
+    return out.toString()
+}

@@ -95,6 +95,11 @@ th{color:var(--heading);font-weight:600}
     <a href="#migrations">Migrations</a>
     <a href="#seeding">Seeding</a>
     <h4>Background work</h4>
+    <a href="#events">Events</a>
+    <a href="#http-client">HTTP client</a>
+    <a href="#security">Encryption and hashing</a>
+    <a href="#rate-limiting">Rate limiting</a>
+    <a href="#helpers">String helpers</a>
     <a href="#cache">Cache</a>
     <a href="#broadcasting">Broadcasting</a>
     <a href="#queues">Queues</a>
@@ -126,7 +131,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.52 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+  <p>Savy needs dex 0.9.53 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
 cd myapp
 cp .env.example .env
@@ -185,6 +190,12 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
     <tr><td><code>savy/database/relation</code></td><td>Eloquent relations</td><td>hasMany, hasOne, belongsTo, belongsToMany</td></tr>
     <tr><td><code>savy/database/schema</code></td><td>Schema facade</td><td>Tables, for migrations</td></tr>
     <tr><td><code>savy/database/migration</code></td><td>Migrations</td><td>Registers migrations</td></tr>
+    <tr><td><code>savy/events/event</code></td><td>Events</td><td>Listeners, run at once or queued</td></tr>
+    <tr><td><code>savy/http/client</code></td><td>Http client</td><td>Requests out, with tokens, timeouts and retries</td></tr>
+    <tr><td><code>savy/encryption/crypt</code></td><td>Encryption</td><td>AES-256-GCM with the app's key</td></tr>
+    <tr><td><code>savy/hashing/hash</code></td><td>Hashing</td><td>Passwords</td></tr>
+    <tr><td><code>savy/cache/rateLimiter</code></td><td>RateLimiter</td><td>Attempts by key, and the throttle middleware</td></tr>
+    <tr><td><code>savy/support/str</code></td><td>Support\Str</td><td>String helpers</td></tr>
     <tr><td><code>savy/cache/cache</code></td><td>Cache</td><td>Values by key on the array, database or Redis store</td></tr>
     <tr><td><code>savy/broadcasting/broadcast</code></td><td>Broadcasting</td><td>Events to browsers: Savy's Pusher-protocol server or LiveThing</td></tr>
     <tr><td><code>savy/queue/queue</code></td><td>Queue</td><td>Jobs on the database or Redis, workers, retries</td></tr>
@@ -637,6 +648,87 @@ fn run(): void throws Exception {
 }</code></pre>
 </section>
 
+<section id="events">
+  <h2>Events</h2>
+  <p><code>savy/events/event</code> announces that something happened, and the listeners registered for it act, as Laravel's events and listeners. A listener is a function given the event's payload; a queued listener is a job, run by a queue worker, as a listener that implements <code>ShouldQueue</code>.</p>
+<pre><code>// app/events.dx, loaded by .withEvents([events.register])
+import "savy/events/event"
+import "@/app/listeners/logRegistration"
+
+fn register(): void {
+    event.listen("user.registered", logRegistration.handle)
+    event.listenQueued("user.registered", "send-welcome-email")
+}
+
+// in a controller
+event.dispatch("user.registered", { userId: created.id })</code></pre>
+  <p>Listeners run in the order they were registered; one that throws stops the rest and the exception reaches the caller. <code>./build/main event:list</code> prints what listens to what.</p>
+</section>
+
+<section id="http-client">
+  <h2>HTTP client</h2>
+  <p><code>savy/http/client</code> builds a request and sends it, as Laravel's <code>Http</code> facade:</p>
+<pre><code>import "savy/http/client" as "Http"
+
+let res: Http.Response = Http.request()
+    .withToken(apiKey)
+    .timeout(5)
+    .retry(3, 200)
+    .post("https://api.example.com/orders", { item: "book", qty: 2 })
+
+if (res.successful()) {
+    let id: long = res.json()["id"].asLong()
+}
+
+let page: Http.Response = Http.get("https://example.com")
+let form: Http.Response = Http.request().asForm().post(url, { name: "Ada" })</code></pre>
+  <p>A body is sent as JSON, or as a form after <code>asForm()</code>. <code>retry</code> tries again when the connection fails or the server answers 5xx. A <code>Response</code> has <code>status</code>, <code>body</code>, <code>json()</code>, <code>header(name)</code>, <code>ok()</code>, <code>successful()</code>, <code>failed()</code>, <code>clientError()</code> and <code>serverError()</code>. A host that cannot be reached is a response with status 0, never an exception.</p>
+</section>
+
+<section id="security">
+  <h2>Encryption and hashing</h2>
+  <p><code>savy/encryption/crypt</code> encrypts with the app's key, as Laravel's <code>Crypt</code>: AES-256-GCM with a fresh nonce, so a value never encrypts the same way twice and anything altered fails to decrypt. <code>APP_KEY</code> is the key; <code>./build/main key:generate</code> sets it in <code>.env</code> when it is empty, and never replaces one in use.</p>
+<pre><code>import "savy/encryption/crypt"
+
+let sealed: string = crypt.encrypt(user.apiSecret)
+let secret: string = crypt.decrypt(sealed)       // throws "The payload is invalid" when tampered with</code></pre>
+  <p><code>savy/hashing/hash</code> hashes passwords, as Laravel's <code>Hash</code>: PBKDF2-HMAC-SHA-256 at 600,000 iterations. <code>check</code> also accepts bcrypt's <code>$2y$</code> hashes, so users brought over from a Laravel database sign in with the passwords they have.</p>
+<pre><code>import "savy/hashing/hash"
+
+let stored: string = hash.make(input.password)
+if (hash.check(attempt, user.password)) { ... }</code></pre>
+</section>
+
+<section id="rate-limiting">
+  <h2>Rate limiting</h2>
+  <p><code>savy/cache/rateLimiter</code> counts attempts by key in the cache, as Laravel's <code>RateLimiter</code>, so on the database or Redis store every process and server shares the count. <code>throttle</code> is the middleware, as <code>throttle:60,1</code>:</p>
+<pre><code>import "savy/cache/rateLimiter"
+
+route.group("/api", [rateLimiter.throttle(60, 60), auth.check], fn(): void { ... })
+
+if (!rateLimiter.attempt("send-code:" + user.id, 3, 60)) {
+    return response.send(429, { message: "Too many codes. Try again in " + rateLimiter.availableIn("send-code:" + user.id) + " seconds." })
+}</code></pre>
+  <p>Each response carries <code>X-RateLimit-Limit</code> and <code>X-RateLimit-Remaining</code>; beyond the limit it is 429 <code>{"message":"Too Many Attempts."}</code> with <code>Retry-After</code>. A caller is its bearer token, or the address the proxy in front reports in <code>X-Forwarded-For</code> or <code>X-Real-IP</code>.</p>
+</section>
+
+<section id="helpers">
+  <h2>String helpers</h2>
+  <p><code>savy/support/str</code>, imported as <code>Str</code> as Laravel names it:</p>
+<pre><code>import "savy/support/str" as "Str"
+
+Str.slug("Hello World, Again!")        // "hello-world-again"
+Str.camel("user_name")                 // "userName"
+Str.studly("user_name")                // "UserName"
+Str.kebab("userName")                  // "user-name"
+Str.title("hello world")               // "Hello World"
+Str.limit("A long sentence", 6)        // "A long..."
+Str.after("ada@example.com", "@")      // "example.com"
+Str.mask("4242424242424242", "*", 4)   // "4242************"
+Str.random(32)                         // 32 letters and digits, from a secure source
+Str.uuid()</code></pre>
+</section>
+
 <section id="cache">
   <h2>Cache</h2>
   <p><code>savy/cache/cache</code> keeps values by key for a number of seconds, as Laravel's <code>Cache</code> facade. <code>CACHE_STORE</code> picks where:</p>
@@ -811,6 +903,8 @@ fn register(): void {
     <tr><td><code>queue:retry</code></td><td>Queues failed jobs again: all, or one id</td></tr>
     <tr><td><code>queue:clear</code></td><td>Empties a queue</td></tr>
     <tr><td><code>cache:clear</code></td><td>Forgets everything in the cache</td></tr>
+    <tr><td><code>event:list</code></td><td>Lists each event and what listens to it</td></tr>
+    <tr><td><code>key:generate</code></td><td>Sets an empty <code>APP_KEY</code> in <code>.env</code></td></tr>
     <tr><td><code>schedule:run</code></td><td>Starts the tasks due this minute</td></tr>
     <tr><td><code>schedule:work</code></td><td>Runs the schedule until stopped</td></tr>
     <tr><td><code>schedule:list</code></td><td>Lists the schedule</td></tr>

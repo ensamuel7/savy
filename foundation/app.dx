@@ -1,3 +1,4 @@
+import "file"
 import "fmt"
 import "os"
 import "time"
@@ -9,6 +10,8 @@ import "@/database/migrator"
 import "@/queue/queue"
 import "@/cache/cache"
 import "@/broadcasting/broadcast"
+import "@/events/event"
+import "@/encryption/crypt"
 import "@/scheduling/schedule"
 
 type Step = fn(): void
@@ -78,6 +81,12 @@ struct Application {
                 queue.clear(option(args, "queue", "default"))
                 fmt.println("  Cleared.")
             }
+            case "event:list": {
+                event.list()
+            }
+            case "key:generate": {
+                generateKey()
+            }
             case "cache:clear": {
                 cache.flush()
                 fmt.println("  Cache cleared.")
@@ -96,7 +105,7 @@ struct Application {
             }
             default: {
                 fmt.println("  Unknown command '" + command + "'")
-                fmt.println("  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, cache:clear, schedule:run, schedule:work, schedule:list")
+                fmt.println("  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, cache:clear, event:list, key:generate, schedule:run, schedule:work, schedule:list")
                 os.exit(1)
             }
         }
@@ -114,34 +123,40 @@ struct Builder {
     jobs: Step[]
     schedules: Step[]
     channels: Step[]
+    events: Step[]
 
     fn withConfig(files: Step[]): Builder {
-        return Builder { configs: files, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels }
+        return Builder { configs: files, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: events }
     }
 
     fn withRouting(files: Step[]): Builder {
-        return Builder { configs: configs, routes: files, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels }
+        return Builder { configs: configs, routes: files, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: events }
     }
 
     fn withMigrations(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: files, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels }
+        return Builder { configs: configs, routes: routes, migrations: files, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: events }
     }
 
     fn withSeeders(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: files, jobs: jobs, schedules: schedules, channels: channels }
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: files, jobs: jobs, schedules: schedules, channels: channels, events: events }
     }
 
     fn withJobs(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: files, schedules: schedules, channels: channels }
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: files, schedules: schedules, channels: channels, events: events }
     }
 
     fn withSchedule(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: files, channels: channels }
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: files, channels: channels, events: events }
     }
 
     // withBroadcasting registers who may join which channels: routes/channels.dx.
     fn withBroadcasting(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: files }
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: files, events: events }
+    }
+
+    // withEvents registers the app's listeners: app/events.dx.
+    fn withEvents(files: Step[]): Builder {
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: files }
     }
 
     // create loads .env, then the config files, opens the database, the queue,
@@ -177,6 +192,10 @@ struct Builder {
             step()
         }
 
+        foreach (events as step) {
+            step()
+        }
+
         foreach (schedules as step) {
             step()
         }
@@ -187,7 +206,29 @@ struct Builder {
 
 fn configure(): Builder {
     let none: Step[] = []
-    return Builder { configs: none, routes: none, migrations: none, seeders: none, jobs: none, schedules: none, channels: none }
+    return Builder { configs: none, routes: none, migrations: none, seeders: none, jobs: none, schedules: none, channels: none, events: none }
+}
+
+// generateKey sets APP_KEY in .env to a new key when it is empty, as
+// key:generate does, and otherwise prints one: a key already in use is never
+// replaced, since what it encrypted could not be read again.
+private fn generateKey(): void {
+    let key: string = crypt.generateKey()
+    let text: string = file.read(".env")
+    if (text.contains("\nAPP_KEY=\n") || text.startsWith("APP_KEY=\n")) {
+        file.write(".env", text.replace("APP_KEY=\n", "APP_KEY=" + key + "\n"))
+        fmt.println("  Application key set.")
+        return
+    }
+
+    if (!text.contains("APP_KEY=")) {
+        file.write(".env", text + "\nAPP_KEY=" + key + "\n")
+        fmt.println("  Application key set.")
+        return
+    }
+
+    fmt.println("  APP_KEY is already set, and is kept. A new key, if you mean to change it:")
+    fmt.println("  " + key)
 }
 
 // option reads --name=value from the arguments, or the fallback.

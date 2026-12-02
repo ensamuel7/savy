@@ -1,0 +1,156 @@
+import "crypto"
+import "num"
+import "@/support/strings"
+
+// String helpers, as Laravel's Str.
+
+// slug makes a URL part: lowercase words joined by a separator.
+//     str.slug("Hello World, Again!") is "hello-world-again"
+fn slug(s: string, separator: string = "-"): string {
+    let out: StringBuilder = StringBuilder()
+    let pending: bool = false
+    let lower: string = s.toLower()
+    for (let i: int = 0; i < lower.len(); i++) {
+        let c: char = lower.charAt(i)
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            if (pending && out.len() > 0) {
+                out.append(separator)
+            }
+
+            out.append("" + c)
+            pending = false
+        } else {
+            pending = true
+        }
+    }
+
+    return out.toString()
+}
+
+fn kebab(s: string): string {
+    return strings.snake(s).replace("_", "-")
+}
+
+fn snake(s: string): string {
+    return strings.snake(s)
+}
+
+// camel is "user_name" or "user-name" as "userName".
+fn camel(s: string): string {
+    let st: string = studly(s)
+    if (st.isEmpty()) {
+        return st
+    }
+
+    return st.substring(0, 1).toLower() + st.substring(1, st.len())
+}
+
+// studly is "user_name" as "UserName".
+fn studly(s: string): string {
+    let out: StringBuilder = StringBuilder()
+    let upper: bool = true
+    for (let i: int = 0; i < s.len(); i++) {
+        let c: char = s.charAt(i)
+        if (c == '_' || c == '-' || c == ' ') {
+            upper = true
+        } else if (upper) {
+            out.append(("" + c).toUpper())
+            upper = false
+        } else {
+            out.append("" + c)
+        }
+    }
+
+    return out.toString()
+}
+
+// title capitalizes each word.
+fn title(s: string): string {
+    let words: string[] = []
+    foreach (s.split(" ") as w) {
+        if (w.isEmpty()) {
+            words.push(w)
+        } else {
+            words.push(w.substring(0, 1).toUpper() + w.substring(1, w.len()).toLower())
+        }
+    }
+
+    return strings.join(words, " ")
+}
+
+// limit cuts a string to n characters, ending it with end when it was cut.
+fn limit(s: string, n: int, end: string = "..."): string {
+    if (s.len() <= n) {
+        return s
+    }
+
+    return s.substring(0, n) + end
+}
+
+// after is what follows the first search, or s when there is none.
+fn after(s: string, search: string): string {
+    let at: int = s.indexOf(search)
+    if (at < 0 || search.isEmpty()) {
+        return s
+    }
+
+    return s.substring(at + search.len(), s.len())
+}
+
+// before is what comes before the first search, or s when there is none.
+fn before(s: string, search: string): string {
+    let at: int = s.indexOf(search)
+    if (at < 0 || search.isEmpty()) {
+        return s
+    }
+
+    return s.substring(0, at)
+}
+
+fn between(s: string, from: string, to: string): string {
+    return before(after(s, from), to)
+}
+
+// mask hides all but the first keep characters: str.mask("4242424242", "*", 4).
+fn mask(s: string, with: string, keep: int): string {
+    if (keep >= s.len()) {
+        return s
+    }
+
+    let out: string = s.substring(0, keep)
+    for (let i: int = keep; i < s.len(); i++) {
+        out = out + with
+    }
+
+    return out
+}
+
+// random is n letters and digits from a secure source.
+fn random(n: int = 16): string {
+    let alphabet: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    let bytes: string = crypto.randomHex(n)
+    let out: StringBuilder = StringBuilder()
+    for (let i: int = 0; i < n; i++) {
+        let b: int = hexByte(bytes, i * 2)
+        out.append("" + alphabet.charAt(b % 62))
+    }
+
+    return out.toString()
+}
+
+fn uuid(): string {
+    return crypto.uuid()
+}
+
+private fn hexByte(hex: string, at: int): int {
+    return hexDigit(hex.charAt(at)) * 16 + hexDigit(hex.charAt(at + 1))
+}
+
+private fn hexDigit(c: char): int {
+    let n: int = num.toInt(c)
+    if (c >= '0' && c <= '9') {
+        return n - num.toInt('0')
+    }
+
+    return n - num.toInt('a') + 10
+}

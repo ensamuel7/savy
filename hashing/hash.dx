@@ -1,0 +1,26 @@
+import "crypto"
+
+// Password hashing, as Laravel's Hash: salted and slow on purpose. A new
+// hash is PBKDF2-HMAC-SHA-256 at 600000 iterations, as pbkdf2-sha256$...;
+// check also takes bcrypt's $2y$ hashes, so users brought over from a
+// Laravel database sign in with the passwords they have (where the system
+// has libxcrypt, which bcrypt needs).
+//
+//     let stored: string = hash.make(input.password)
+//     if (hash.check(attempt, user.password)) { ... }
+
+fn make(password: string): string {
+    return crypto.hashPassword(password)
+}
+
+fn check(password: string, hashed: string): bool {
+    if (hashed.isEmpty()) {
+        return false
+    }
+
+    if (hashed.startsWith("$2")) {
+        return crypto.bcryptVerify(password, hashed)
+    }
+
+    return crypto.verifyPassword(password, hashed)
+}
