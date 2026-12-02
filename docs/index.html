@@ -111,6 +111,7 @@ th{color:var(--heading);font-weight:600}
     <h4>Going further</h4>
     <a href="#commands">Commands</a>
     <a href="#imports">Imports</a>
+    <a href="#native">Native to Dex</a>
     <a href="#performance">What it costs</a>
   </nav>
 </aside>
@@ -1027,6 +1028,83 @@ fn register(): void {
   </table>
   <p><code>@/</code> is the root of your app, wherever the importing file sits, so nothing needs a chain of <code>../</code>. A dependency is imported by the name your <code>dex.mod</code> gives it with <code>as</code>.</p>
   <div class="note"><strong>Import the db facade under an alias,</strong> <code>as "DB"</code>. A module imported as <code>db</code> currently hides Dex's own <code>db</code> module from Savy's files, a compiler bug that the alias steps around.</div>
+</section>
+
+<section id="native">
+  <h2>Native to Dex</h2>
+  <p>A Savy app is a Dex program, so what Dex has is there without a package of Savy's: clients compiled into the same binary, not a process beside it.</p>
+  <h3>Kafka</h3>
+  <p>DexModules' <code>kafka</code> is a client over librdkafka, the library behind most production Kafka clients: idempotent producing, consumer groups, transactions, TLS and SASL. A job can publish, and a consumer can run beside the app:</p>
+<pre><code>// dex get github.com/ensamuel7/dex-modules/kafka   (needs librdkafka)
+import "github.com/ensamuel7/dex-modules/kafka"
+
+let producer: kafka.Producer = kafka.producer(config.get("kafka.brokers"))
+producer.produce("orders", "order-" + order.id, json.encode(order))   // batched, sent in the background
+
+let consumer: kafka.Consumer = kafka.consumer(config.get("kafka.brokers"), "billing")
+consumer.subscribe(["orders"])
+spawn {
+    while (true) {
+        let m: kafka.Message? = consumer.poll(1000)
+        if (m != null) {
+            event.dispatch("order.received", json.decode(m.value))
+            consumer.commitMessage(m)            // only once it is handled
+        }
+    }
+}</code></pre>
+  <h3>RabbitMQ</h3>
+  <p>DexModules' <code>rabbitmq</code> speaks AMQP 1.0, RabbitMQ 4's own protocol, and reconnects by itself:</p>
+<pre><code>// dex get github.com/ensamuel7/dex-modules/rabbitmq   (needs qpid-proton)
+import "github.com/ensamuel7/dex-modules/rabbitmq" as "rmq"
+
+let c: rmq.Connection = rmq.connect(config.get("rabbitmq.url"))
+c.declareQueue(rmq.quorumQueue("invoices"))
+c.publisher(rmq.toQueue("invoices")).send(rmq.message(json.encode(invoice)))
+
+let d: rmq.Delivery? = c.consumer("invoices").receive(1000)
+if (d != null) {
+    handle(d.message.body)
+    d.accept()
+}</code></pre>
+  <h3>Redis</h3>
+  <p>The standard library's <code>redis</code> runs any command, over a pooled connection that request threads share. Savy's cache, queue and rate limiter use it; an app can too:</p>
+<pre><code>import "redis"
+
+let r: int = redis.connect("127.0.0.1", 6379, "")
+redis.command(r, ["ZINCRBY", "leaderboard", "10", "user:" + me.id])
+let top: string = redis.command(r, ["ZREVRANGE", "leaderboard", "0", "9"])</code></pre>
+  <h3>WebSockets</h3>
+  <p>Beyond broadcasting, the standard library's <code>ws</code> is a WebSocket server and client for a protocol of the app's own: a game, a terminal, a feed from devices.</p>
+<pre><code>import "ws"
+
+spawn {
+    ws.handleMessage(fn(conn: ws.Conn, msg: string): void {
+        ws.send(conn, "echo: " + msg)
+    })
+    ws.listen(9090)
+}</code></pre>
+  <h3>Threads and channels</h3>
+  <p><code>spawn</code> runs work on a thread of its own and a channel carries results back, so a handler can fan out and gather without a queue:</p>
+<pre><code>let ch = channel(string)
+foreach (urls as u) {
+    spawn {
+        send(ch, Http.get(u).body)
+    }
+}
+let pages: string[] = []
+foreach (urls as u) {
+    pages.push(receive(ch))
+}</code></pre>
+  <h3>Cryptography</h3>
+  <p>The standard library's <code>crypto</code> has what an app reaches a package for elsewhere: TOTP for two-factor codes, RS256 signing and verifying for JWTs and OIDC, HMAC for webhooks, AES-256-GCM, PBKDF2 and bcrypt.</p>
+<pre><code>import "crypto"
+
+let secret: string = crypto.randomBase32(20)                 // a 2FA secret for the user's app
+let ok: bool = crypto.totp(secret, time.unixNow()) == input.code
+let valid: bool = crypto.secureEquals(req.headers.get("x-signature"), crypto.hmacSha256Hex(webhookSecret, req.body))</code></pre>
+  <h3>Streaming HTTP</h3>
+  <p><code>http.stream</code> and <code>http.streamEvents</code> read a response as it arrives, a server-sent event stream included, so an app can relay a language model's answer token by token.</p>
+  <p>MQTT has no Dex client yet; it would sit beside these as a DexModules package.</p>
 </section>
 
 <section id="performance">
