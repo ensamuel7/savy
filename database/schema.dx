@@ -1,0 +1,397 @@
+import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/database/connection"
+
+// One column a Blueprint will write. type is written per dialect when the
+// table is created, so "id" and "boolean" mean the right thing on each.
+struct Column {
+    name: string
+    type: string
+    fallback: string
+    references: string
+    onDelete: string
+    length: int
+    places: int
+    isNullable: bool
+    isUnique: bool
+    isIndexed: bool
+    hasFallback: bool
+}
+
+// A table's columns, as Laravel's Blueprint describes them. A column method
+// starts a column and the modifiers after it change that one:
+//
+//     table.string("email").unique()
+//     table.foreignId("user_id").constrained().cascadeOnDelete()
+struct Blueprint {
+    table: string
+    columns: Column[]
+    pending: Column
+    started: bool
+    drops: string[]
+
+    fn id(name: string = "id"): &Blueprint {
+        return add(name, "id")
+    }
+
+    fn string(name: string, length: int = 255): &Blueprint {
+        add(name, "varchar")
+        let c: Column = self.pending
+        c.length = length
+        self.pending = c
+        return self
+    }
+
+    fn text(name: string): &Blueprint {
+        return add(name, "text")
+    }
+
+    fn integer(name: string): &Blueprint {
+        return add(name, "integer")
+    }
+
+    fn bigInteger(name: string): &Blueprint {
+        return add(name, "bigInteger")
+    }
+
+    fn boolean(name: string): &Blueprint {
+        return add(name, "boolean")
+    }
+
+    fn double(name: string): &Blueprint {
+        return add(name, "double")
+    }
+
+    fn decimal(name: string, total: int = 8, places: int = 2): &Blueprint {
+        add(name, "decimal")
+        let c: Column = self.pending
+        c.length = total
+        c.places = places
+        self.pending = c
+        return self
+    }
+
+    fn json(name: string): &Blueprint {
+        return add(name, "json")
+    }
+
+    fn date(name: string): &Blueprint {
+        return add(name, "date")
+    }
+
+    fn timestamp(name: string): &Blueprint {
+        return add(name, "timestamp")
+    }
+
+    // timestamps adds created_at and updated_at, both nullable.
+    fn timestamps(): &Blueprint {
+        add("created_at", "timestamp")
+        nullable()
+        add("updated_at", "timestamp")
+        nullable()
+        return self
+    }
+
+    fn softDeletes(): &Blueprint {
+        add("deleted_at", "timestamp")
+        nullable()
+        return self
+    }
+
+    fn rememberToken(): &Blueprint {
+        add("remember_token", "varchar")
+        let c: Column = self.pending
+        c.length = 100
+        c.isNullable = true
+        self.pending = c
+        return self
+    }
+
+    fn foreignId(name: string): &Blueprint {
+        return add(name, "bigInteger")
+    }
+
+    // constrained makes a foreignId reference a table's id: user_id references
+    // users unless another table is named.
+    fn constrained(table: string = ""): &Blueprint {
+        let target: string = table
+        if (target.isEmpty()) {
+            target = self.pending.name.replace("_id", "") + "s"
+        }
+
+        let c: Column = self.pending
+        c.references = target
+        self.pending = c
+        return self
+    }
+
+    fn cascadeOnDelete(): &Blueprint {
+        let c: Column = self.pending
+        c.onDelete = "CASCADE"
+        self.pending = c
+        return self
+    }
+
+    fn nullOnDelete(): &Blueprint {
+        let c: Column = self.pending
+        c.onDelete = "SET NULL"
+        self.pending = c
+        return self
+    }
+
+    fn nullable(): &Blueprint {
+        let c: Column = self.pending
+        c.isNullable = true
+        self.pending = c
+        return self
+    }
+
+    fn unique(): &Blueprint {
+        let c: Column = self.pending
+        c.isUnique = true
+        self.pending = c
+        return self
+    }
+
+    fn index(): &Blueprint {
+        let c: Column = self.pending
+        c.isIndexed = true
+        self.pending = c
+        return self
+    }
+
+    // default's value is written as a quoted literal, which every database
+    // reads as the column's type.
+    fn default(value: string): &Blueprint {
+        let c: Column = self.pending
+        c.fallback = value
+        c.hasFallback = true
+        self.pending = c
+        return self
+    }
+
+    fn dropColumn(name: string): &Blueprint {
+        self.drops.push(name)
+        return self
+    }
+
+    private fn add(name: string, type: string): &Blueprint {
+        flush()
+        self.pending = Column { name: name, type: type }
+        self.started = true
+        return self
+    }
+
+    // flush moves the column being described into the list.
+    fn flush(): void {
+        if (self.started) {
+            self.columns.push(self.pending)
+            self.started = false
+        }
+    }
+}
+
+// create makes a table from what the body adds to its blueprint:
+//
+//     schema.create("users", fn(table: &schema.Blueprint): void {
+//         table.id()
+//         table.string("email").unique()
+//         table.timestamps()
+//     })
+fn create(table: string, body: fn(&Blueprint): void): void throws Exception {
+    let t: Blueprint = blueprint(table)
+    let ref: &Blueprint = t
+    body(ref)
+    t.flush()
+
+    let defs: string[] = []
+    let after: string[] = []
+    foreach (t.columns as c) {
+        defs.push(definition(c))
+        if (!c.references.isEmpty()) {
+            let fk: string = "FOREIGN KEY (" + quote(c.name) + ") REFERENCES " + quote(c.references) + " (" + quote("id") + ")"
+            if (!c.onDelete.isEmpty()) {
+                fk = fk + " ON DELETE " + c.onDelete
+            }
+
+            after.push(fk)
+        }
+    }
+
+    foreach (after as fk) {
+        defs.push(fk)
+    }
+
+    exec("CREATE TABLE " + quote(table) + " (" + join(defs, ", ") + ")")
+    indexes(t)
+}
+
+// table changes an existing table: the columns the body adds are added, and
+// those it drops with dropColumn are dropped.
+fn table(table: string, body: fn(&Blueprint): void): void throws Exception {
+    let t: Blueprint = blueprint(table)
+    let ref: &Blueprint = t
+    body(ref)
+    t.flush()
+
+    foreach (t.columns as c) {
+        exec("ALTER TABLE " + quote(table) + " ADD COLUMN " + definition(c))
+    }
+
+    foreach (t.drops as name) {
+        exec("ALTER TABLE " + quote(table) + " DROP COLUMN " + quote(name))
+    }
+
+    indexes(t)
+}
+
+fn drop(table: string): void throws Exception {
+    exec("DROP TABLE " + quote(table))
+}
+
+fn dropIfExists(table: string): void throws Exception {
+    exec("DROP TABLE IF EXISTS " + quote(table))
+}
+
+fn rename(from: string, to: string): void throws Exception {
+    exec("ALTER TABLE " + quote(from) + " RENAME TO " + quote(to))
+}
+
+fn hasTable(table: string): bool throws Exception {
+    let q: dexqu.Select = dexqu.from("information_schema.tables").select([dexqu.countAll()]).where(dexqu.col("table_name").eq(dexqu.text(table)))
+    if (connection.grammar() == dexqu.Dialect.SQLite) {
+        q = dexqu.from("sqlite_master").select([dexqu.countAll()]).where(dexqu.and([dexqu.col("type").eq(dexqu.text("table")), dexqu.col("name").eq(dexqu.text(table))]))
+    }
+
+    return connection.scalar(q.build(connection.grammar())) > 0
+}
+
+private fn blueprint(table: string): Blueprint {
+    let none: Column[] = []
+    let names: string[] = []
+    return Blueprint { table: table, columns: none, pending: Column {}, started: false, drops: names }
+}
+
+private fn indexes(t: Blueprint): void throws Exception {
+    foreach (t.columns as c) {
+        if (c.isIndexed) {
+            exec("CREATE INDEX " + quote(t.table + "_" + c.name + "_index") + " ON " + quote(t.table) + " (" + quote(c.name) + ")")
+        }
+    }
+}
+
+private fn definition(c: Column): string {
+    let d: dexqu.Dialect = connection.grammar()
+    let sql: string = quote(c.name) + " " + columnType(c, d)
+    if (c.type == "id") {
+        return sql
+    }
+
+    if (!c.isNullable) {
+        sql = sql + " NOT NULL"
+    }
+
+    if (c.hasFallback) {
+        sql = sql + " DEFAULT '" + c.fallback.replace("'", "''") + "'"
+    }
+
+    if (c.isUnique) {
+        sql = sql + " UNIQUE"
+    }
+
+    return sql
+}
+
+private fn columnType(c: Column, d: dexqu.Dialect): string {
+    switch (c.type) {
+        case "id": {
+            if (d == dexqu.Dialect.Postgres) {
+                return "BIGSERIAL PRIMARY KEY"
+            }
+
+            if (d == dexqu.Dialect.MySQL) {
+                return "BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY"
+            }
+
+            return "INTEGER PRIMARY KEY AUTOINCREMENT"
+        }
+        case "varchar": {
+            return "VARCHAR(" + c.length + ")"
+        }
+        case "text": {
+            return "TEXT"
+        }
+        case "integer": {
+            return "INTEGER"
+        }
+        case "bigInteger": {
+            if (d == dexqu.Dialect.MySQL && !c.references.isEmpty()) {
+                return "BIGINT UNSIGNED"
+            }
+
+            return "BIGINT"
+        }
+        case "boolean": {
+            return "BOOLEAN"
+        }
+        case "double": {
+            if (d == dexqu.Dialect.Postgres) {
+                return "DOUBLE PRECISION"
+            }
+
+            return "DOUBLE"
+        }
+        case "decimal": {
+            return "DECIMAL(" + c.length + ", " + c.places + ")"
+        }
+        case "json": {
+            if (d == dexqu.Dialect.Postgres) {
+                return "JSONB"
+            }
+
+            if (d == dexqu.Dialect.MySQL) {
+                return "JSON"
+            }
+
+            return "TEXT"
+        }
+        case "date": {
+            return "DATE"
+        }
+        case "timestamp": {
+            if (d == dexqu.Dialect.MySQL) {
+                return "TIMESTAMP NULL"
+            }
+
+            return "TIMESTAMP"
+        }
+    }
+
+    return c.type
+}
+
+private fn quote(name: string): string {
+    if (connection.grammar() == dexqu.Dialect.MySQL) {
+        return "`" + name.replace("`", "``") + "`"
+    }
+
+    return "\"" + name.replace("\"", "\"\"") + "\""
+}
+
+private fn exec(sql: string): void throws Exception {
+    if (connection.statement(sql) < 0) {
+        throw Exception("Schema statement failed: " + sql)
+    }
+}
+
+private fn join(parts: string[], sep: string): string {
+    let out = StringBuilder()
+    for (let i: int = 0; i < parts.len(); i++) {
+        if (i > 0) {
+            out.append(sep)
+        }
+
+        out.append(parts[i])
+    }
+
+    return out.toString()
+}

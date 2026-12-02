@@ -1,0 +1,269 @@
+import "db"
+import "json"
+import "reflect"
+import "time"
+import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/database/connection"
+
+// A query on one table, read into T: Laravel's query builder over dexqu. Each
+// method returns a new query and leaves its receiver alone, so a base query
+// can be kept and narrowed two ways.
+struct Query<T> {
+    from: string
+    sample: T
+    select: dexqu.Select
+    conds: dexqu.Expr[]
+
+    // where adds a condition. The value is bound, never written into the SQL.
+    // It is a string, as request input is, and the database reads it as the
+    // column's type. The operator is one of = != <> < <= > >= like.
+    fn where(column: string, op: string, value: string): Query<T> throws Exception {
+        return whereExpr(compare(dexqu.col(column), op, dexqu.text(value)))
+    }
+
+    // whereExpr adds a condition written with dexqu, for anything where
+    // cannot say: q.whereExpr(dexqu.or([...])).
+    fn whereExpr(cond: dexqu.Expr): Query<T> {
+        let all: dexqu.Expr[] = conds[:]
+        all.push(cond)
+        return Query<T> { from: from, sample: sample, select: select.where(cond), conds: all }
+    }
+
+    fn whereIn(column: string, values: string[]): Query<T> {
+        let items: dexqu.Expr[] = []
+        foreach (values as v) {
+            items.push(dexqu.text(v))
+        }
+
+        return whereExpr(dexqu.col(column).in(items))
+    }
+
+    fn whereNull(column: string): Query<T> {
+        return whereExpr(dexqu.col(column).isNull())
+    }
+
+    fn whereNotNull(column: string): Query<T> {
+        return whereExpr(dexqu.col(column).isNotNull())
+    }
+
+    fn orderBy(column: string, direction: string = "asc"): Query<T> {
+        return Query<T> { from: from, sample: sample, select: select.orderBy(column + " " + direction.toUpper()), conds: conds }
+    }
+
+    fn latest(column: string = "created_at"): Query<T> {
+        return orderBy(column, "desc")
+    }
+
+    fn oldest(column: string = "created_at"): Query<T> {
+        return orderBy(column, "asc")
+    }
+
+    fn limit(n: int): Query<T> {
+        return Query<T> { from: from, sample: sample, select: select.limit(n), conds: conds }
+    }
+
+    fn offset(n: int): Query<T> {
+        return Query<T> { from: from, sample: sample, select: select.offset(n), conds: conds }
+    }
+
+    fn get(): T[] throws Exception {
+        let st: int = connection.prepare(select.build(connection.grammar()))
+        let out: T[] = []
+        while (db.next(st)) {
+            let row: T = sample
+            db.fill(row, st)
+            out.push(row)
+        }
+
+        db.finalize(st)
+        return out
+    }
+
+    fn first(): T? throws Exception {
+        let rows: T[] = limit(1).get()
+        if (rows.len() == 0) {
+            return null
+        }
+
+        return rows[0]
+    }
+
+    fn find(id: long): T? throws Exception {
+        return whereExpr(dexqu.col("id").eq(dexqu.bigint(id))).first()
+    }
+
+    fn count(): long throws Exception {
+        return connection.scalar(select.count().build(connection.grammar()))
+    }
+
+    fn exists(): bool throws Exception {
+        return count() > 0
+    }
+
+    // insert adds one row from an object of column values and returns its id:
+    //
+    //     users.insert({ name: "Ada", email: "ada@example.com" })
+    fn insert(values: json.Value): long throws Exception {
+        let ins: dexqu.Insert = dexqu.insertInto(from)
+        foreach (values.keys() as c) {
+            ins = ins.set(c, literal(values[c]))
+        }
+
+        // RETURNING always answers a row when the insert succeeds, so no row
+        // is a failure, such as a unique violation, on every driver.
+        let st: int = connection.prepare(ins.returning(["id"]).build(connection.grammar()))
+        if (!db.next(st)) {
+            db.finalize(st)
+            throw Exception("Could not insert into " + from)
+        }
+
+        let id: long = db.col(st, 0)
+        db.finalize(st)
+        return id
+    }
+
+    // create inserts a row and reads it back. When the model has createdAt
+    // and updatedAt fields, they are set to now, as Eloquent sets them.
+    fn create(values: json.Value): T? throws Exception {
+        let id: long = insert(stamped(values, sample, true))
+        return table(from, sample).find(id)
+    }
+
+    // update changes the rows the query's conditions match. A query with no
+    // condition is refused, so a forgotten where cannot rewrite the table.
+    fn update(values: json.Value): int throws Exception {
+        let changes: json.Value = stamped(values, sample, false)
+        let up: dexqu.Update = dexqu.update(from)
+        if (conds.len() > 0) {
+            up = up.where(dexqu.and(conds))
+        }
+
+        foreach (changes.keys() as c) {
+            up = up.set(c, literal(changes[c]))
+        }
+
+        return connection.run(up.build(connection.grammar()))
+    }
+
+    // delete removes the rows the query's conditions match, and like update
+    // refuses a query with none.
+    fn delete(): int throws Exception {
+        let del: dexqu.Delete = dexqu.deleteFrom(from)
+        if (conds.len() > 0) {
+            del = del.where(dexqu.and(conds))
+        }
+
+        return connection.run(del.build(connection.grammar()))
+    }
+
+    fn toSql(): string throws Exception {
+        return select.build(connection.grammar()).sql
+    }
+}
+
+fn table<T>(name: string, sample: T): Query<T> {
+    let names: string[] = reflect.fields(sample)
+    let tags: string[] = reflect.fieldTags(sample, "db")
+    let none: dexqu.Expr[] = []
+    return Query<T> { from: name, sample: sample, select: dexqu.from(name).fields(names, tags), conds: none }
+}
+
+// stamped adds updated_at, and on a create created_at, when the model has the
+// fields for them and the values do not set them already.
+fn stamped<T>(values: json.Value, sample: T, creating: bool): json.Value {
+    let now: string = time.format(time.unixNow(), "%Y-%m-%d %H:%M:%S")
+    let wantCreated: bool = creating && reflect.has(sample, "createdAt") && !values.has("created_at")
+    let wantUpdated: bool = reflect.has(sample, "updatedAt") && !values.has("updated_at")
+    if (!wantCreated && !wantUpdated) {
+        return values
+    }
+
+    let out: StringBuilder = StringBuilder()
+    out.append("{")
+    let first: bool = true
+    foreach (values.keys() as k) {
+        if (!first) {
+            out.append(",")
+        }
+
+        out.append(quoted(k) + ":" + json.encode(values[k]))
+        first = false
+    }
+
+    if (wantCreated) {
+        if (!first) {
+            out.append(",")
+        }
+
+        out.append("\"created_at\":" + quoted(now))
+        first = false
+    }
+
+    if (wantUpdated) {
+        if (!first) {
+            out.append(",")
+        }
+
+        out.append("\"updated_at\":" + quoted(now))
+    }
+
+    out.append("}")
+    return json.decode(out.toString())
+}
+
+// quoted writes a string as a JSON string literal.
+fn quoted(s: string): string {
+    let one: string[] = [s]
+    let text: string = json.encode(one)
+    return text.substring(1, text.len() - 1)
+}
+
+// literal turns one value of an object literal into a dexqu value.
+fn literal(v: json.Value): dexqu.Expr {
+    if (v.isNull()) {
+        return dexqu.sqlNull()
+    }
+
+    if (v.isBool()) {
+        return dexqu.boolean(v.asBool())
+    }
+
+    if (v.isNumber()) {
+        let s: string = v.asString()
+        if (s.contains(".") || s.contains("e") || s.contains("E")) {
+            return dexqu.real(v.asDouble())
+        }
+
+        return dexqu.bigint(v.asLong())
+    }
+
+    return dexqu.text(v.asString())
+}
+
+fn compare(column: dexqu.Expr, op: string, value: dexqu.Expr): dexqu.Expr throws Exception {
+    switch (op.toLower()) {
+        case "=": {
+            return column.eq(value)
+        }
+        case "!=", "<>": {
+            return column.neq(value)
+        }
+        case "<": {
+            return column.lt(value)
+        }
+        case "<=": {
+            return column.lte(value)
+        }
+        case ">": {
+            return column.gt(value)
+        }
+        case ">=": {
+            return column.gte(value)
+        }
+        case "like": {
+            return column.like(value)
+        }
+    }
+
+    throw Exception("Unknown operator '" + op + "'")
+}

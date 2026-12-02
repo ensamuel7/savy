@@ -1,11 +1,11 @@
 import "http"
 import "json"
 
-fn ok(body: json.Value): http.HttpResponse {
+fn ok<T>(body: T): http.HttpResponse {
     return send(200, body)
 }
 
-fn created(body: json.Value): http.HttpResponse {
+fn created<T>(body: T): http.HttpResponse {
     return send(201, body)
 }
 
@@ -18,21 +18,21 @@ fn badRequest(message: string): http.HttpResponse {
 }
 
 fn unauthorized(): http.HttpResponse {
-    return send(401, { error: "unauthenticated" })
+    return send(401, { error: "Unauthenticated" })
 }
 
 fn forbidden(): http.HttpResponse {
-    return send(403, { error: "forbidden" })
+    return send(403, { error: "Forbidden" })
 }
 
 fn notFound(): http.HttpResponse {
-    return send(404, { error: "not found" })
+    return send(404, { error: "Not found" })
 }
 
 fn redirect(to: string): http.HttpResponse {
     return http.responseWith(302, "", "text/plain", http.header("", "Location", to))
 }
 
-fn send(status: int, body: json.Value): http.HttpResponse {
+fn send<T>(status: int, body: T): http.HttpResponse {
     return http.response(status, json.encode(body), "application/json")
 }

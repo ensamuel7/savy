@@ -1,3 +1,4 @@
+import "fmt"
 import "http"
 
 type Handler = fn(http.HttpRequest): http.HttpResponse
@@ -73,10 +74,30 @@ fn wrap(mw: Middleware, next: Handler): Handler {
 
 fn serve(port: int): void {
     foreach (routes as r) {
-        http.route(r.method, r.path, r.handler)
+        http.route(r.method, r.path, rescued(r.handler))
     }
 
     http.listen(port)
+}
+
+// list prints every route, as route:list does.
+fn list(): void {
+    foreach (routes as r) {
+        fmt.println("  " + r.method + "\t" + r.path)
+    }
+}
+
+// rescued answers 500 for an exception a handler lets escape, such as a
+// database error, rather than letting it end the server.
+private fn rescued(handler: Handler): Handler {
+    return fn(req: http.HttpRequest): http.HttpResponse {
+        try {
+            return handler(req)
+        } catch (e: Exception) {
+            fmt.println("[" + req.method + " " + req.path + "] " + e.message)
+            return http.response(500, "{\"error\":\"Server error\"}", "application/json")
+        }
+    }
 }
 
 struct Guarded<C> {
@@ -131,7 +152,7 @@ private fn guarded<C>(guard: fn(http.HttpRequest): C?, handler: fn(http.HttpRequ
     return fn(req: http.HttpRequest): http.HttpResponse {
         let ctx: C? = guard(req)
         if (ctx == null) {
-            return http.response(401, "{\"error\":\"unauthenticated\"}", "application/json")
+            return http.response(401, "{\"error\":\"Unauthenticated\"}", "application/json")
         }
 
         return handler(req, ctx)

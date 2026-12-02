@@ -1,0 +1,9 @@
+import "@/database/migrator"
+
+// add registers one migration under its file's name. database/migrations.dx
+// in an app calls it for each file, oldest first:
+//
+//     migration.add("2026_12_02_000000_create_users_table", createUsersTable.up, createUsersTable.down)
+fn add(name: string, up: fn(): void, down: fn(): void): void {
+    migrator.add(name, up, down)
+}

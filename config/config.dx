@@ -1,0 +1,38 @@
+import "str"
+
+let values: map[string, string] = {}
+
+// set stores one setting under its dotted key, "app.name" or
+// "database.connections.sqlite.database". The files in an app's config/ call
+// it while the app boots; nothing should call it once requests are served.
+fn set(key: string, value: string): void {
+    values.set(key, value)
+}
+
+fn has(key: string): bool {
+    return values.has(key)
+}
+
+fn get(key: string, fallback: string = ""): string {
+    if (values.has(key)) {
+        return values.get(key)
+    }
+
+    return fallback
+}
+
+fn integer(key: string, fallback: int = 0): int {
+    if (values.has(key)) {
+        return str.toInt(values.get(key))
+    }
+
+    return fallback
+}
+
+fn boolean(key: string, fallback: bool = false): bool {
+    if (values.has(key)) {
+        return values.get(key) == "true"
+    }
+
+    return fallback
+}

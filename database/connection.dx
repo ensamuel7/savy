@@ -1,0 +1,108 @@
+import "db"
+import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/config/config"
+
+let conn: int = -1
+let dialect: dexqu.Dialect = dexqu.Dialect.SQLite
+
+// connect opens the connection config names as database.default. The app
+// calls it once while it boots, after the config files have loaded.
+fn connect(): void throws Exception {
+    let name: string = config.get("database.default", "sqlite")
+    let base: string = "database.connections." + name + "."
+    let driver: string = config.get(base + "driver", name)
+
+    let dsn: string = config.get(base + "database")
+    if (driver == "postgres") {
+        dialect = dexqu.Dialect.Postgres
+    } else if (driver == "mysql") {
+        dialect = dexqu.Dialect.MySQL
+    }
+
+    if (driver != "sqlite") {
+        dsn = "host=" + config.get(base + "host", "127.0.0.1")
+            + " port=" + config.get(base + "port")
+            + " dbname=" + config.get(base + "database")
+            + " user=" + config.get(base + "username")
+            + " password=" + config.get(base + "password")
+    }
+
+    conn = db.open(driver, dsn)
+    if (conn < 0) {
+        throw Exception("Could not open the " + name + " database connection")
+    }
+}
+
+fn connected(): bool {
+    return conn >= 0
+}
+
+fn handle(): int {
+    return conn
+}
+
+fn grammar(): dexqu.Dialect {
+    return dialect
+}
+
+fn statement(sql: string): int {
+    return db.exec(conn, sql)
+}
+
+// prepare compiles a built query and binds its arguments. Step it with
+// db.next, read with db.fill, and release it with db.finalize.
+fn prepare(q: dexqu.Query): int throws Exception {
+    let st: int = db.prepare(conn, q.sql)
+    if (st < 0) {
+        throw Exception("Could not prepare: " + q.sql)
+    }
+
+    for (let i: int = 0; i < q.args.len(); i++) {
+        let at: int = i + 1
+        switch (q.args[i]) {
+            case Value.Int(v): {
+                db.bindLong(st, at, v)
+            }
+            case Value.Real(v): {
+                db.bindDouble(st, at, v)
+            }
+            case Value.Text(v): {
+                db.bindStr(st, at, v)
+            }
+            case Value.Bool(v): {
+                if (v) {
+                    db.bindInt(st, at, 1)
+                } else {
+                    db.bindInt(st, at, 0)
+                }
+            }
+            case Value.Null: {
+                db.bindNull(st, at)
+            }
+        }
+    }
+
+    return st
+}
+
+// scalar runs a query and answers its first column of its first row as a
+// number: a COUNT(*), or an id.
+fn scalar(q: dexqu.Query): long throws Exception {
+    let st: int = prepare(q)
+    let n: long = 0
+    if (db.next(st)) {
+        n = db.col(st, 0)
+    }
+
+    db.finalize(st)
+    return n
+}
+
+// run executes a query that returns no rows and answers how many it changed.
+fn run(q: dexqu.Query): int throws Exception {
+    let st: int = prepare(q)
+    db.step(st)
+    let n: int = db.affected(st)
+    db.finalize(st)
+    return n
+}

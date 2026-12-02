@@ -74,14 +74,24 @@ th{color:var(--heading);font-weight:600}
     <a href="#introduction">Introduction</a>
     <a href="#install">Getting started</a>
     <a href="#structure">How an app is laid out</a>
+    <a href="#framework">How Savy is laid out</a>
     <h4>The basics</h4>
+    <a href="#configuration">Configuration</a>
+    <a href="#bootstrap">Booting the app</a>
     <a href="#routing">Routing</a>
     <a href="#groups">Groups</a>
     <a href="#middleware">Middleware</a>
     <a href="#guards">Guards</a>
     <a href="#responses">Responses</a>
     <a href="#controllers">Controllers</a>
+    <h4>Database</h4>
+    <a href="#database">Connecting</a>
+    <a href="#queries">Queries</a>
+    <a href="#models">Models</a>
+    <a href="#migrations">Migrations</a>
+    <a href="#seeding">Seeding</a>
     <h4>Going further</h4>
+    <a href="#commands">Commands</a>
     <a href="#imports">Imports</a>
     <a href="#performance">What it costs</a>
   </nav>
@@ -90,48 +100,119 @@ th{color:var(--heading);font-weight:600}
 <main>
 <section id="introduction">
   <h1>Savy</h1>
-  <p class="tagline">A web framework for Dex: routes, controllers, middleware and guards, compiled to one native binary.</p>
-  <p>Savy gives a Dex program the shape of a web application: a file of routes, controllers that answer them, middleware that runs before a group of them, and guards that decide who is asking. It is written in Dex and compiles with your app, so there is no runtime to install and no interpreter between a request and your code.</p>
-<pre><code>import "savy/route"
-import "@/app/controllers/userController"
-import "@/app/middleware/auth"
+  <p class="tagline">A web framework for Dex in the shape of Laravel: routes, controllers, middleware, guards, config, a query builder, models and migrations, compiled to one native binary.</p>
+  <p>Savy is to a Dex app what <code>laravel/framework</code> is to a Laravel one. The app is its own project, laid out the way a Laravel app is, and requires Savy as a package. Everything compiles together, so there is no runtime to install and no interpreter between a request and your code.</p>
+<pre><code>import "savy/routing/route"
+import "@/app/http/controllers/userController"
+import "@/app/http/middleware/auth"
 
-fn main(): void {
+fn register(): void {
     let users: userController.UserController = userController.UserController {}
 
     route.group("/api", [auth.check], fn(): void {
         route.get("/users", users.index)
         route.get("/users/:id", users.show)
+        route.post("/users", users.store)
     })
-
-    route.serve(8000)
 }</code></pre>
 </section>
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.47 or later. <code>example-app/</code> in the Savy repository is a working application: copy it as the start of yours.</p>
-<pre class="plain"><code>cd example-app
-dex run main.dx</code></pre>
-  <p>The server listens on port 8000. Try it:</p>
+  <p>Savy needs dex 0.9.47 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+<pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
+cd myapp
+cp .env.example .env
+dex mod download
+dex build main.dx
+
+./build/main migrate      # create the tables
+./build/main db:seed      # add the example users
+./build/main              # serve on APP_PORT, 8000 by default</code></pre>
+  <p>Try it:</p>
 <pre class="plain"><code>curl localhost:8000/api/users                                  # 401: no token
 curl -H "Authorization: Bearer secret" localhost:8000/api/users  # 200</code></pre>
 </section>
 
 <section id="structure">
   <h2>How an app is laid out</h2>
-<pre class="plain"><code>example-app/
-  dex.mod                 the app's module, with Savy as a dependency
-  main.dx                 registers the routes and starts the server
-  routes/api.dx           the routes
-  app/controllers/        handlers, grouped by what they serve
-  app/middleware/         code that runs before a group's handlers
-  app/guards/             code that decides who is asking</code></pre>
-  <p>Savy is a dependency of your app, the way <code>vendor/laravel/framework</code> is to a Laravel app. Your <code>dex.mod</code> names it:</p>
-<pre class="plain"><code>module example.com/app
+<pre class="plain"><code>myapp/
+  .env                     settings for this machine; .env.example is the template
+  dex.mod                  the app's module, with Savy as a dependency
+  main.dx                  boots the app and runs the command line asked for
+  bootstrap/app.dx         says which config, routes, migrations and seeders to load
+  config/app.dx            settings, read from .env with defaults
+  config/database.dx
+  routes/api.dx            the routes
+  app/http/controllers/    handlers, grouped by what they serve
+  app/http/middleware/     code that runs before a group's handlers
+  app/guards/              code that decides who is asking
+  app/models/              a struct per table, and how to query it
+  database/migrations/     one file per change to the schema
+  database/migrations.dx   the list of them, oldest first
+  database/seeders/        rows to start with</code></pre>
+  <p>The app's <code>dex.mod</code> names Savy, and names Savy's own dependency, <code>dexqu</code>: a Dex build reads only the program's <code>dex.mod</code>, and <code>dex get</code> adds a library's requirements as <code>// indirect</code>.</p>
+<pre class="plain"><code>module github.com/you/myapp
 
-require github.com/ensamuel7/savy v0.1.0 as savy</code></pre>
-  <p><code>as savy</code> is what lets every file write <code>import "savy/route"</code> rather than the whole module path.</p>
+require github.com/ensamuel7/savy v0.1.0 as savy
+require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect</code></pre>
+</section>
+
+<section id="framework">
+  <h2>How Savy is laid out</h2>
+  <p>Savy's packages follow Laravel's components, and each is imported by its folder:</p>
+  <table>
+    <tr><th>Import</th><th>Laravel's</th><th>What it does</th></tr>
+    <tr><td><code>savy/foundation/app</code></td><td>Foundation\Application</td><td>Boots the app and runs its commands</td></tr>
+    <tr><td><code>savy/routing/route</code></td><td>Routing</td><td>Routes, groups, middleware, guards</td></tr>
+    <tr><td><code>savy/http/response</code></td><td>Http</td><td>JSON responses</td></tr>
+    <tr><td><code>savy/config/config</code></td><td>Config</td><td>Settings by dotted key</td></tr>
+    <tr><td><code>savy/support/env</code></td><td>Support\Env</td><td>Reads <code>.env</code></td></tr>
+    <tr><td><code>savy/database/db</code></td><td>DB facade</td><td>Queries on a table</td></tr>
+    <tr><td><code>savy/database/schema</code></td><td>Schema facade</td><td>Tables, for migrations</td></tr>
+    <tr><td><code>savy/database/migration</code></td><td>Migrations</td><td>Registers migrations</td></tr>
+  </table>
+  <p>File names are lowercase, as Dex module names are. Where Laravel writes a facade in capitals, an app can do the same with an alias: <code>import "savy/database/db" as "DB"</code>.</p>
+</section>
+
+<section id="configuration">
+  <h2>Configuration</h2>
+  <p><code>.env</code> holds what differs between machines. A variable already set in the environment wins over the file, as it does in Laravel, so a container or a CI job can override any of it.</p>
+<pre class="plain"><code>APP_NAME=Savy
+APP_PORT=8000
+DB_CONNECTION=sqlite
+DB_DATABASE=database/database.sqlite</code></pre>
+  <p>Each file in <code>config/</code> reads it into settings, with a default for each:</p>
+<pre><code>import "savy/config/config"
+import "savy/support/env"
+
+fn load(): void {
+    config.set("app.name", env.get("APP_NAME", "Savy"))
+    config.set("app.port", env.get("APP_PORT", "8000"))
+}</code></pre>
+  <p>Read a setting anywhere with <code>config.get("app.name")</code>, <code>config.integer("app.port", 8000)</code> or <code>config.boolean("app.debug")</code>. <code>env.get</code>, <code>env.integer</code> and <code>env.boolean</code> read <code>.env</code> the same way, but as in Laravel, only config files should: the rest of the app reads config.</p>
+</section>
+
+<section id="bootstrap">
+  <h2>Booting the app</h2>
+  <p><code>bootstrap/app.dx</code> says what the app is made of, in the style of Laravel 11's <code>bootstrap/app.php</code>:</p>
+<pre><code>import "savy/foundation/app"
+import "@/config/app" as "appConfig"
+import "@/config/database"
+import "@/routes/api"
+import "@/database/migrations"
+import "@/database/seeders/databaseSeeder"
+
+fn create(): app.Application {
+    let builder: app.Builder = app.configure()
+        .withConfig([appConfig.load, database.load])
+        .withRouting([api.register])
+        .withMigrations([migrations.register])
+        .withSeeders([databaseSeeder.run])
+
+    return builder.create()
+}</code></pre>
+  <p><code>create()</code> loads <code>.env</code>, then the config files, opens the database if one is configured, and registers the routes and migrations. <code>main.dx</code> is one line, <code>app.create().run()</code>, and <code>run</code> does what the command line asks: see <a href="#commands">Commands</a>.</p>
 </section>
 
 <section id="routing">
@@ -145,7 +226,7 @@ route.delete("/users/:id", users.destroy)</code></pre>
 <pre><code>fn index(req: http.HttpRequest): http.HttpResponse {
     return response.ok({ users: [] })
 }</code></pre>
-  <p>A plain function, a lambda, or a controller's method all fit. A method keeps the controller it was read from, so <code>users.index</code> carries whatever <code>users</code> holds: a database handle, a cache, settings.</p>
+  <p>A plain function, a lambda, or a controller's method all fit. An exception a handler lets escape, such as a failed query, is answered with a 500 and logged with the route, rather than stopping the server.</p>
   <h3>Route parameters</h3>
   <p>A segment written <code>:name</code> matches one segment of the path, and its value is in <code>req.params</code>:</p>
 <pre><code>route.get("/users/:id", users.show)
@@ -174,11 +255,12 @@ fn show(req: http.HttpRequest): http.HttpResponse {
   <h2>Middleware</h2>
   <p>A middleware is a <code>route.Middleware</code>. It receives the request and the next handler in line, and either calls <code>next</code> or answers the request itself:</p>
 <pre><code>import "http"
-import "savy/route"
-import "savy/response"
+import "savy/routing/route"
+import "savy/http/response"
+import "@/app/guards/token"
 
-fn check(req: http.HttpRequest, next: route.Handler): http.HttpResponse {
-    if (req.headers.get("authorization") != "Bearer secret") {
+fn check(req: http.HttpRequest, next: route.Handler): http.HttpResponse throws Exception {
+    if (token.user(req) == null) {
         return response.unauthorized()
     }
 
@@ -189,65 +271,193 @@ fn check(req: http.HttpRequest, next: route.Handler): http.HttpResponse {
 
 <section id="guards">
   <h2>Guards</h2>
-  <p>Middleware can let a request through or refuse it, but it cannot tell the handler <em>who</em> is asking. A guard can. It reads the request and returns the context the handler needs, or <code>null</code> to refuse:</p>
-<pre><code>struct Ctx {
-    userId: long
-    role: string
-}
+  <p>Middleware can let a request through or refuse it, but it cannot tell the handler <em>who</em> is asking. A guard can. It reads the request and returns who is asking, or <code>null</code> to refuse. The skeleton's guard is Laravel's token guard: the user whose <code>api_token</code> the request carries.</p>
+<pre><code>import "http"
+import "@/app/models/user" as "User"
 
-fn user(req: http.HttpRequest): Ctx? {
-    if (req.headers.get("authorization") != "Bearer secret") {
+fn user(req: http.HttpRequest): User? throws Exception {
+    let header: string = req.headers.get("authorization")
+    if (!header.startsWith("Bearer ")) {
         return null
     }
 
-    return Ctx { userId: 7, role: "admin" }
+    return User.query().where("api_token", "=", header.substring(7, header.len())).first()
 }</code></pre>
-  <p>A guarded handler takes the context as its second argument:</p>
-<pre><code>fn show(req: http.HttpRequest, ctx: session.Ctx): http.HttpResponse {
-    return response.ok({ id: ctx.userId, role: ctx.role })
+  <p>A guarded handler takes what the guard returned as its second argument, the way Laravel's <code>$request-&gt;user()</code> hands it over:</p>
+<pre><code>fn show(req: http.HttpRequest, me: User): http.HttpResponse {
+    return response.ok(me)
 }</code></pre>
   <h3>Guarding a set of routes</h3>
   <p><code>route.guard</code> starts a set of routes that share a guard. Chain a prefix and middleware onto it, then register routes on it:</p>
-<pre><code>let account = route.guard(session.user).prefix("/account").middleware([throttle.limit])
+<pre><code>let account = route.guard(token.user).prefix("/account").middleware([throttle.limit])
 
 account.get("/me", profile.show)           // GET /account/me
 account.get("/settings", profile.settings) // GET /account/settings</code></pre>
-  <p>Every route registered on <code>account</code> gets the prefix, runs the middleware, and is answered 401 when the guard returns <code>null</code>. A request the guard accepts reaches the handler with its context. <code>Ctx</code> is your app's own type: Savy does not know what it holds, and the compiler checks that the guard and every handler agree on it.</p>
-  <p>A single guarded route is the same chain, with nothing between: <code>route.guard(session.user).get("/me", profile.show)</code>.</p>
+  <p>Every route registered on <code>account</code> gets the prefix, runs the middleware, and is answered 401 when the guard returns <code>null</code>. The compiler checks that the guard and every handler agree on what is handed over.</p>
 </section>
 
 <section id="responses">
   <h2>Responses</h2>
-  <p><code>savy/response</code> builds JSON answers. Each takes a JSON value, and an object literal already is one, so nothing is encoded by hand:</p>
-<pre><code>return response.ok({ items: items, total: items.len() })
-return response.created({ id: id })
+  <p><code>savy/http/response</code> builds JSON answers from a struct, an array of them, or an object literal:</p>
+<pre><code>return response.ok(users)
+return response.ok({ items: items, total: items.len() })
+return response.created(user)
 return response.noContent()
-return response.badRequest("name is required")
+return response.badRequest("Name is required")
 return response.unauthorized()
 return response.forbidden()
 return response.notFound()
 return response.redirect("/login")</code></pre>
-  <p>Structs and arrays of structs convert inside a literal: <code>{ items: users }</code> with <code>users</code> a <code>User[]</code> is all it takes.</p>
 </section>
 
 <section id="controllers">
   <h2>Controllers</h2>
-  <p>A controller is a struct whose methods are handlers. What the handlers share, such as a database connection, goes in its fields, and each method reads it as it needs:</p>
+  <p>A controller is a struct whose methods are handlers:</p>
 <pre><code>import "http"
-import "savy/response"
+import "str"
+import "savy/http/response"
+import "@/app/models/user" as "User"
 
 struct UserController {
-    db: int
-
-    fn index(req: http.HttpRequest): http.HttpResponse {
-        return response.ok(userStore.all(db))
+    fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
+        return response.ok(User.query().orderBy("name").get())
     }
 
-    fn show(req: http.HttpRequest): http.HttpResponse {
-        return response.ok(userStore.find(db, req.params.get("id")))
+    fn show(req: http.HttpRequest): http.HttpResponse throws Exception {
+        let found: User? = User.find(str.toLong(req.params.get("id")))
+        if (found == null) {
+            return response.notFound()
+        }
+
+        return response.ok(found)
     }
 }</code></pre>
-  <p>Build one when the app starts and register its methods: <code>route.get("/users", users.index)</code>.</p>
+  <p>Build one when the routes are registered and hand over its methods: <code>route.get("/users", users.index)</code>. What the handlers share goes in its fields.</p>
+</section>
+
+<section id="database">
+  <h2>Connecting</h2>
+  <p><code>config/database.dx</code> describes each connection, and <code>DB_CONNECTION</code> picks one: <code>sqlite</code>, <code>postgres</code> or <code>mysql</code>. The app opens it while it boots. Postgres and MySQL need their client libraries installed when the app is built; SQLite is built in.</p>
+<pre class="plain"><code>DB_CONNECTION=postgres
+DB_HOST=127.0.0.1
+DB_PORT=5432
+DB_DATABASE=myapp
+DB_USERNAME=myapp
+DB_PASSWORD=secret</code></pre>
+  <p>Queries are built with <a href="https://github.com/ensamuel7/dex-modules/tree/main/dexqu">dexqu</a>, so every name is quoted, every value is bound, and the SQL is written for the connection's dialect.</p>
+</section>
+
+<section id="queries">
+  <h2>Queries</h2>
+  <p><code>db.table</code> starts a query, given the table and the struct to read its rows into. The struct's fields are the columns, each the snake_case of its name (<code>createdAt</code> is <code>created_at</code>), or its <code>db</code> tag:</p>
+<pre><code>import "savy/database/db" as "DB"
+
+struct User {
+    id: long
+    name: string
+    email: string
+    createdAt: string
+}
+
+let users = DB.table("users", User {})
+
+let all: User[] = users.orderBy("name").get()
+let ada: User? = users.where("email", "=", "ada@example.com").first()
+let one: User? = users.find(1)
+let admins: long = users.where("is_admin", "=", "1").count()
+let page: User[] = users.latest().limit(20).offset(40).get()</code></pre>
+  <p><code>where</code> takes the column, an operator (<code>= != &lt;&gt; &lt; &lt;= &gt; &gt;= like</code>) and the value as a string, as request input arrives. The value is bound, never written into the SQL, and the database reads it as the column's type. There are also <code>whereIn</code>, <code>whereNull</code>, <code>whereNotNull</code>, <code>orderBy</code>, <code>latest</code>, <code>oldest</code>, <code>limit</code>, <code>offset</code> and <code>exists</code>. Anything else can be written with dexqu and passed to <code>whereExpr</code>.</p>
+  <p>Each method returns a new query, so a base query can be kept and narrowed two ways without the two interfering.</p>
+  <h3>Writing</h3>
+<pre><code>let id: long = users.insert({ name: "Ada", email: "ada@example.com" })
+let made: User? = users.create({ name: "Grace", email: "grace@example.com" })
+let changed: int = users.where("id", "=", "2").update({ name: "Grace Hopper" })
+let removed: int = users.where("id", "=", "2").delete()</code></pre>
+  <p><code>create</code> inserts and reads the row back, and fills <code>created_at</code> and <code>updated_at</code> when the struct has <code>createdAt</code> and <code>updatedAt</code> fields; <code>update</code> fills <code>updated_at</code>. An insert that fails, on a unique column for instance, throws.</p>
+  <div class="note"><strong>A forgotten where is refused.</strong> <code>update</code> and <code>delete</code> on a query with no condition throw instead of changing every row.</div>
+</section>
+
+<section id="models">
+  <h2>Models</h2>
+  <p>A model is a file in <code>app/models/</code>: the struct, and how to query its table.</p>
+<pre><code>import "savy/database/db" as "DB"
+import "savy/database/query" as "builder"
+
+struct User {
+    id: long
+    name: string
+    email: string
+    isAdmin: bool
+    createdAt: string
+}
+
+fn query(): builder.Query&lt;User&gt; {
+    return DB.table("users", User {})
+}
+
+fn find(id: long): User? throws Exception {
+    let q: builder.Query&lt;User&gt; = query()
+    return q.find(id)
+}</code></pre>
+  <p>Import it under the model's name and it reads like Eloquent: <code>User.query().where(...)</code>, <code>User.find(1)</code>. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for.</p>
+</section>
+
+<section id="migrations">
+  <h2>Migrations</h2>
+  <p>A migration is a file in <code>database/migrations/</code>, named for when it was written, with an <code>up</code> and a <code>down</code>:</p>
+<pre><code>import "savy/database/schema"
+
+fn up(): void {
+    schema.create("users", fn(table: &amp;schema.Blueprint): void {
+        table.id()
+        table.string("name")
+        table.string("email").unique()
+        table.string("api_token", 80).unique().nullable()
+        table.boolean("is_admin").default("0")
+        table.timestamps()
+    })
+}
+
+fn down(): void {
+    schema.dropIfExists("users")
+}</code></pre>
+  <p><code>database/migrations.dx</code> lists them, oldest first. A file name that starts with a digit is imported under an alias:</p>
+<pre><code>import "savy/database/migration"
+import "@/database/migrations/2026_12_02_000000_create_users_table" as "createUsersTable"
+
+fn register(): void {
+    migration.add("2026_12_02_000000_create_users_table", createUsersTable.up, createUsersTable.down)
+}</code></pre>
+  <p>Which have run is kept in a <code>migrations</code> table, in batches, as Laravel keeps it. Each runs in a transaction, so one that fails part-way leaves the schema as it was on databases whose DDL is transactional (SQLite and Postgres).</p>
+  <h3>Columns</h3>
+  <p><code>id</code>, <code>string</code>, <code>text</code>, <code>integer</code>, <code>bigInteger</code>, <code>boolean</code>, <code>double</code>, <code>decimal</code>, <code>json</code>, <code>date</code>, <code>timestamp</code>, <code>timestamps</code>, <code>softDeletes</code>, <code>rememberToken</code> and <code>foreignId</code>, each written for the connection's database. After a column: <code>nullable</code>, <code>unique</code>, <code>index</code>, <code>default</code>, and on a <code>foreignId</code>, <code>constrained</code>, <code>cascadeOnDelete</code> and <code>nullOnDelete</code>.</p>
+  <p><code>schema.table</code> changes a table that exists, <code>schema.drop</code>, <code>dropIfExists</code> and <code>rename</code> do what they say, and <code>schema.hasTable</code> asks.</p>
+</section>
+
+<section id="seeding">
+  <h2>Seeding</h2>
+  <p>A seeder is a function that adds rows. <code>database/seeders/databaseSeeder.dx</code> is the one <code>db:seed</code> runs:</p>
+<pre><code>import "@/app/models/user" as "User"
+
+fn run(): void {
+    User.query().create({ name: "Ada Lovelace", email: "ada@example.com", api_token: "secret", is_admin: true })
+}</code></pre>
+</section>
+
+<section id="commands">
+  <h2>Commands</h2>
+  <p>The app's binary is also its <code>artisan</code>:</p>
+  <table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td><code>./build/main</code> or <code>serve</code></td><td>Serves on <code>app.port</code></td></tr>
+    <tr><td><code>migrate</code></td><td>Runs the migrations that have not run, as one batch</td></tr>
+    <tr><td><code>migrate:rollback</code></td><td>Reverts the last batch</td></tr>
+    <tr><td><code>migrate:reset</code></td><td>Reverts every batch</td></tr>
+    <tr><td><code>migrate:fresh</code></td><td>Reverts everything and runs it all again</td></tr>
+    <tr><td><code>migrate:status</code></td><td>Lists which have run</td></tr>
+    <tr><td><code>db:seed</code></td><td>Runs the seeders</td></tr>
+    <tr><td><code>route:list</code></td><td>Lists the routes</td></tr>
+  </table>
 </section>
 
 <section id="imports">
@@ -256,16 +466,19 @@ struct UserController {
   <table>
     <tr><th>What</th><th>Write</th></tr>
     <tr><td>The standard library</td><td><code>import "http"</code></td></tr>
-    <tr><td>A file of your own app</td><td><code>import "@/app/controllers/userController"</code></td></tr>
-    <tr><td>Savy, or any dependency</td><td><code>import "savy/route"</code></td></tr>
+    <tr><td>A file of your own app</td><td><code>import "@/app/http/controllers/userController"</code></td></tr>
+    <tr><td>Savy, or any dependency</td><td><code>import "savy/routing/route"</code></td></tr>
+    <tr><td>Under another name</td><td><code>import "@/app/models/user" as "User"</code></td></tr>
   </table>
   <p><code>@/</code> is the root of your app, wherever the importing file sits, so nothing needs a chain of <code>../</code>. A dependency is imported by the name your <code>dex.mod</code> gives it with <code>as</code>.</p>
+  <div class="note"><strong>Import the db facade under an alias,</strong> <code>as "DB"</code>. A module imported as <code>db</code> currently hides Dex's own <code>db</code> module from Savy's files, a compiler bug that the alias steps around.</div>
 </section>
 
 <section id="performance">
   <h2>What it costs</h2>
-  <p>Savy's conveniences are resolved when your routes are registered, not when a request arrives.</p>
-  <div class="note cost"><strong>At start-up,</strong> each route's middleware is wrapped around its handler once, into a single function. <strong>Per request,</strong> that costs one call for each middleware and nothing else: no lookup of which group a route belongs to, and no list of middleware walked.</div>
+  <p>Savy's conveniences are resolved when the app boots, not when a request arrives.</p>
+  <div class="note cost"><strong>At start-up,</strong> each route's middleware is wrapped around its handler once, into a single function, and config is read into a table. <strong>Per request,</strong> that costs one call for each middleware and nothing else: no lookup of which group a route belongs to, and no list of middleware walked.</div>
+  <p>A query is built by dexqu in about two microseconds and runs as a prepared statement with its values bound. Rows are read straight into the model's struct with <code>db.fill</code>, so there is no intermediate map per row.</p>
   <p>Routing itself is Dex's HTTP server: exact paths match by hash and parameterised ones by segment, in compiled code, with the server's own options (worker processes, <code>io_uring</code>, gzip) available to a Savy app as to any Dex program.</p>
 </section>
 </main>

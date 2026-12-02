@@ -1,7 +1,0 @@
-import "savy/route"
-import "@/routes/api"
-
-fn main(): void {
-    api.register()
-    route.serve(8000)
-}

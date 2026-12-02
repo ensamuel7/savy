@@ -1,0 +1,170 @@
+import "db"
+import "fmt"
+import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/database/connection"
+import "@/database/schema"
+
+// One migration: its name, conventionally its file's, and what applying and
+// reverting it do.
+struct Migration {
+    name: string
+    up: fn(): void
+    down: fn(): void
+}
+
+struct Ran {
+    migration: string
+    batch: int
+}
+
+let migrations: Migration[] = []
+
+fn add(name: string, up: fn(): void, down: fn(): void): void {
+    migrations.push(Migration { name: name, up: up, down: down })
+}
+
+// migrate applies every migration that has not run yet, as one new batch.
+fn migrate(): void throws Exception {
+    ensureTable()
+    let ran: Ran[] = history()
+    let batch: int = lastBatch(ran) + 1
+    let applied: int = 0
+
+    foreach (migrations as m) {
+        if (hasRun(ran, m.name)) {
+            continue
+        }
+
+        fmt.println("  migrating  " + m.name)
+        inTransaction(m.up)
+        connection.run(dexqu.insertInto("migrations").set("migration", dexqu.text(m.name)).set("batch", dexqu.integer(batch)).build(connection.grammar()))
+        applied++
+    }
+
+    if (applied == 0) {
+        fmt.println("  nothing to migrate")
+    }
+}
+
+// rollback reverts the last batch, newest migration first.
+fn rollback(): void throws Exception {
+    ensureTable()
+    let ran: Ran[] = history()
+    let batch: int = lastBatch(ran)
+    if (batch == 0) {
+        fmt.println("  nothing to roll back")
+        return
+    }
+
+    revert(ran, batch)
+}
+
+// reset reverts every batch, newest first.
+fn reset(): void throws Exception {
+    ensureTable()
+    let ran: Ran[] = history()
+    for (let b: int = lastBatch(ran); b > 0; b--) {
+        revert(ran, b)
+    }
+}
+
+// fresh reverts everything, then applies everything again.
+fn fresh(): void throws Exception {
+    reset()
+    migrate()
+}
+
+fn status(): void throws Exception {
+    ensureTable()
+    let ran: Ran[] = history()
+    foreach (migrations as m) {
+        if (hasRun(ran, m.name)) {
+            fmt.println("  ran      " + m.name)
+        } else {
+            fmt.println("  pending  " + m.name)
+        }
+    }
+}
+
+private fn revert(ran: Ran[], batch: int): void throws Exception {
+    for (let i: int = migrations.len() - 1; i >= 0; i--) {
+        let m: Migration = migrations[i]
+        if (!inBatch(ran, m.name, batch)) {
+            continue
+        }
+
+        fmt.println("  rolling back  " + m.name)
+        inTransaction(m.down)
+        connection.run(dexqu.deleteFrom("migrations").where(dexqu.col("migration").eq(dexqu.text(m.name))).build(connection.grammar()))
+    }
+}
+
+// inTransaction runs one migration so that a failure part-way leaves the
+// schema as it was, on the databases whose DDL is transactional.
+private fn inTransaction(step: fn(): void): void throws Exception {
+    connection.statement("BEGIN")
+    try {
+        step()
+    } catch (e: Exception) {
+        connection.statement("ROLLBACK")
+        throw e
+    }
+
+    connection.statement("COMMIT")
+}
+
+private fn ensureTable(): void throws Exception {
+    if (schema.hasTable("migrations")) {
+        return
+    }
+
+    schema.create("migrations", fn(table: &schema.Blueprint): void {
+        table.id()
+        table.string("migration")
+        table.integer("batch")
+    })
+}
+
+private fn history(): Ran[] throws Exception {
+    let st: int = connection.prepare(dexqu.from("migrations").columns(["migration", "batch"]).orderBy("id").build(connection.grammar()))
+    let out: Ran[] = []
+    while (db.next(st)) {
+        let r: Ran = Ran {}
+        db.fill(r, st)
+        out.push(r)
+    }
+
+    db.finalize(st)
+    return out
+}
+
+private fn hasRun(ran: Ran[], name: string): bool {
+    foreach (ran as r) {
+        if (r.migration == name) {
+            return true
+        }
+    }
+
+    return false
+}
+
+private fn inBatch(ran: Ran[], name: string, batch: int): bool {
+    foreach (ran as r) {
+        if (r.migration == name && r.batch == batch) {
+            return true
+        }
+    }
+
+    return false
+}
+
+private fn lastBatch(ran: Ran[]): int {
+    let last: int = 0
+    foreach (ran as r) {
+        if (r.batch > last) {
+            last = r.batch
+        }
+    }
+
+    return last
+}

@@ -1,0 +1,116 @@
+import "fmt"
+import "os"
+import "@/support/env"
+import "@/config/config"
+import "@/routing/route"
+import "@/database/connection"
+import "@/database/migrator"
+
+type Step = fn(): void
+
+struct Application {
+    name: string
+    seeders: Step[]
+
+    // run does what the command line asks, as artisan would: serve with no
+    // arguments, or one of the commands below.
+    fn run(): void throws Exception {
+        let args: string[] = os.args()
+        let command: string = "serve"
+        if (args.len() > 0) {
+            command = args[0]
+        }
+
+        switch (command) {
+            case "serve": {
+                let port: int = config.integer("app.port", 8000)
+                fmt.println("  " + name + " serving on http://localhost:" + port)
+                route.serve(port)
+            }
+            case "migrate": {
+                migrator.migrate()
+            }
+            case "migrate:rollback": {
+                migrator.rollback()
+            }
+            case "migrate:reset": {
+                migrator.reset()
+            }
+            case "migrate:fresh": {
+                migrator.fresh()
+            }
+            case "migrate:status": {
+                migrator.status()
+            }
+            case "db:seed": {
+                foreach (seeders as step) {
+                    step()
+                }
+
+                fmt.println("  seeded")
+            }
+            case "route:list": {
+                route.list()
+            }
+            default: {
+                fmt.println("  Unknown command '" + command + "'")
+                fmt.println("  commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, db:seed, route:list")
+                os.exit(1)
+            }
+        }
+    }
+}
+
+// What bootstrap/app.dx describes: the config files to load, the route files
+// to register, the migrations and the seeders. configure() starts one, as Laravel's
+// Application::configure() does, and create() boots it.
+struct Builder {
+    configs: Step[]
+    routes: Step[]
+    migrations: Step[]
+    seeders: Step[]
+
+    fn withConfig(files: Step[]): Builder {
+        return Builder { configs: files, routes: routes, migrations: migrations, seeders: seeders }
+    }
+
+    fn withRouting(files: Step[]): Builder {
+        return Builder { configs: configs, routes: files, migrations: migrations, seeders: seeders }
+    }
+
+    fn withMigrations(files: Step[]): Builder {
+        return Builder { configs: configs, routes: routes, migrations: files, seeders: seeders }
+    }
+
+    fn withSeeders(files: Step[]): Builder {
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: files }
+    }
+
+    // create loads .env, then the config files, opens the database when one
+    // is configured, and registers the routes and migrations.
+    fn create(): Application throws Exception {
+        env.load(".env")
+        foreach (configs as step) {
+            step()
+        }
+
+        if (config.has("database.default")) {
+            connection.connect()
+        }
+
+        foreach (routes as step) {
+            step()
+        }
+
+        foreach (migrations as step) {
+            step()
+        }
+
+        return Application { name: config.get("app.name", "Savy"), seeders: seeders }
+    }
+}
+
+fn configure(): Builder {
+    let none: Step[] = []
+    return Builder { configs: none, routes: none, migrations: none, seeders: none }
+}

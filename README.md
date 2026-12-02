@@ -1,34 +1,48 @@
 # Savy
 
-A web framework for [Dex](https://github.com/ensamuel7/dex), in the spirit of Laravel: routes, controllers, middleware and guards, compiled to a native binary.
+A web framework for [Dex](https://github.com/ensamuel7/dex) in the shape of Laravel: routes, controllers, middleware, guards, config from `.env`, a query builder, models, migrations and seeders, compiled to one native binary.
+
+This repository is the framework, what `laravel/framework` is to Laravel. An app is its own project and requires Savy as a package. Start one from [savy-app](https://github.com/ensamuel7/savy-app), the skeleton, as a Laravel project starts from `laravel/laravel`.
 
 ```dex
-import "savy/route"
-import "@/app/controllers/userController"
-import "@/app/middleware/auth"
+import "savy/routing/route"
+import "@/app/http/controllers/userController"
+import "@/app/http/middleware/auth"
 
-fn main(): void {
+fn register(): void {
     let users: userController.UserController = userController.UserController {}
 
     route.group("/api", [auth.check], fn(): void {
         route.get("/users", users.index)
-        route.get("/users/:id", users.show)
+        route.post("/users", users.store)
     })
-
-    route.serve(8000)
 }
 ```
 
-## Start
+## Packages
 
-`example-app/` is a working application. Copy it, then:
+| Import | Laravel's | What it does |
+|---|---|---|
+| `savy/foundation/app` | Foundation | Boots the app; serves, migrates, seeds, lists routes |
+| `savy/routing/route` | Routing | Routes, groups, middleware, guards |
+| `savy/http/response` | Http | JSON responses |
+| `savy/config/config` | Config | Settings by dotted key |
+| `savy/support/env` | Support\Env | Reads `.env` |
+| `savy/database/db` | DB | Queries on a table, read into structs |
+| `savy/database/schema` | Schema | Tables, for migrations |
+| `savy/database/migration` | Migrations | Registers migrations |
 
-```sh
-dex run main.dx
+Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/main/dexqu), so names are quoted, values are bound, and SQL is written for SQLite, Postgres or MySQL.
+
+## Requirements
+
+dex 0.9.47 or later. An app's `dex.mod` requires Savy and, as `// indirect`, dexqu, because a Dex build reads only the program's `dex.mod`:
+
 ```
-
-Savy needs dex 0.9.47 or later.
+require github.com/ensamuel7/savy v0.1.0 as savy
+require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect
+```
 
 ## Docs
 
-Open [docs/index.html](docs/index.html) in a browser: routing, groups, middleware, guards, responses, controllers, and what each costs.
+Open [docs/index.html](docs/index.html) in a browser.
