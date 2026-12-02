@@ -97,6 +97,7 @@ th{color:var(--heading);font-weight:600}
     <h4>Background work</h4>
     <a href="#events">Events</a>
     <a href="#http-client">HTTP client</a>
+    <a href="#warden">Warden: API tokens</a>
     <a href="#security">Encryption and hashing</a>
     <a href="#rate-limiting">Rate limiting</a>
     <a href="#helpers">String helpers</a>
@@ -192,6 +193,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
     <tr><td><code>savy/database/migration</code></td><td>Migrations</td><td>Registers migrations</td></tr>
     <tr><td><code>savy/events/event</code></td><td>Events</td><td>Listeners, run at once or queued</td></tr>
     <tr><td><code>savy/http/client</code></td><td>Http client</td><td>Requests out, with tokens, timeouts and retries</td></tr>
+    <tr><td><code>savy/auth/warden</code></td><td>Sanctum</td><td>API tokens with abilities and expiry</td></tr>
     <tr><td><code>savy/encryption/crypt</code></td><td>Encryption</td><td>AES-256-GCM with the app's key</td></tr>
     <tr><td><code>savy/hashing/hash</code></td><td>Hashing</td><td>Passwords</td></tr>
     <tr><td><code>savy/cache/rateLimiter</code></td><td>RateLimiter</td><td>Attempts by key, and the throttle middleware</td></tr>
@@ -683,6 +685,44 @@ if (res.successful()) {
 let page: Http.Response = Http.get("https://example.com")
 let form: Http.Response = Http.request().asForm().post(url, { name: "Ada" })</code></pre>
   <p>A body is sent as JSON, or as a form after <code>asForm()</code>. <code>retry</code> tries again when the connection fails or the server answers 5xx. A <code>Response</code> has <code>status</code>, <code>body</code>, <code>json()</code>, <code>header(name)</code>, <code>ok()</code>, <code>successful()</code>, <code>failed()</code>, <code>clientError()</code> and <code>serverError()</code>. A host that cannot be reached is a response with status 0, never an exception.</p>
+</section>
+
+<section id="warden">
+  <h2>Warden: API tokens</h2>
+  <p><code>savy/auth/warden</code> issues API tokens, as Laravel Sanctum's personal access tokens. A token is given once, as <code>&lt;id&gt;|&lt;secret&gt;</code>; the database keeps only the SHA-256 of the secret, so the table leaking leaks no token that works. A token may be limited to abilities, may expire, and is revoked by deleting it. The <code>personal_access_tokens</code> table comes from the skeleton's migration.</p>
+<pre><code>import "savy/auth/warden"
+import "savy/hashing/hash"
+
+// POST /api/login { email, password, deviceName }
+let found: Credentials? = DB.table("users", Credentials {}).where("email", "=", input.data.email).first()
+if (found == null || !hash.check(input.data.password, found.password)) {
+    return response.send(422, { message: "These credentials do not match our records." })
+}
+
+let issued: warden.NewToken = warden.createToken(found.id, input.data.deviceName)
+return response.created({ token: issued.plainText })</code></pre>
+  <p>The client sends it as <code>Authorization: Bearer &lt;token&gt;</code>. The app's guard turns it into its user, and every route behind the guard gets that user:</p>
+<pre><code>// app/guards/token.dx
+fn user(req: http.HttpRequest): User? throws Exception {
+    let t: warden.Token? = warden.token(req)
+    if (t == null) {
+        return null
+    }
+
+    return User.find(t.userId)
+}</code></pre>
+  <table>
+    <tr><th>Call</th><th>Does</th></tr>
+    <tr><td><code>createToken(userId, name, abilities = ["*"], expiresIn = 0)</code></td><td>Issues a token; <code>expiresIn</code> in seconds, 0 for never</td></tr>
+    <tr><td><code>token(req)</code>, <code>find(text)</code></td><td>The valid token a request or text names, or null</td></tr>
+    <tr><td><code>t.can("orders:write")</code>, <code>t.cant(...)</code></td><td>Whether the token has an ability; <code>"*"</code> has all</td></tr>
+    <tr><td><code>tokens(userId)</code></td><td>A user's tokens, newest first, for a settings page</td></tr>
+    <tr><td><code>revoke(id)</code>, <code>revokeAll(userId)</code></td><td>Signs out one device, or every one</td></tr>
+    <tr><td><code>pruneExpired()</code></td><td>Deletes expired tokens; schedule it daily</td></tr>
+    <tr><td><code>authenticate</code></td><td>Middleware: 401 without a valid token, as <code>auth:sanctum</code></td></tr>
+    <tr><td><code>ability(["users:manage"])</code></td><td>Middleware: 403 unless the token has every ability</td></tr>
+  </table>
+  <p>A token's last use is noted at most once a minute, so a busy client does not write on every request.</p>
 </section>
 
 <section id="security">

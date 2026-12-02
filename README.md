@@ -35,6 +35,7 @@ fn register(): void {
 | `savy/database/migration` | Migrations | Registers migrations |
 | `savy/events/event` | Events | Listeners, run at once or queued |
 | `savy/http/client` | Http client | Requests out, with tokens, timeouts and retries |
+| `savy/auth/warden` | Sanctum | API tokens with abilities and expiry, stored as hashes |
 | `savy/encryption/crypt` | Encryption | AES-256-GCM with the app's key |
 | `savy/hashing/hash` | Hashing | Passwords, PBKDF2, and bcrypt hashes from Laravel |
 | `savy/cache/rateLimiter` | RateLimiter | Attempts by key, and the throttle middleware |

@@ -1,0 +1,256 @@
+import "crypto"
+import "db"
+import "http"
+import "json"
+import "str"
+import "time"
+import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/database/connection"
+import "@/http/request"
+import "@/http/response"
+import "@/support/strings"
+
+// Warden: API tokens, as Laravel Sanctum's personal access tokens. A token
+// is given once, as "<id>|<secret>"; the database keeps only the SHA-256 of
+// the secret, so the table leaking leaks no token that works. A token may be
+// limited to abilities, may expire, and is revoked by deleting it.
+//
+//     let issued: warden.NewToken = warden.createToken(user.id, "iphone", ["orders:read"])
+//     return response.created({ token: issued.plainText })
+//
+// A request carries it as Authorization: Bearer <token>. The app's guard
+// turns it into its user:
+//
+//     fn user(req: http.HttpRequest): User? throws Exception {
+//         let t: warden.Token? = warden.token(req)
+//         if (t == null) {
+//             return null
+//         }
+//         return User.find(t.userId)
+//     }
+//
+// The personal_access_tokens table comes from the skeleton's migration.
+
+type Handler = fn(http.HttpRequest): http.HttpResponse
+type Middleware = fn(http.HttpRequest, Handler): http.HttpResponse
+
+struct Token {
+    id: long
+    userId: long
+    name: string
+    abilities: string[]
+    lastUsedAt: long
+    expiresAt: long
+    createdAt: long
+
+    // can says whether the token may do something: it was given the ability,
+    // or "*", every ability.
+    fn can(ability: string): bool {
+        return abilities.contains("*") || abilities.contains(ability)
+    }
+
+    fn cant(ability: string): bool {
+        return !can(ability)
+    }
+}
+
+// What createToken gives: the token, and the text to hand the client, which
+// is never seen again.
+struct NewToken {
+    token: Token
+    plainText: string
+}
+
+// createToken issues a token for a user, with abilities, "*" for all, and an
+// expiry in seconds, 0 for none.
+fn createToken(userId: long, name: string, abilities: string[] = ["*"], expiresIn: int = 0): NewToken throws Exception {
+    let secret: string = crypto.randomHex(20)
+    let now: long = time.unixNow()
+    let expires: long = 0
+    if (expiresIn > 0) {
+        expires = now + str.toLong("" + expiresIn)
+    }
+
+    let st: int = connection.prepare(
+        dexqu.insertInto("personal_access_tokens")
+            .set("tokenable_id", dexqu.bigint(userId))
+            .set("name", dexqu.text(name))
+            .set("token", dexqu.text(crypto.sha256Hex(secret)))
+            .set("abilities", dexqu.text(json.encode(abilities)))
+            .set("expires_at", dexqu.bigint(expires))
+            .set("last_used_at", dexqu.bigint(0))
+            .set("created_at", dexqu.bigint(now))
+            .returning(["id"])
+            .build(connection.grammar())
+    )
+    if (!db.next(st)) {
+        db.finalize(st)
+        throw Exception("Could not create the token")
+    }
+
+    let id: long = db.col(st, 0)
+    db.finalize(st)
+    let t: Token = Token { id: id, userId: userId, name: name, abilities: abilities, lastUsedAt: 0, expiresAt: expires, createdAt: now }
+    return NewToken { token: t, plainText: "" + id + "|" + secret }
+}
+
+// find is the token a client's text names, or null when there is none, it
+// does not match, or it has expired. It notes when it was last used, at most
+// once a minute.
+fn find(plainText: string): Token? throws Exception {
+    let bar: int = plainText.indexOf("|")
+    if (bar <= 0) {
+        return null
+    }
+
+    let id: long = str.toLong(plainText.substring(0, bar))
+    let secret: string = plainText.substring(bar + 1, plainText.len())
+    if (id <= 0 || secret.isEmpty()) {
+        return null
+    }
+
+    let st: int = connection.prepare(
+        dexqu.from("personal_access_tokens")
+            .columns(["tokenable_id", "name", "token", "abilities", "last_used_at", "expires_at", "created_at"])
+            .where(dexqu.col("id").eq(dexqu.bigint(id)))
+            .build(connection.grammar())
+    )
+    if (!db.next(st)) {
+        db.finalize(st)
+        return null
+    }
+
+    let userId: long = db.col(st, 0)
+    let name: string = db.col(st, 1)
+    let hashed: string = db.col(st, 2)
+    let abilities: string = db.col(st, 3)
+    let lastUsed: long = db.col(st, 4)
+    let expires: long = db.col(st, 5)
+    let created: long = db.col(st, 6)
+    db.finalize(st)
+
+    let now: long = time.unixNow()
+    if (!crypto.secureEquals(hashed, crypto.sha256Hex(secret)) || (expires > 0 && expires <= now)) {
+        return null
+    }
+
+    if (now - lastUsed >= 60) {
+        connection.run(dexqu.update("personal_access_tokens").set("last_used_at", dexqu.bigint(now)).where(dexqu.col("id").eq(dexqu.bigint(id))).build(connection.grammar()))
+        lastUsed = now
+    }
+
+    let list: string[] = []
+    let parsed: json.Value = json.decode(abilities)
+    for (let i: int = 0; i < parsed.len(); i++) {
+        list.push(parsed[i].asString())
+    }
+
+    return Token { id: id, userId: userId, name: name, abilities: list, lastUsedAt: lastUsed, expiresAt: expires, createdAt: created }
+}
+
+// token is the token a request carries as a bearer token, or null.
+fn token(req: http.HttpRequest): Token? throws Exception {
+    let bearer: string = request.bearerToken(req)
+    if (bearer.isEmpty()) {
+        return null
+    }
+
+    return find(bearer)
+}
+
+// tokens lists a user's tokens, newest first, as a settings page shows them.
+fn tokens(userId: long): Token[] throws Exception {
+    let st: int = connection.prepare(
+        dexqu.from("personal_access_tokens")
+            .columns(["id", "name", "abilities", "last_used_at", "expires_at", "created_at"])
+            .where(dexqu.col("tokenable_id").eq(dexqu.bigint(userId)))
+            .orderBy("id DESC")
+            .build(connection.grammar())
+    )
+    let out: Token[] = []
+    while (db.next(st)) {
+        let id: long = db.col(st, 0)
+        let name: string = db.col(st, 1)
+        let abilities: string = db.col(st, 2)
+        let lastUsed: long = db.col(st, 3)
+        let expires: long = db.col(st, 4)
+        let created: long = db.col(st, 5)
+        let list: string[] = []
+        let parsed: json.Value = json.decode(abilities)
+        for (let i: int = 0; i < parsed.len(); i++) {
+            list.push(parsed[i].asString())
+        }
+
+        out.push(Token { id: id, userId: userId, name: name, abilities: list, lastUsedAt: lastUsed, expiresAt: expires, createdAt: created })
+    }
+
+    db.finalize(st)
+    return out
+}
+
+// revoke deletes one token: signing out of one device.
+fn revoke(tokenId: long): void throws Exception {
+    connection.run(dexqu.deleteFrom("personal_access_tokens").where(dexqu.col("id").eq(dexqu.bigint(tokenId))).build(connection.grammar()))
+}
+
+// revokeAll deletes every token a user has: signing out everywhere.
+fn revokeAll(userId: long): int throws Exception {
+    return connection.run(dexqu.deleteFrom("personal_access_tokens").where(dexqu.col("tokenable_id").eq(dexqu.bigint(userId))).build(connection.grammar()))
+}
+
+// pruneExpired deletes expired tokens; schedule it daily.
+fn pruneExpired(): int throws Exception {
+    let now: long = time.unixNow()
+    return connection.run(
+        dexqu.deleteFrom("personal_access_tokens")
+            .where(dexqu.and([dexqu.col("expires_at").gt(dexqu.bigint(0)), dexqu.col("expires_at").lte(dexqu.bigint(now))]))
+            .build(connection.grammar())
+    )
+}
+
+// authenticate is middleware letting through only requests with a valid
+// token, as auth:sanctum: 401 otherwise.
+fn authenticate(req: http.HttpRequest, next: Handler): http.HttpResponse throws Exception {
+    if (token(req) == null) {
+        return response.unauthorized()
+    }
+
+    return next(req)
+}
+
+// ability is middleware letting through only a token with every one of
+// these abilities: 403 otherwise, 401 without a valid token.
+//
+//     route.group("/admin", [warden.ability(["users:manage"])], fn(): void { ... })
+fn ability(abilities: string[]): Middleware {
+    return fn(req: http.HttpRequest, next: Handler): http.HttpResponse {
+        let t: Token? = null
+        try {
+            t = token(req)
+        } catch (e: Exception) {
+            return response.send(500, { error: "Server error" })
+        }
+
+        if (t == null) {
+            return response.unauthorized()
+        }
+
+        foreach (abilities as a) {
+            if (t.cant(a)) {
+                return response.send(403, { message: "Invalid ability provided." })
+            }
+        }
+
+        return next(req)
+    }
+}
+
+// abilitiesText is a token's abilities as JSON, for a listing.
+fn abilitiesText(t: Token): string {
+    let quoted: string[] = []
+    foreach (t.abilities as a) {
+        quoted.push(strings.quoted(a))
+    }
+
+    return "[" + strings.join(quoted, ",") + "]"
+}
