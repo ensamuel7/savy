@@ -1,5 +1,5 @@
 import "http"
-import "laravel/response"
+import "savy/response"
 
 struct UserController {
     fn index(req: http.HttpRequest): http.HttpResponse {

@@ -1,5 +1,5 @@
 import "http"
-import "laravel/response"
+import "savy/response"
 import "@/app/guards/session"
 
 fn show(req: http.HttpRequest, ctx: session.Ctx): http.HttpResponse {

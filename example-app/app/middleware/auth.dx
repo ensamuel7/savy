@@ -1,6 +1,6 @@
 import "http"
-import "laravel/route"
-import "laravel/response"
+import "savy/route"
+import "savy/response"
 
 fn check(req: http.HttpRequest, next: route.Handler): http.HttpResponse {
     if (req.headers.get("authorization") != "Bearer secret") {

@@ -1,3 +1,3 @@
-module github.com/ensamuel7/laravel-dex
+module github.com/ensamuel7/savy
 
 dex 0.9.46

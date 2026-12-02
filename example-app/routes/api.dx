@@ -1,4 +1,4 @@
-import "laravel/route"
+import "savy/route"
 import "@/app/controllers/userController"
 import "@/app/middleware/auth"
 import "@/app/controllers/profileController"
