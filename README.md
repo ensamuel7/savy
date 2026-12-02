@@ -1,8 +1,8 @@
 # Savy
 
-A web framework for [Dex](https://github.com/ensamuel7/dex) in the shape of Laravel: routes, controllers, middleware, guards, config from `.env`, a query builder, models, migrations and seeders, compiled to one native binary.
+A Laravel-style framework for Dex. Routing, typed models, queues, broadcasting, auth and more, compiled to a single native binary.
 
-This repository is the framework, what `laravel/framework` is to Laravel. An app is its own project and requires Savy as a package. Start one from [savy-app](https://github.com/ensamuel7/savy-app), the skeleton, as a Laravel project starts from `laravel/laravel`.
+This repository is the framework, as `laravel/framework` is for Laravel. Start a new app from [savy-app](https://github.com/ensamuel7/savy-app), the skeleton, as you would from `laravel/laravel`.
 
 ```dex
 import "savy/routing/route"
@@ -17,42 +17,90 @@ fn register(): void {
 }
 ```
 
-## Packages
+## App structure
 
-| Import | Laravel's | What it does |
-|---|---|---|
-| `savy/foundation/app` | Foundation | Boots the app; serves, migrates, seeds, lists routes |
-| `savy/routing/route` | Routing | Routes, groups, middleware, guards |
-| `savy/http/response` | Http | JSON responses |
-| `savy/http/resource` | API resources | A resource of each row, as `Resource::collection` |
-| `savy/http/request` | Http\Request | Body, form and query input |
-| `savy/validation/validator` | Validation | Rules in field tags, Laravel's 422 errors |
-| `savy/config/config` | Config | Settings by dotted key |
-| `savy/support/env` | Support\Env | Reads `.env` |
-| `savy/database/db` | DB | Queries on a table, read into structs |
-| `savy/database/relation` | Eloquent relations | hasMany, hasOne, belongsTo, belongsToMany, loaded by `with()`, one query each |
-| `savy/database/schema` | Schema | Tables, for migrations |
-| `savy/database/migration` | Migrations | Registers migrations |
-| `savy/events/event` | Events | Listeners, run at once or queued |
-| `savy/http/client` | Http client | Requests out, with tokens, timeouts and retries |
-| `savy/auth/warden` | Sanctum | API tokens with abilities and expiry, stored as hashes |
-| `savy/encryption/crypt` | Encryption | AES-256-GCM with the app's key |
-| `savy/hashing/hash` | Hashing | Passwords, PBKDF2, and bcrypt hashes from Laravel |
-| `savy/cache/rateLimiter` | RateLimiter | Attempts by key, and the throttle middleware |
-| `savy/support/str` | Support\Str | String helpers |
-| `savy/mail/mail` | Mail | Messages over SMTP, now or queued |
-| `savy/notifications/notify` | Notifications | Mail, database and broadcast notifications |
-| `savy/filesystem/storage` | Storage | Files on the local disk or S3, signed with SigV4 |
-| `savy/cache/cache` | Cache | Values by key on the array, database or Redis store |
-| `savy/broadcasting/broadcast` | Broadcasting | Events to browsers over Savy's Pusher-protocol server or LiveThing |
-| `savy/queue/queue` | Queue | Jobs on the database or Redis, worker threads, retries, failed jobs |
-| `savy/scheduling/schedule` | Console\Scheduling | Tasks by cron expression, from cron or `schedule:work` |
+```
+myapp/
+├── .env                        Local settings. Copied from .env.example.
+├── dex.mod                     The module and its dependencies.
+├── main.dx                     Entry point: boots the app, runs commands.
+├── bootstrap/
+│   └── app.dx                  Wires config, routes, jobs and more together.
+├── config/                     One file per area, read from .env.
+├── routes/
+│   ├── api.dx                  HTTP routes.
+│   ├── channels.dx             Who may join each broadcast channel.
+│   └── console.dx              Scheduled tasks.
+├── app/
+│   ├── http/
+│   │   ├── controllers/        Request handlers.
+│   │   ├── middleware/         Runs before handlers.
+│   │   ├── requests/           Input structs with validation rules.
+│   │   └── resources/          The shape of API responses.
+│   ├── models/                 One struct per table, with its relationships.
+│   ├── guards/                 Who is making the request.
+│   ├── jobs/                   Queued jobs. jobs.dx registers them.
+│   ├── listeners/              Event listeners.
+│   ├── notifications/          Mail, database and broadcast notifications.
+│   └── events.dx               Which listeners hear which events.
+└── database/
+    ├── migrations/             One file per schema change.
+    ├── migrations.dx           The migration list, oldest first.
+    └── seeders/                Starting data.
+```
 
-Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/main/dexqu), so names are quoted, values are bound, and SQL is written for SQLite, Postgres or MySQL.
+## Batteries included
+
+Each part of Savy matches a Laravel component and is imported by its path.
+
+**Requests and responses**
+
+- `savy/foundation/app` Boots the app and runs its commands.
+- `savy/routing/route` Routes, groups, middleware and guards.
+- `savy/http/request` Reads JSON, form and query input.
+- `savy/http/response` JSON responses with the right status.
+- `savy/http/resource` Shapes models for the API, one or a collection.
+- `savy/validation/validator` Rules on struct fields, with Laravel's 422 errors.
+- `savy/http/client` Outgoing requests with tokens, timeouts and retries.
+
+**Data**
+
+- `savy/database/db` Typed queries, read straight into structs.
+- `savy/database/relation` hasMany, hasOne, belongsTo and belongsToMany, loaded with `with()`.
+- `savy/database/schema` Tables and columns, for migrations.
+- `savy/database/migration` Migrations, run in batches and rolled back.
+- `savy/filesystem/storage` Files on the local disk or S3.
+- `savy/cache/cache` A cache in memory, the database or Redis.
+
+**Users and security**
+
+- `savy/auth/warden` API tokens with abilities and expiry, like Sanctum.
+- `savy/hashing/hash` Password hashing.
+- `savy/encryption/crypt` Encryption with the app's key.
+- `savy/cache/rateLimiter` Rate limits, and the throttle middleware.
+
+**Background work and real time**
+
+- `savy/queue/queue` Jobs on the database or Redis, with retries.
+- `savy/scheduling/schedule` Scheduled tasks.
+- `savy/events/event` Events and listeners, run now or queued.
+- `savy/mail/mail` Email over SMTP, sent now or queued.
+- `savy/notifications/notify` Notifications by mail, database or broadcast.
+- `savy/broadcasting/broadcast` Live events over WebSockets, for Laravel Echo or LiveThing.
+
+**Support**
+
+- `savy/config/config` Settings by dotted key.
+- `savy/support/env` Reads `.env`.
+- `savy/support/str` String helpers.
+
+Where a part has more than one backend, each lives in its `drivers/` folder, such as `cache/drivers/redisDriver.dx`. Your app talks to the part; configuration picks the driver.
+
+Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/main/dexqu). Names are quoted, values are bound, and the SQL fits SQLite, Postgres or MySQL.
 
 ## Requirements
 
-dex 0.9.55 or later. An app's `dex.mod` requires Savy and, as `// indirect`, its dependencies dexqu and livething, because a Dex build reads only the program's `dex.mod`:
+dex 0.9.55 or later. Savy is a dependency in the app's `dex.mod`. Its own dependencies are listed too, marked `// indirect`, because Dex reads only the app's `dex.mod`:
 
 ```
 require github.com/ensamuel7/savy v0.1.0 as savy

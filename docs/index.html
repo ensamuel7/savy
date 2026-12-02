@@ -40,6 +40,9 @@ h3{font-size:1.1rem;color:var(--heading);margin:28px 0 10px}
 p{margin:0 0 14px}
 ul{margin:0 0 14px 22px}
 li{margin-bottom:4px}
+.parts{list-style:none;margin-left:0}
+.parts li{margin-bottom:10px}
+.parts li code{display:block;font-weight:600;margin-bottom:2px}
 code{font-family:'JetBrains Mono','SF Mono',Menlo,monospace;font-size:.86em;background:var(--surface2);padding:1px 6px;border-radius:4px}
 pre{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px 18px;margin:0 0 18px;overflow-x:auto;line-height:1.55}
 pre code{background:none;padding:0;font-size:.85rem}
@@ -73,8 +76,8 @@ th{color:var(--heading);font-weight:600}
     <h4>Start</h4>
     <a href="#introduction">Introduction</a>
     <a href="#install">Getting started</a>
-    <a href="#structure">How an app is laid out</a>
-    <a href="#framework">How Savy is laid out</a>
+    <a href="#structure">App structure</a>
+    <a href="#framework">Batteries included</a>
     <h4>The basics</h4>
     <a href="#configuration">Configuration</a>
     <a href="#bootstrap">Booting the app</a>
@@ -152,25 +155,43 @@ curl -H "Authorization: Bearer secret" localhost:8000/api/users  # 200</code></p
 </section>
 
 <section id="structure">
-  <h2>How an app is laid out</h2>
+  <h2>App structure.</h2>
+  <p>A Savy app is laid out like a Laravel app. If you know one, you know your way around the other.</p>
 <pre class="plain"><code>myapp/
-  .env                     settings for this machine; .env.example is the template
-  dex.mod                  the app's module, with Savy as a dependency
-  main.dx                  boots the app and runs the command line asked for
-  bootstrap/app.dx         says which config, routes, migrations and seeders to load
-  config/app.dx            settings, read from .env with defaults
-  config/database.dx
-  routes/api.dx            the routes
-  app/http/controllers/    handlers, grouped by what they serve
-  app/http/middleware/     code that runs before a group's handlers
-  app/guards/              code that decides who is asking
-  app/models/              a struct per table, how to query it, and its relationships
-  app/http/resources/      the shape the API gives a model
-  app/jobs/                queued jobs, and jobs.dx, which names them
-  database/migrations/     one file per change to the schema
-  database/migrations.dx   the list of them, oldest first
-  database/seeders/        rows to start with</code></pre>
-  <p>The app's <code>dex.mod</code> names Savy, and names Savy's own dependencies, <code>dexqu</code> and <code>livething</code>: a Dex build reads only the program's <code>dex.mod</code>, and <code>dex get</code> adds a library's requirements as <code>// indirect</code>.</p>
+├── .env                        Local settings. Copied from .env.example.
+├── dex.mod                     The module and its dependencies.
+├── main.dx                     Entry point: boots the app, runs commands.
+├── bootstrap/
+│   └── app.dx                  Wires config, routes, jobs and more together.
+├── config/                     One file per area, read from .env.
+│   ├── app.dx
+│   ├── database.dx
+│   ├── queue.dx
+│   ├── cache.dx
+│   ├── mail.dx
+│   ├── filesystems.dx
+│   └── broadcasting.dx
+├── routes/
+│   ├── api.dx                  HTTP routes.
+│   ├── channels.dx             Who may join each broadcast channel.
+│   └── console.dx              Scheduled tasks.
+├── app/
+│   ├── http/
+│   │   ├── controllers/        Request handlers.
+│   │   ├── middleware/         Runs before handlers.
+│   │   ├── requests/           Input structs with validation rules.
+│   │   └── resources/          The shape of API responses.
+│   ├── models/                 One struct per table, with its relationships.
+│   ├── guards/                 Who is making the request.
+│   ├── jobs/                   Queued jobs. jobs.dx registers them.
+│   ├── listeners/              Event listeners.
+│   ├── notifications/          Mail, database and broadcast notifications.
+│   └── events.dx               Which listeners hear which events.
+└── database/
+    ├── migrations/             One file per schema change.
+    ├── migrations.dx           The migration list, oldest first.
+    └── seeders/                Starting data.</code></pre>
+  <p>Savy is a dependency in <code>dex.mod</code>. Its own dependencies are listed too, marked <code>// indirect</code>, because Dex reads only the app's <code>dex.mod</code>. <code>dex get</code> adds them for you.</p>
 <pre class="plain"><code>module github.com/you/myapp
 
 require github.com/ensamuel7/savy v0.1.0 as savy
@@ -179,39 +200,71 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
 </section>
 
 <section id="framework">
-  <h2>How Savy is laid out</h2>
-  <p>Savy's packages follow Laravel's components, and each is imported by its folder:</p>
-  <table>
-    <tr><th>Import</th><th>Laravel's</th><th>What it does</th></tr>
-    <tr><td><code>savy/foundation/app</code></td><td>Foundation\Application</td><td>Boots the app and runs its commands</td></tr>
-    <tr><td><code>savy/routing/route</code></td><td>Routing</td><td>Routes, groups, middleware, guards</td></tr>
-    <tr><td><code>savy/http/response</code></td><td>Http</td><td>JSON responses</td></tr>
-    <tr><td><code>savy/http/resource</code></td><td>API resources</td><td>A resource of each row: <code>collection</code></td></tr>
-    <tr><td><code>savy/http/request</code></td><td>Http\Request</td><td>Body, form and query input</td></tr>
-    <tr><td><code>savy/validation/validator</code></td><td>Validation</td><td>Rules in field tags, 422 errors</td></tr>
-    <tr><td><code>savy/config/config</code></td><td>Config</td><td>Settings by dotted key</td></tr>
-    <tr><td><code>savy/support/env</code></td><td>Support\Env</td><td>Reads <code>.env</code></td></tr>
-    <tr><td><code>savy/database/db</code></td><td>DB facade</td><td>Queries on a table</td></tr>
-    <tr><td><code>savy/database/relation</code></td><td>Eloquent relations</td><td>hasMany, hasOne, belongsTo, belongsToMany</td></tr>
-    <tr><td><code>savy/database/schema</code></td><td>Schema facade</td><td>Tables, for migrations</td></tr>
-    <tr><td><code>savy/database/migration</code></td><td>Migrations</td><td>Registers migrations</td></tr>
-    <tr><td><code>savy/events/event</code></td><td>Events</td><td>Listeners, run at once or queued</td></tr>
-    <tr><td><code>savy/http/client</code></td><td>Http client</td><td>Requests out, with tokens, timeouts and retries</td></tr>
-    <tr><td><code>savy/auth/warden</code></td><td>Sanctum</td><td>API tokens with abilities and expiry</td></tr>
-    <tr><td><code>savy/encryption/crypt</code></td><td>Encryption</td><td>AES-256-GCM with the app's key</td></tr>
-    <tr><td><code>savy/hashing/hash</code></td><td>Hashing</td><td>Passwords</td></tr>
-    <tr><td><code>savy/cache/rateLimiter</code></td><td>RateLimiter</td><td>Attempts by key, and the throttle middleware</td></tr>
-    <tr><td><code>savy/support/str</code></td><td>Support\Str</td><td>String helpers</td></tr>
-    <tr><td><code>savy/mail/mail</code></td><td>Mail</td><td>Messages over SMTP, now or queued</td></tr>
-    <tr><td><code>savy/notifications/notify</code></td><td>Notifications</td><td>Mail, database and broadcast notifications</td></tr>
-    <tr><td><code>savy/filesystem/storage</code></td><td>Storage</td><td>Files on the local disk or S3</td></tr>
-    <tr><td><code>savy/cache/cache</code></td><td>Cache</td><td>Values by key on the array, database or Redis store</td></tr>
-    <tr><td><code>savy/broadcasting/broadcast</code></td><td>Broadcasting</td><td>Events to browsers: Savy's Pusher-protocol server or LiveThing</td></tr>
-    <tr><td><code>savy/queue/queue</code></td><td>Queue</td><td>Jobs on the database or Redis, workers, retries</td></tr>
-    <tr><td><code>savy/scheduling/schedule</code></td><td>Console\Scheduling</td><td>Tasks by cron expression</td></tr>
-  </table>
-  <p>A component with more than one backend keeps them in its <code>drivers/</code> folder: <code>cache/drivers/redisDriver.dx</code>, <code>queue/drivers/databaseDriver.dx</code>, <code>broadcasting/drivers/pusherDriver.dx</code>. An app uses the component; the driver is picked by configuration.</p>
-  <p>File names are lowercase, as Dex module names are. Where Laravel writes a facade in capitals, an app can do the same with an alias: <code>import "savy/database/db" as "DB"</code>.</p>
+  <h2>Batteries included.</h2>
+  <p>Each part of Savy matches a Laravel component and is imported by its path.</p>
+  <h3>Requests and responses</h3>
+  <ul class="parts">
+    <li><code>savy/foundation/app</code> Boots the app and runs its commands.</li>
+    <li><code>savy/routing/route</code> Routes, groups, middleware and guards.</li>
+    <li><code>savy/http/request</code> Reads JSON, form and query input.</li>
+    <li><code>savy/http/response</code> JSON responses with the right status.</li>
+    <li><code>savy/http/resource</code> Shapes models for the API, one or a collection.</li>
+    <li><code>savy/validation/validator</code> Rules on struct fields, with Laravel's 422 errors.</li>
+    <li><code>savy/http/client</code> Outgoing requests with tokens, timeouts and retries.</li>
+  </ul>
+  <h3>Data</h3>
+  <ul class="parts">
+    <li><code>savy/database/db</code> Typed queries, read straight into structs.</li>
+    <li><code>savy/database/relation</code> hasMany, hasOne, belongsTo and belongsToMany, loaded with <code>with()</code>.</li>
+    <li><code>savy/database/schema</code> Tables and columns, for migrations.</li>
+    <li><code>savy/database/migration</code> Migrations, run in batches and rolled back.</li>
+    <li><code>savy/filesystem/storage</code> Files on the local disk or S3.</li>
+    <li><code>savy/cache/cache</code> A cache in memory, the database or Redis.</li>
+  </ul>
+  <h3>Users and security</h3>
+  <ul class="parts">
+    <li><code>savy/auth/warden</code> API tokens with abilities and expiry, like Sanctum.</li>
+    <li><code>savy/hashing/hash</code> Password hashing.</li>
+    <li><code>savy/encryption/crypt</code> Encryption with the app's key.</li>
+    <li><code>savy/cache/rateLimiter</code> Rate limits, and the throttle middleware.</li>
+  </ul>
+  <h3>Background work and real time</h3>
+  <ul class="parts">
+    <li><code>savy/queue/queue</code> Jobs on the database or Redis, with retries.</li>
+    <li><code>savy/scheduling/schedule</code> Scheduled tasks.</li>
+    <li><code>savy/events/event</code> Events and listeners, run now or queued.</li>
+    <li><code>savy/mail/mail</code> Email over SMTP, sent now or queued.</li>
+    <li><code>savy/notifications/notify</code> Notifications by mail, database or broadcast.</li>
+    <li><code>savy/broadcasting/broadcast</code> Live events over WebSockets, for Laravel Echo or LiveThing.</li>
+  </ul>
+  <h3>Support</h3>
+  <ul class="parts">
+    <li><code>savy/config/config</code> Settings by dotted key.</li>
+    <li><code>savy/support/env</code> Reads <code>.env</code>.</li>
+    <li><code>savy/support/str</code> String helpers.</li>
+  </ul>
+  <h3>Drivers</h3>
+  <p>Where a part has more than one backend, each lives in its <code>drivers/</code> folder, such as <code>cache/drivers/redisDriver.dx</code>. Your app talks to the part; configuration picks the driver.</p>
+<pre class="plain"><code>savy/
+├── cache/
+│   ├── cache.dx
+│   ├── rateLimiter.dx
+│   └── drivers/
+│       ├── arrayDriver.dx
+│       ├── databaseDriver.dx
+│       └── redisDriver.dx
+├── queue/
+│   ├── queue.dx
+│   └── drivers/
+│       ├── databaseDriver.dx
+│       └── redisDriver.dx
+└── broadcasting/
+    ├── broadcast.dx
+    ├── channels.dx
+    └── drivers/
+        ├── pusherDriver.dx
+        └── livethingDriver.dx</code></pre>
+  <p>File names are lowercase, as Dex module names are. To use a capitalized name like Laravel's facades, alias the import: <code>import "savy/database/db" as "DB"</code>.</p>
 </section>
 
 <section id="configuration">
