@@ -520,6 +520,16 @@ import "@/app/http/resources/userResource" as "UserResource"
 
 let users: User[] = User.query().with(["posts"]).get()
 return response.ok(resource.collection(users, UserResource.make))</code></pre>
+  <p>A resource can use another for a relationship, as a Laravel resource returns <code>PostResource::collection($this-&gt;posts)</code>:</p>
+<pre><code>struct UserResource {
+    id: long
+    name: string
+    posts: PostResource[]
+}
+
+fn make(u: User): UserResource {
+    return UserResource { id: u.id, name: u.name, posts: resource.collection(u.posts, PostResource.make) }
+}</code></pre>
 </section>
 
 <section id="migrations">
