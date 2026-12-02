@@ -64,11 +64,13 @@ struct One<C> {
 }
 
 // hasMany loads the rows of the related query whose foreign key names one of
-// the parents, as Laravel's hasMany with eager loading:
+// the parents, as Laravel's hasMany with eager loading. The model defines it:
 //
-//     let users: User[] = user.query().get()
-//     let posts = relation.hasMany(users, post.query(), "user_id")
-//     posts.of(users[0].id)
+//     fn posts(users: User[]): relation.Many<Post> throws Exception {
+//         return relation.hasMany(users, Post.query(), "user_id")
+//     }
+//
+// and a controller loads it for a list: User.posts(users).of(users[0].id).
 fn hasMany<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localKey: string = "id"): Many<C> throws Exception {
     let keys: string[] = keysOf(parents, localKey)
     let rows: C[] = []
@@ -94,8 +96,9 @@ fn hasOne<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, local
 // belongsTo loads the row each child's foreign key names, as Laravel's
 // belongsTo: a post's author.
 //
-//     let authors = relation.belongsTo(posts, user.query(), "user_id")
-//     authors.of(posts[0].userId)
+//     fn author(posts: Post[]): relation.One<User> throws Exception {
+//         return relation.belongsTo(posts, User.query(), "user_id")
+//     }
 fn belongsTo<P, C>(children: P[], related: query.Query<C>, foreignKey: string, ownerKey: string = "id"): One<C> throws Exception {
     let keys: string[] = distinct(keysOf(children, foreignKey))
     let rows: C[] = []
@@ -109,8 +112,9 @@ fn belongsTo<P, C>(children: P[], related: query.Query<C>, foreignKey: string, o
 // belongsToMany loads the related rows a pivot table links to the parents, as
 // Laravel's belongsToMany: a user's roles through role_user.
 //
-//     let roles = relation.belongsToMany(users, role.query(), "role_user", "user_id", "role_id")
-//     roles.of(users[0].id)
+//     fn roles(users: User[]): relation.Many<Role> throws Exception {
+//         return relation.belongsToMany(users, Role.query(), "role_user", "user_id", "role_id")
+//     }
 fn belongsToMany<P, C>(parents: P[], related: query.Query<C>, pivot: string, foreignPivotKey: string, relatedPivotKey: string, parentKey: string = "id", relatedKey: string = "id"): Many<C> throws Exception {
     let keys: string[] = keysOf(parents, parentKey)
     let empty: int[] = []

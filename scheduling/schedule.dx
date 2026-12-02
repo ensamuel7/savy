@@ -108,8 +108,8 @@ fn job(name: string, data: json.Value): Event {
     let payload: string = json.encode(data)
     let e: Event = call(fn(): void {
         try {
-            let data: json.Value = json.decode(payload)
-            queue.dispatch(name, data)
+            let decoded: json.Value = json.decode(payload)
+            queue.dispatch(name, decoded)
         } catch (err: Exception) {
             fmt.println("  Could not dispatch " + name + ": " + err.message)
         }

@@ -125,7 +125,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.49 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+  <p>Savy needs dex 0.9.50 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
 cd myapp
 cp .env.example .env
@@ -454,13 +454,30 @@ fn find(id: long): User? throws Exception {
 
 <section id="relationships">
   <h2>Relationships</h2>
-  <p>A relationship is loaded for a list of rows at once, with one more query, so a page of users and their posts is two queries however many users it shows. It is what Laravel's eager loading (<code>with("posts")</code>) does, and it is the only way Savy loads one, so there is no N+1 to fall into.</p>
-<pre><code>import "savy/database/relation"
+  <p>A relationship is defined on its model, as in Laravel: a function in the model's file that names the related model and the keys. Two models may import each other, so <code>User</code> can name its posts while <code>Post</code> names its author.</p>
+<pre><code>// app/models/user.dx
+import "savy/database/relation"
+import "@/app/models/post" as "Post"
+import "@/app/models/role" as "Role"
 
-let users: User[] = User.query().orderBy("name").get()
+fn posts(users: User[]): relation.Many&lt;Post&gt; throws Exception {
+    return relation.hasMany(users, Post.query().latest(), "user_id")
+}
 
-let posts = relation.hasMany(users, Post.query().latest(), "user_id")
-let roles = relation.belongsToMany(users, Role.query(), "role_user", "user_id", "role_id")
+fn roles(users: User[]): relation.Many&lt;Role&gt; throws Exception {
+    return relation.belongsToMany(users, Role.query(), "role_user", "user_id", "role_id")
+}
+
+// app/models/post.dx
+import "@/app/models/user" as "User"
+
+fn author(posts: Post[]): relation.One&lt;User&gt; throws Exception {
+    return relation.belongsTo(posts, User.query(), "user_id")
+}</code></pre>
+  <p>A relationship is loaded for a list of rows at once, with one more query, so a page of users and their posts is two queries however many users it shows. It is what Laravel's eager loading (<code>User::with("posts")</code>) does, and it is the only way Savy loads one, so there is no N+1 to fall into. The controller asks the model:</p>
+<pre><code>let users: User[] = User.query().orderBy("name").get()
+let posts = User.posts(users)
+let roles = User.roles(users)
 
 foreach (users as u) {
     let mine: Post[] = posts.of(u.id)
