@@ -1,4 +1,4 @@
-import "github.com/ensamuel7/laravel-dex/route"
+import "laravel/route"
 import "@/routes/api"
 
 fn main(): void {

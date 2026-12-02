@@ -1,5 +1,5 @@
 import "http"
-import "github.com/ensamuel7/laravel-dex/response"
+import "laravel/response"
 
 struct UserController {
     fn index(req: http.HttpRequest): http.HttpResponse {

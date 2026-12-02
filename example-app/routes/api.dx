@@ -1,4 +1,4 @@
-import "github.com/ensamuel7/laravel-dex/route"
+import "laravel/route"
 import "@/app/controllers/userController"
 import "@/app/middleware/auth"
 
