@@ -78,3 +78,14 @@ fn serve(port: int): void {
 
     http.listen(port)
 }
+
+fn guarded<C>(guard: fn(http.HttpRequest): C?, handler: fn(http.HttpRequest, C): http.HttpResponse): Handler {
+    return fn(req: http.HttpRequest): http.HttpResponse {
+        let ctx: C? = guard(req)
+        if (ctx == null) {
+            return http.response(401, "{\"error\":\"unauthenticated\"}", "application/json")
+        }
+
+        return handler(req, ctx)
+    }
+}

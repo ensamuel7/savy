@@ -1,0 +1,7 @@
+import "http"
+import "laravel/response"
+import "@/app/guards/session"
+
+fn show(req: http.HttpRequest, ctx: session.Ctx): http.HttpResponse {
+    return response.ok({ id: ctx.userId, role: ctx.role, path: req.path })
+}

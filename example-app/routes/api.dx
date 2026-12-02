@@ -1,6 +1,8 @@
 import "laravel/route"
 import "@/app/controllers/userController"
 import "@/app/middleware/auth"
+import "@/app/controllers/profileController"
+import "@/app/guards/session"
 
 fn register(): void {
     let users: userController.UserController = userController.UserController {}
@@ -9,4 +11,6 @@ fn register(): void {
         route.get("/users", users.index)
         route.get("/users/:id", users.show)
     })
+
+    route.get("/me", route.guarded(session.user, profileController.show))
 }
