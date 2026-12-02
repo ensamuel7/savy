@@ -7,6 +7,7 @@ import "@/routing/route"
 import "@/database/connection"
 import "@/database/migrator"
 import "@/queue/queue"
+import "@/cache/cache"
 import "@/scheduling/schedule"
 
 type Step = fn(): void
@@ -75,6 +76,10 @@ struct Application {
                 queue.clear(option(args, "queue", "default"))
                 fmt.println("  Cleared.")
             }
+            case "cache:clear": {
+                cache.flush()
+                fmt.println("  Cache cleared.")
+            }
             case "schedule:run": {
                 schedule.run()
                 // The tasks run on their own threads; this waits for them
@@ -89,7 +94,7 @@ struct Application {
             }
             default: {
                 fmt.println("  Unknown command '" + command + "'")
-                fmt.println("  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, schedule:run, schedule:work, schedule:list")
+                fmt.println("  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, cache:clear, schedule:run, schedule:work, schedule:list")
                 os.exit(1)
             }
         }
@@ -131,8 +136,8 @@ struct Builder {
         return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: files }
     }
 
-    // create loads .env, then the config files, opens the database and the
-    // queue when they are configured, and registers the rest.
+    // create loads .env, then the config files, opens the database, the queue
+    // and the cache when they are configured, and registers the rest.
     fn create(): Application throws Exception {
         env.load(".env")
         foreach (configs as step) {
@@ -144,6 +149,7 @@ struct Builder {
         }
 
         queue.connect()
+        cache.connect()
         foreach (routes as step) {
             step()
         }

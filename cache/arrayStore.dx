@@ -1,0 +1,84 @@
+import "str"
+
+// The cache in this process's memory. Request handlers run on several
+// threads, so every read and write holds the lock.
+
+let mu: mutex = mutex
+let values: map[string, string] = {}
+let expires: map[string, long] = {}
+
+fn has(key: string, now: long): bool {
+    mu.lock()
+    let found: bool = live(key, now)
+    mu.unlock()
+    return found
+}
+
+fn get(key: string): string {
+    mu.lock()
+    let value: string = ""
+    if (values.has(key)) {
+        value = values.get(key)
+    }
+
+    mu.unlock()
+    return value
+}
+
+fn put(key: string, value: string, expiry: long): void {
+    mu.lock()
+    values.set(key, value)
+    expires.set(key, expiry)
+    mu.unlock()
+}
+
+fn add(key: string, value: string, expiry: long, now: long): bool {
+    mu.lock()
+    let added: bool = !live(key, now)
+    if (added) {
+        values.set(key, value)
+        expires.set(key, expiry)
+    }
+
+    mu.unlock()
+    return added
+}
+
+fn forget(key: string): void {
+    mu.lock()
+    values.remove(key)
+    expires.remove(key)
+    mu.unlock()
+}
+
+fn increment(key: string, by: long, now: long): long {
+    mu.lock()
+    let n: long = by
+    if (live(key, now)) {
+        n = str.toLong(values.get(key)) + by
+    } else {
+        let never: long = 0
+        expires.set(key, never)
+    }
+
+    values.set(key, "" + n)
+    mu.unlock()
+    return n
+}
+
+fn flush(): void {
+    mu.lock()
+    values.clear()
+    expires.clear()
+    mu.unlock()
+}
+
+// live says whether key holds an unexpired value. The caller holds the lock.
+private fn live(key: string, now: long): bool {
+    if (!values.has(key)) {
+        return false
+    }
+
+    let at: long = expires.get(key)
+    return at == 0 || at > now
+}

@@ -1,0 +1,55 @@
+import "redis"
+import "str"
+
+// The cache in Redis: a string key per value, expired by Redis itself.
+
+let conn: int = -1
+
+fn connect(host: string, port: int, password: string): void throws Exception {
+    conn = redis.connect(host, port, password)
+    if (conn < 0) {
+        throw Exception("Could not connect to Redis at " + host + ":" + port)
+    }
+}
+
+fn has(key: string): bool {
+    return redis.command(conn, ["EXISTS", key]) == "1"
+}
+
+fn get(key: string): string {
+    return redis.command(conn, ["GET", key])
+}
+
+fn put(key: string, value: string, seconds: int): void {
+    if (seconds > 0) {
+        redis.command(conn, ["SET", key, value, "EX", "" + seconds])
+        return
+    }
+
+    redis.command(conn, ["SET", key, value])
+}
+
+// add is SET NX, which answers OK only when it set the key.
+fn add(key: string, value: string, seconds: int): bool {
+    if (seconds > 0) {
+        return redis.command(conn, ["SET", key, value, "NX", "EX", "" + seconds]) == "OK"
+    }
+
+    return redis.command(conn, ["SET", key, value, "NX"]) == "OK"
+}
+
+fn forget(key: string): void {
+    redis.command(conn, ["DEL", key])
+}
+
+fn increment(key: string, by: long): long {
+    return str.toLong(redis.command(conn, ["INCRBY", key, "" + by]))
+}
+
+// flush removes the keys under the cache's prefix, and only those, so a
+// Redis shared with queues or other apps keeps their keys. With no prefix it
+// is every key in the database.
+fn flush(prefix: string): void {
+    let script: string = "local keys = redis.call('KEYS', ARGV[1]) for i = 1, #keys, 5000 do redis.call('DEL', unpack(keys, i, math.min(i + 4999, #keys))) end return #keys"
+    redis.command(conn, ["EVAL", script, "0", prefix + "*"])
+}

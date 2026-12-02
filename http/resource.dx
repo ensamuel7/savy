@@ -1,3 +1,5 @@
+import "@/database/query"
+
 // collection makes a resource of each row, as Laravel's
 // UserResource::collection($users). A resource's file defines make, which
 // shapes one row:
@@ -10,4 +12,26 @@ fn collection<M, R>(rows: M[], make: fn(M): R): R[] {
     }
 
     return out
+}
+
+// paginated makes a resource of each row of a page and keeps where the page
+// sits, as UserResource::collection($users->paginate()):
+//
+//     let page = User.query().paginate(req, 15)
+//     return response.ok(resource.paginated(page, UserResource.make))
+fn paginated<M, R>(page: query.Page<M>, make: fn(M): R): query.Page<R> {
+    return query.Page<R> {
+        data: collection(page.data, make),
+        currentPage: page.currentPage,
+        perPage: page.perPage,
+        total: page.total,
+        lastPage: page.lastPage,
+        from: page.from,
+        to: page.to,
+        path: page.path,
+        firstPageUrl: page.firstPageUrl,
+        lastPageUrl: page.lastPageUrl,
+        nextPageUrl: page.nextPageUrl,
+        prevPageUrl: page.prevPageUrl
+    }
 }

@@ -1,0 +1,112 @@
+import "db"
+import "str"
+import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/database/connection"
+
+// The cache in the cache table: key, value, and expiration as a unix time, 0
+// for never. An expired row reads as missing and is removed when next read.
+
+struct Entry {
+    found: bool
+    value: string
+}
+
+fn get(key: string, now: long): Entry throws Exception {
+    let st: int = connection.prepare(dexqu.from("cache").columns(["value", "expiration"]).where(dexqu.col("key").eq(dexqu.text(key))).build(connection.grammar()))
+    let found: bool = false
+    let value: string = ""
+    let expiration: long = 0
+    if (db.next(st)) {
+        found = true
+        value = db.col(st, 0)
+        expiration = db.col(st, 1)
+    }
+
+    db.finalize(st)
+    if (found && expiration != 0 && expiration <= now) {
+        forget(key)
+        found = false
+        value = ""
+    }
+
+    return Entry { found: found, value: value }
+}
+
+fn put(key: string, value: string, expiry: long): void throws Exception {
+    connection.run(
+        dexqu.insertInto("cache")
+            .set("key", dexqu.text(key))
+            .set("value", dexqu.text(value))
+            .set("expiration", dexqu.bigint(expiry))
+            .onConflict(["key"])
+            .doUpdate(["value", "expiration"])
+            .build(connection.grammar())
+    )
+}
+
+// add inserts only where no live row holds the key: an expired one is
+// removed first, and the insert skips a conflict, so of two callers racing
+// for the key one inserts.
+fn add(key: string, value: string, expiry: long, now: long): bool throws Exception {
+    connection.run(
+        dexqu.deleteFrom("cache")
+            .where(dexqu.and([dexqu.col("key").eq(dexqu.text(key)), dexqu.col("expiration").neq(dexqu.bigint(0)), dexqu.col("expiration").lte(dexqu.bigint(now))]))
+            .build(connection.grammar())
+    )
+    let n: int = connection.run(
+        dexqu.insertInto("cache")
+            .set("key", dexqu.text(key))
+            .set("value", dexqu.text(value))
+            .set("expiration", dexqu.bigint(expiry))
+            .onConflict(["key"])
+            .doNothing()
+            .build(connection.grammar())
+    )
+    return n == 1
+}
+
+fn forget(key: string): void throws Exception {
+    connection.run(dexqu.deleteFrom("cache").where(dexqu.col("key").eq(dexqu.text(key))).build(connection.grammar()))
+}
+
+// increment is one upsert, so increments from any number of threads or
+// processes are never lost: a new key starts at by, an existing one adds by
+// to its number and keeps its expiration. An expired key is removed first,
+// so it starts again from by.
+fn increment(key: string, by: long, now: long): long throws Exception {
+    get(key, now)
+    let number: string = "INTEGER"
+    switch (connection.grammar()) {
+        case dexqu.Dialect.Postgres: {
+            number = "BIGINT"
+        }
+        case dexqu.Dialect.MySQL: {
+            number = "SIGNED"
+        }
+        default: {
+        }
+    }
+
+    let st: int = connection.prepare(
+        dexqu.insertInto("cache")
+            .set("key", dexqu.text(key))
+            .set("value", dexqu.text("" + by))
+            .set("expiration", dexqu.bigint(0))
+            .onConflict(["key"])
+            .doUpdateSet("value", dexqu.rawWith("CAST(value AS " + number + ") + ?", [dexqu.bigint(by)]))
+            .returning(["value"])
+            .build(connection.grammar())
+    )
+    let n: long = by
+    if (db.next(st)) {
+        let text: string = db.col(st, 0)
+        n = str.toLong(text)
+    }
+
+    db.finalize(st)
+    return n
+}
+
+fn flush(): void throws Exception {
+    connection.statement("DELETE FROM cache")
+}

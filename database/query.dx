@@ -1,10 +1,32 @@
 import "db"
+import "http"
 import "json"
+import "num"
 import "reflect"
+import "str"
 import "time"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
+import "@/http/request"
 import "@/support/strings"
+
+// One page of a query's rows, as Laravel's paginator gives it: the rows, where
+// they sit among the rest, and the links to the pages around them. A page past
+// the last has no rows; next and previous are null where there is none.
+struct Page<T> {
+    data: T[]
+    currentPage: int
+    perPage: int
+    total: long
+    lastPage: int
+    from: int
+    to: int
+    path: string
+    firstPageUrl: string
+    lastPageUrl: string
+    nextPageUrl: string?
+    prevPageUrl: string?
+}
 
 // What a query is narrowed by: the columns it selects, its conditions, its
 // order, and how many rows it skips and takes. It names no table, so it can be
@@ -246,6 +268,64 @@ struct Query<T> {
         return out
     }
 
+    // paginate reads one page of rows, the page the request's ?page= names,
+    // as Laravel's paginate(): two queries, the count and the page, with the
+    // relationships with() named loaded for that page's rows only.
+    //
+    //     return response.ok(User.query().orderBy("name").paginate(req, 15))
+    fn paginate(req: http.HttpRequest, perPage: int = 15): Page<T> throws Exception {
+        let size: int = perPage
+        if (size < 1) {
+            size = 15
+        }
+
+        let current: int = str.toInt(request.query(req, "page", "1"))
+        if (current < 1) {
+            current = 1
+        }
+
+        let total: long = count()
+        let per: long = num.toLong(size)
+        let last: int = num.toInt((total + per - 1) / per)
+        if (last < 1) {
+            last = 1
+        }
+
+        let skip: int = (current - 1) * size
+        let rows: T[] = offset(skip).limit(size).get()
+        let from: int = 0
+        let to: int = 0
+        if (rows.len() > 0) {
+            from = skip + 1
+            to = skip + rows.len()
+        }
+
+        let next: string? = null
+        if (current < last) {
+            next = pageUrl(req.path, current + 1)
+        }
+
+        let prev: string? = null
+        if (current > 1) {
+            prev = pageUrl(req.path, current - 1)
+        }
+
+        return Page<T> {
+            data: rows,
+            currentPage: current,
+            perPage: size,
+            total: total,
+            lastPage: last,
+            from: from,
+            to: to,
+            path: req.path,
+            firstPageUrl: pageUrl(req.path, 1),
+            lastPageUrl: pageUrl(req.path, last),
+            nextPageUrl: next,
+            prevPageUrl: prev
+        }
+    }
+
     fn first(): T? throws Exception {
         let rows: T[] = limit(1).get()
         if (rows.len() == 0) {
@@ -463,6 +543,11 @@ fn stamped<T>(values: json.Value, sample: T, creating: bool): json.Value {
 
     out.append("}")
     return json.decode(out.toString())
+}
+
+// pageUrl is the link to one page of a paginated path.
+fn pageUrl(path: string, page: int): string {
+    return path + "?page=" + page
 }
 
 // quoted writes a string as a JSON string literal.

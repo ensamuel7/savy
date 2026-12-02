@@ -95,6 +95,7 @@ th{color:var(--heading);font-weight:600}
     <a href="#migrations">Migrations</a>
     <a href="#seeding">Seeding</a>
     <h4>Background work</h4>
+    <a href="#cache">Cache</a>
     <a href="#queues">Queues</a>
     <a href="#scheduling">Scheduling</a>
     <h4>Going further</h4>
@@ -124,7 +125,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.51 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+  <p>Savy needs dex 0.9.52 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
 cd myapp
 cp .env.example .env
@@ -182,6 +183,7 @@ require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect</code></pre>
     <tr><td><code>savy/database/relation</code></td><td>Eloquent relations</td><td>hasMany, hasOne, belongsTo, belongsToMany</td></tr>
     <tr><td><code>savy/database/schema</code></td><td>Schema facade</td><td>Tables, for migrations</td></tr>
     <tr><td><code>savy/database/migration</code></td><td>Migrations</td><td>Registers migrations</td></tr>
+    <tr><td><code>savy/cache/cache</code></td><td>Cache</td><td>Values by key on the array, database or Redis store</td></tr>
     <tr><td><code>savy/queue/queue</code></td><td>Queue</td><td>Jobs on the database or Redis, workers, retries</td></tr>
     <tr><td><code>savy/scheduling/schedule</code></td><td>Console\Scheduling</td><td>Tasks by cron expression</td></tr>
   </table>
@@ -435,6 +437,20 @@ let admins: long = users.where("is_admin", "=", "1").count()
 let page: User[] = users.latest().limit(20).offset(40).get()</code></pre>
   <p><code>where</code> takes the column, an operator (<code>= != &lt;&gt; &lt; &lt;= &gt; &gt;= like</code>) and the value as a string, as request input arrives. The value is bound, never written into the SQL, and the database reads it as the column's type. There are also <code>whereIn</code>, <code>whereNull</code>, <code>whereNotNull</code>, <code>orderBy</code>, <code>latest</code>, <code>oldest</code>, <code>limit</code>, <code>offset</code> and <code>exists</code>. Anything else can be written with dexqu and passed to <code>whereExpr</code>.</p>
   <p>Each method returns a new query, so a base query can be kept and narrowed two ways without the two interfering.</p>
+  <h3>Pagination</h3>
+  <p><code>paginate</code> reads one page in place of <code>get</code>, the page the request's <code>?page=</code> names, as Laravel's <code>paginate()</code>. It runs two queries, the count and the page, and loads the relationships <code>with()</code> named for that page's rows only:</p>
+<pre><code>fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
+    return response.ok(User.query().orderBy("name").paginate(req, 15))
+}</code></pre>
+  <p>The response carries the rows and where they sit:</p>
+<pre class="plain"><code>{
+  "data": [ ... ],
+  "currentPage": 2, "perPage": 15, "total": 52, "lastPage": 4, "from": 16, "to": 30,
+  "path": "/api/users",
+  "firstPageUrl": "/api/users?page=1", "lastPageUrl": "/api/users?page=4",
+  "nextPageUrl": "/api/users?page=3", "prevPageUrl": "/api/users?page=1"
+}</code></pre>
+  <p>A page past the last has no rows. A page that is not a number, or below 1, is page 1.</p>
   <h3>Choosing columns</h3>
   <p><code>select</code> reads only the columns named, as Laravel's <code>select()</code>. The struct still comes back whole: a field whose column was not named is empty. A column no field maps to throws <code>Unknown column</code>.</p>
 <pre><code>let names: User[] = users.select(["id", "name"]).orderBy("name").get()</code></pre>
@@ -551,6 +567,9 @@ import "@/app/http/resources/userResource" as "UserResource"
 
 let users: User[] = User.query().with(["posts"]).get()
 return response.ok(resource.collection(users, UserResource.make))</code></pre>
+  <p>A page of rows keeps its paging through <code>resource.paginated</code>, as <code>UserResource::collection($users-&gt;paginate())</code>:</p>
+<pre><code>let users = User.query().with(["posts"]).paginate(req, 15)
+return response.ok(resource.paginated(users, UserResource.make))</code></pre>
   <p>A resource can use another for a relationship, as a Laravel resource returns <code>PostResource::collection($this-&gt;posts)</code>:</p>
 <pre><code>struct UserResource {
     id: long
@@ -612,6 +631,37 @@ fn run(): void throws Exception {
     userSeeder.run()
     postSeeder.run()
 }</code></pre>
+</section>
+
+<section id="cache">
+  <h2>Cache</h2>
+  <p><code>savy/cache/cache</code> keeps values by key for a number of seconds, as Laravel's <code>Cache</code> facade. <code>CACHE_STORE</code> picks where:</p>
+  <table>
+    <tr><th>Store</th><th>Where</th><th>For</th></tr>
+    <tr><td><code>array</code></td><td>This process's memory, gone when it stops</td><td>Development and tests</td></tr>
+    <tr><td><code>database</code></td><td>The <code>cache</code> table, from the skeleton's <code>0001_01_01_000001_create_cache_table</code> migration</td><td>Most apps: nothing more to run</td></tr>
+    <tr><td><code>redis</code></td><td>A Redis server, shared by every process and machine</td><td>Several servers, or a busy cache</td></tr>
+  </table>
+<pre><code>import "savy/cache/cache"
+
+cache.put("greeting", "hello", 60)            // for 60 seconds; 0 or forever() for good
+let g: string = cache.get("greeting", "hi")    // the fallback when there is none
+cache.has("greeting")
+cache.forget("greeting")
+
+let stats: string = cache.remember("stats", 300, fn(): string {
+    return json.encode(Stats.compute())
+})
+
+if (cache.add("report-lock", "1", 30)) {       // only one caller gets true
+    report.build()
+}
+
+cache.increment("visits")                      // atomic on every store
+let code: string = cache.pull("signup-code")   // read, then forget
+cache.flush()                                  // or ./build/main cache:clear</code></pre>
+  <p>A value is a string; a struct goes in as <code>json.encode</code> and comes back through <code>json.decode</code>. Keys are kept under <code>CACHE_PREFIX</code>, <code>savy_cache_</code> by default, and on Redis <code>flush</code> removes only the keys under it, so a Redis shared with the queue or with other apps keeps theirs.</p>
+  <div class="note cost"><strong>What it costs.</strong> <code>increment</code> is one statement on the database, an upsert that adds to the number in place, so concurrent increments from any number of threads or servers are never lost; on Redis it is <code>INCRBY</code>. The array store holds one lock for each read or write.</div>
 </section>
 
 <section id="queues">
@@ -689,6 +739,7 @@ fn register(): void {
     <tr><td><code>queue:failed</code></td><td>Lists failed jobs</td></tr>
     <tr><td><code>queue:retry</code></td><td>Queues failed jobs again: all, or one id</td></tr>
     <tr><td><code>queue:clear</code></td><td>Empties a queue</td></tr>
+    <tr><td><code>cache:clear</code></td><td>Forgets everything in the cache</td></tr>
     <tr><td><code>schedule:run</code></td><td>Starts the tasks due this minute</td></tr>
     <tr><td><code>schedule:work</code></td><td>Runs the schedule until stopped</td></tr>
     <tr><td><code>schedule:list</code></td><td>Lists the schedule</td></tr>
