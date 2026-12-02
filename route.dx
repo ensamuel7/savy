@@ -79,7 +79,55 @@ fn serve(port: int): void {
     http.listen(port)
 }
 
-fn guarded<C>(guard: fn(http.HttpRequest): C?, handler: fn(http.HttpRequest, C): http.HttpResponse): Handler {
+struct Guarded<C> {
+    check: fn(http.HttpRequest): C?
+    base: string
+    stack: Middleware[]
+
+    fn prefix(path: string): Guarded<C> {
+        return Guarded<C> { check: check, base: base + path, stack: stack }
+    }
+
+    fn middleware(more: Middleware[]): Guarded<C> {
+        let all: Middleware[] = []
+        foreach (stack as m) {
+            all.push(m)
+        }
+
+        foreach (more as m) {
+            all.push(m)
+        }
+
+        return Guarded<C> { check: check, base: base, stack: all }
+    }
+
+    fn get(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): void {
+        add("GET", base + path, through(stack, guarded(check, handler)))
+    }
+
+    fn post(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): void {
+        add("POST", base + path, through(stack, guarded(check, handler)))
+    }
+
+    fn put(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): void {
+        add("PUT", base + path, through(stack, guarded(check, handler)))
+    }
+
+    fn patch(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): void {
+        add("PATCH", base + path, through(stack, guarded(check, handler)))
+    }
+
+    fn delete(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): void {
+        add("DELETE", base + path, through(stack, guarded(check, handler)))
+    }
+}
+
+fn guard<C>(check: fn(http.HttpRequest): C?): Guarded<C> {
+    let none: Middleware[] = []
+    return Guarded<C> { check: check, base: "", stack: none }
+}
+
+private fn guarded<C>(guard: fn(http.HttpRequest): C?, handler: fn(http.HttpRequest, C): http.HttpResponse): Handler {
     return fn(req: http.HttpRequest): http.HttpResponse {
         let ctx: C? = guard(req)
         if (ctx == null) {

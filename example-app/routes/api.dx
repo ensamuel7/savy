@@ -12,5 +12,7 @@ fn register(): void {
         route.get("/users/:id", users.show)
     })
 
-    route.get("/me", route.guarded(session.user, profileController.show))
+    let me = route.guard(session.user).prefix("/account").middleware([auth.check])
+    me.get("/me", profileController.show)
+    me.get("/settings", profileController.settings)
 }
