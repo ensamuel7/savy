@@ -278,7 +278,7 @@ fn throughPivot<P, C>(parents: P[], related: query.Query<C>, pivot: string, fore
         targets.push(target)
     }
 
-    db.finalize(st)
+    connection.finalize(st)
 
     let rows: C[] = []
     let ids: string[] = distinct(targets)

@@ -200,6 +200,6 @@ private fn stored(userId: long, onlyUnread: bool): Stored[] throws Exception {
         out.push(Stored { id: id, kind: kind, data: parsed, readAt: readAt, createdAt: createdAt })
     }
 
-    db.finalize(st)
+    connection.finalize(st)
     return out
 }

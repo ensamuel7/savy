@@ -2,17 +2,40 @@ import "db"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/config/config"
 
+// The connections queries run on: a pool of up to poolSize, opened as they
+// are needed. Each statement takes a free connection and gives it back when
+// it is finalized, so requests on different threads query at once rather than
+// queueing behind one connection, and SQLite in WAL mode lets any number of
+// readers run beside a writer. A connection is only ever used by one thread at
+// a time. When all are busy, a statement waits for one to come back; no query
+// in Savy is prepared while another is still open, so the wait always ends.
 let conn: int = -1
 let dialect: dexqu.Dialect = dexqu.Dialect.SQLite
+let driver: string = "sqlite"
+let dsn: string = ""
+let base: string = ""
+let poolSize: int = 10
+let opened: int = 0
+let lock: mutex = mutex
+let free: chan int = channel(int)
+let owners: map[int, int] = {}
+let pinned: int = -1
 
 // connect opens the connection config names as database.default. The app
 // calls it once while it boots, after the config files have loaded.
 fn connect(): void throws Exception {
     let name: string = config.get("database.default", "sqlite")
-    let base: string = "database.connections." + name + "."
-    let driver: string = config.get(base + "driver", name)
+    base = "database.connections." + name + "."
+    driver = config.get(base + "driver", name)
+    // Dex keeps at most 16 connections open in a process.
+    poolSize = config.integer(base + "pool", 10)
+    if (poolSize < 1) {
+        poolSize = 1
+    } else if (poolSize > 15) {
+        poolSize = 15
+    }
 
-    let dsn: string = config.get(base + "database")
+    dsn = config.get(base + "database")
     if (driver == "postgres") {
         dialect = dexqu.Dialect.Postgres
     } else if (driver == "mysql") {
@@ -30,21 +53,104 @@ fn connect(): void throws Exception {
         ) + " user=" + config.get(base + "username") + " password=" + config.get(base + "password")
     }
 
-    conn = db.open(driver, dsn)
+    conn = open()
     if (conn < 0) {
         throw Exception("Could not open the " + name + " database connection")
     }
 
     if (driver == "sqlite") {
-        // A write waits up to busy_timeout for another writer rather than
-        // failing at once; WAL lets reads go on beside a write, and NORMAL
-        // syncs at checkpoints rather than on every commit, which WAL keeps
-        // safe against a crash of the app (not of the machine).
-        db.exec(conn, "PRAGMA busy_timeout = " + config.integer(base + "busy_timeout", 5000))
+        // WAL lets reads go on beside a write, and is kept by the database
+        // file, so the connections opened later find it already set.
         db.exec(conn, "PRAGMA journal_mode = " + config.get(base + "journal_mode", "wal"))
-        db.exec(conn, "PRAGMA synchronous = " + config.get(base + "synchronous", "normal"))
-        db.exec(conn, "PRAGMA foreign_keys = ON")
     }
+
+    opened = 1
+    send(free, conn)
+}
+
+// open opens one more connection to the configured database.
+private fn open(): int {
+    let c: int = db.open(driver, dsn)
+    if (c >= 0 && driver == "sqlite") {
+        // A write waits up to busy_timeout for another writer rather than
+        // failing at once, and NORMAL syncs at checkpoints rather than on
+        // every commit, which WAL keeps safe against a crash of the app (not
+        // of the machine).
+        db.exec(c, "PRAGMA busy_timeout = " + config.integer(base + "busy_timeout", 5000))
+        db.exec(c, "PRAGMA synchronous = " + config.get(base + "synchronous", "normal"))
+        db.exec(c, "PRAGMA foreign_keys = ON")
+    }
+
+    return c
+}
+
+// acquire takes a connection to run a statement on: the pinned one inside a
+// transaction, a new one while the pool has room, or else the next one given
+// back.
+private fn acquire(): int throws Exception {
+    lock.lock()
+    let c: int = pinned
+    let grow: bool = c < 0 && opened < poolSize
+    if (grow) {
+        opened = opened + 1
+    }
+
+    lock.unlock()
+    if (c >= 0) {
+        return c
+    }
+
+    if (!grow) {
+        return receive(free)
+    }
+
+    c = open()
+    if (c < 0) {
+        lock.lock()
+        opened = opened - 1
+        lock.unlock()
+        throw Exception("Could not open another database connection")
+    }
+
+    return c
+}
+
+// release gives a connection back to the pool.
+private fn release(c: int): void {
+    lock.lock()
+    let held: bool = c == pinned
+    lock.unlock()
+    if (!held) {
+        send(free, c)
+    }
+}
+
+// transaction runs step on one connection, between BEGIN and COMMIT, and
+// rolls it back if step throws. Every statement runs on that connection
+// until it ends, so it is for commands, such as migrate, not for requests.
+fn transaction(step: fn(): void): void throws Exception {
+    let c: int = acquire()
+    lock.lock()
+    pinned = c
+    lock.unlock()
+    db.exec(c, "BEGIN")
+    try {
+        step()
+    } catch (e: Exception) {
+        db.exec(c, "ROLLBACK")
+        unpin(c)
+        throw e
+    }
+
+    db.exec(c, "COMMIT")
+    unpin(c)
+}
+
+private fn unpin(c: int): void {
+    lock.lock()
+    pinned = -1
+    lock.unlock()
+    release(c)
 }
 
 fn connected(): bool {
@@ -59,17 +165,27 @@ fn grammar(): dexqu.Dialect {
     return dialect
 }
 
-fn statement(sql: string): int {
-    return db.exec(conn, sql)
+fn statement(sql: string): int throws Exception {
+    let c: int = acquire()
+    let n: int = db.exec(c, sql)
+    release(c)
+    return n
 }
 
 // prepare compiles a built query and binds its arguments. Step it with
-// db.next, read with db.fill, and release it with db.finalize.
+// db.next, read with db.fill, and release it with finalize, which gives its
+// connection back.
 fn prepare(q: dexqu.Query): int throws Exception {
-    let st: int = db.prepare(conn, q.sql)
+    let c: int = acquire()
+    let st: int = db.prepare(c, q.sql)
     if (st < 0) {
+        release(c)
         throw Exception("Could not prepare: " + q.sql)
     }
+
+    lock.lock()
+    owners.set(st, c)
+    lock.unlock()
 
     for (let i: int = 0; i < q.args.len(); i++) {
         let at: int = i + 1
@@ -99,6 +215,22 @@ fn prepare(q: dexqu.Query): int throws Exception {
     return st
 }
 
+// finalize releases a statement prepare made, and gives back its connection.
+fn finalize(st: int): void {
+    db.finalize(st)
+    lock.lock()
+    let c: int = -1
+    if (owners.has(st)) {
+        c = owners.get(st)
+        owners.remove(st)
+    }
+
+    lock.unlock()
+    if (c >= 0) {
+        release(c)
+    }
+}
+
 // scalar runs a query and answers its first column of its first row as a
 // number: a COUNT(*), or an id.
 fn scalar(q: dexqu.Query): long throws Exception {
@@ -108,7 +240,7 @@ fn scalar(q: dexqu.Query): long throws Exception {
         n = db.col(st, 0)
     }
 
-    db.finalize(st)
+    finalize(st)
     return n
 }
 
@@ -117,6 +249,6 @@ fn run(q: dexqu.Query): int throws Exception {
     let st: int = prepare(q)
     db.step(st)
     let n: int = db.affected(st)
-    db.finalize(st)
+    finalize(st)
     return n
 }

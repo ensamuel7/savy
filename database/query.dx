@@ -309,7 +309,7 @@ struct Query<T> {
             out.push(row)
         }
 
-        db.finalize(st)
+        connection.finalize(st)
         fill(out)
         return out
     }
@@ -438,12 +438,12 @@ struct Query<T> {
         // is a failure, such as a unique violation, on every driver.
         let st: int = connection.prepare(ins.returning(["id"]).build(connection.grammar()))
         if (!db.next(st)) {
-            db.finalize(st)
+            connection.finalize(st)
             throw Exception("Could not insert into " + from)
         }
 
         let id: long = db.col(st, 0)
-        db.finalize(st)
+        connection.finalize(st)
         return id
     }
 

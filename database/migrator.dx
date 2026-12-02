@@ -36,7 +36,7 @@ fn migrate(): void throws Exception {
         }
 
         fmt.println("  migrating  " + m.name)
-        inTransaction(m.up)
+        connection.transaction(m.up)
         connection.run(dexqu.insertInto("migrations").set("migration", dexqu.text(m.name)).set("batch", dexqu.integer(batch)).build(connection.grammar()))
         applied++
     }
@@ -94,23 +94,9 @@ private fn revert(ran: Ran[], batch: int): void throws Exception {
         }
 
         fmt.println("  rolling back  " + m.name)
-        inTransaction(m.down)
+        connection.transaction(m.down)
         connection.run(dexqu.deleteFrom("migrations").where(dexqu.col("migration").eq(dexqu.text(m.name))).build(connection.grammar()))
     }
-}
-
-// inTransaction runs one migration so that a failure part-way leaves the
-// schema as it was, on the databases whose DDL is transactional.
-private fn inTransaction(step: fn(): void): void throws Exception {
-    connection.statement("BEGIN")
-    try {
-        step()
-    } catch (e: Exception) {
-        connection.statement("ROLLBACK")
-        throw e
-    }
-
-    connection.statement("COMMIT")
 }
 
 private fn ensureTable(): void throws Exception {
@@ -134,7 +120,7 @@ private fn history(): Ran[] throws Exception {
         out.push(r)
     }
 
-    db.finalize(st)
+    connection.finalize(st)
     return out
 }
 

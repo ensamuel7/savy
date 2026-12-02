@@ -1,55 +1,71 @@
-import "redis"
-import "str"
+import "github.com/ensamuel7/dex-modules/redis"
 
-// The cache in Redis: a string key per value, expired by Redis itself.
+// The cache in Redis: a string key per value, expired by Redis itself. The
+// client keeps a pool of connections, so requests on different threads reach
+// Redis at once.
 
-let conn: int = -1
+let client: redis.Client? = null
 
 fn connect(host: string, port: int, password: string): void throws Exception {
-    conn = redis.connect(host, port, password)
-    if (conn < 0) {
-        throw Exception("Could not connect to Redis at " + host + ":" + port)
+    try {
+        client = redis.connectPool(host, port, password, 16)
+    } catch (e: redis.RedisError) {
+        throw Exception("Could not connect to Redis at " + host + ":" + port + ": " + e.message)
     }
 }
 
-fn has(key: string): bool {
-    return redis.command(conn, ["EXISTS", key]) == "1"
+fn has(key: string): bool throws Exception {
+    return call(["EXISTS", key]).number == 1
 }
 
-fn get(key: string): string {
-    return redis.command(conn, ["GET", key])
+// get is the value, or "" when there is none.
+fn get(key: string): string throws Exception {
+    return call(["GET", key]).text
 }
 
-fn put(key: string, value: string, seconds: int): void {
+fn put(key: string, value: string, seconds: int): void throws Exception {
     if (seconds > 0) {
-        redis.command(conn, ["SET", key, value, "EX", "" + seconds])
+        call(["SET", key, value, "EX", "" + seconds])
         return
     }
 
-    redis.command(conn, ["SET", key, value])
+    call(["SET", key, value])
 }
 
 // add is SET NX, which answers OK only when it set the key.
-fn add(key: string, value: string, seconds: int): bool {
+fn add(key: string, value: string, seconds: int): bool throws Exception {
     if (seconds > 0) {
-        return redis.command(conn, ["SET", key, value, "NX", "EX", "" + seconds]) == "OK"
+        return call(["SET", key, value, "NX", "EX", "" + seconds]).text == "OK"
     }
 
-    return redis.command(conn, ["SET", key, value, "NX"]) == "OK"
+    return call(["SET", key, value, "NX"]).text == "OK"
 }
 
-fn forget(key: string): void {
-    redis.command(conn, ["DEL", key])
+fn forget(key: string): void throws Exception {
+    call(["DEL", key])
 }
 
-fn increment(key: string, by: long): long {
-    return str.toLong(redis.command(conn, ["INCRBY", key, "" + by]))
+fn increment(key: string, by: long): long throws Exception {
+    return call(["INCRBY", key, "" + by]).number
 }
 
 // flush removes the keys under the cache's prefix, and only those, so a
 // Redis shared with queues or other apps keeps their keys. With no prefix it
 // is every key in the database.
-fn flush(prefix: string): void {
+fn flush(prefix: string): void throws Exception {
     let script: string = "local keys = redis.call('KEYS', ARGV[1]) for i = 1, #keys, 5000 do redis.call('DEL', unpack(keys, i, math.min(i + 4999, #keys))) end return #keys"
-    redis.command(conn, ["EVAL", script, "0", prefix + "*"])
+    call(["EVAL", script, "0", prefix + "*"])
+}
+
+private fn call(args: string[]): redis.Reply throws Exception {
+    let c: redis.Client? = client
+    if (c == null) {
+        throw Exception("The Redis cache is not connected")
+    }
+
+    try {
+        return c.command(args)
+    } catch (e: redis.RedisError) {
+        throw Exception("Redis " + args[0] + " failed: " + e.message)
+    }
 }

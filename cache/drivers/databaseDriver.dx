@@ -22,7 +22,7 @@ fn get(key: string, now: long): Entry throws Exception {
         expiration = db.col(st, 1)
     }
 
-    db.finalize(st)
+    connection.finalize(st)
     if (found && expiration != 0 && expiration <= now) {
         forget(key)
         found = false
@@ -103,7 +103,7 @@ fn increment(key: string, by: long, now: long): long throws Exception {
         n = str.toLong(text)
     }
 
-    db.finalize(st)
+    connection.finalize(st)
     return n
 }
 

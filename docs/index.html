@@ -552,6 +552,7 @@ DB_PORT=5432
 DB_DATABASE=myapp
 DB_USERNAME=myapp
 DB_PASSWORD=secret</code></pre>
+  <p>Savy keeps a pool of up to <code>DB_POOL</code> connections, 10 by default and 15 at most. Each query takes a free one and gives it back when its rows are read, so requests on different threads query at once rather than waiting in line behind one connection. A connection is only ever used by one thread at a time. When all of them are busy, a query waits for one to come back. On SQLite, Savy turns on WAL, so reads go on beside a write, and writes take turns, waiting up to <code>busy_timeout</code> (5 seconds) rather than failing.</p>
   <p>Queries are built with <a href="https://github.com/ensamuel7/dex-modules/tree/main/dexqu">dexqu</a>, so every name is quoted, every value is bound, and the SQL is written for the connection's dialect.</p>
 </section>
 
@@ -1158,7 +1159,7 @@ fn register(): void {
 
 <section id="native">
   <h2>Native to Dex</h2>
-  <p>A Savy app is a Dex program, so what Dex has is there without a package of Savy's: clients compiled into the same binary, not a process beside it.</p>
+  <p>A Savy app is a Dex program, so Dex's standard library and DexModules' clients are there without a package of Savy's, compiled into the same binary rather than run as a process beside it. Redis and Kafka come from DexModules; the clients once built into Dex are deprecated.</p>
   <h3>Kafka</h3>
   <p>DexModules' <code>kafka</code> is a client over librdkafka, the library behind most production Kafka clients: idempotent producing, consumer groups, transactions, TLS and SASL. A job can publish, and a consumer can run beside the app:</p>
 <pre><code>// dex get github.com/ensamuel7/dex-modules/kafka   (needs librdkafka)
@@ -1193,12 +1194,13 @@ if (d != null) {
     d.accept()
 }</code></pre>
   <h3>Redis</h3>
-  <p>The standard library's <code>redis</code> runs any command, over a pooled connection that request threads share. Savy's cache, queue and rate limiter use it; an app can too:</p>
-<pre><code>import "redis"
+  <p>DexModules' <code>redis</code> is a client over hiredis that runs any command, over a pool of connections that request threads share. Savy's cache, queue and rate limiter use it; an app can too. (The <code>redis</code> once built into Dex is deprecated; use this one.)</p>
+<pre><code>// dex get github.com/ensamuel7/dex-modules/redis   (needs hiredis)
+import "github.com/ensamuel7/dex-modules/redis"
 
-let r: int = redis.connect("127.0.0.1", 6379, "")
-redis.command(r, ["ZINCRBY", "leaderboard", "10", "user:" + me.id])
-let top: string = redis.command(r, ["ZREVRANGE", "leaderboard", "0", "9"])</code></pre>
+let r: redis.Client = redis.connect("127.0.0.1", 6379, "")
+r.command(["ZINCRBY", "leaderboard", "10", "user:" + me.id])
+let top: string[] = r.command(["ZREVRANGE", "leaderboard", "0", "9"]).items</code></pre>
   <h3>WebSockets</h3>
   <p>Beyond broadcasting, the standard library's <code>ws</code> is a WebSocket server and client for a protocol of the app's own: a game, a terminal, a feed from devices.</p>
 <pre><code>import "ws"

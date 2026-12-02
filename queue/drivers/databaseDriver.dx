@@ -60,7 +60,7 @@ fn reserve(queue: string, max: int, retryAfter: int): Row[] throws Exception {
         out.push(r)
     }
 
-    db.finalize(st)
+    connection.finalize(st)
     return out
 }
 
