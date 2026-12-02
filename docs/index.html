@@ -544,6 +544,15 @@ fn load(users: User[], name: string, c: builder.Constraint = builder.constraint(
   <p>A controller names the relationships it wants with <code>with()</code>. Each costs one more query, however many rows there are, so a page of users with their posts and roles is three queries:</p>
 <pre><code>let users: User[] = User.query().with(["posts", "roles"]).orderBy("name").get()
 users[0].posts</code></pre>
+  <h3>Nested relationships</h3>
+  <p>A dotted name loads through a relationship, as Laravel's <code>with("posts.author")</code>: the users' posts, then those posts' authors, each level by its own model's <code>load</code>, one query a level however many rows there are.</p>
+<pre><code>let users: User[] = User.query().with(["posts.author", "roles"]).get()
+users[0].posts[0].author          // a User?
+
+let posts: Post[] = Post.query().with(["author.posts"]).get()   // as deep as it goes</code></pre>
+  <p>Names that share a start load it once: <code>["posts", "posts.author"]</code> is one query for the posts and one for their authors. A constraint can carry its own <code>with</code>, for the related rows of a narrowed relationship:</p>
+<pre><code>User.query().withConstraint("posts", query.constraint().orderBy("title").with(["author"]))</code></pre>
+  <p>Nesting needs nothing of the model: its <code>load</code> already applies the constraint with <code>constrained(c)</code>, and the constraint carries the rest of the path. A model's <code>load</code> called directly, <code>User.load(users, "posts")</code>, takes one relationship at a time; reach further with <code>with()</code>.</p>
   <h3>Constraining a relationship</h3>
   <p><code>withConstraint</code> loads a relationship narrowed for this query, as Laravel's <code>with(["posts" =&gt; fn ($q) =&gt; ...])</code>. A constraint takes <code>select</code>, <code>where</code>, <code>orderBy</code>, <code>latest</code> and <code>oldest</code>; its order replaces the one the model gives the relationship, and its conditions are added to the model's.</p>
 <pre><code>import "savy/database/query"

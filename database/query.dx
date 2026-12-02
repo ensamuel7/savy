@@ -39,11 +39,12 @@ struct Constraint {
     orders: string[]
     lim: int
     off: int
+    nested: string[]
 
     // select limits the columns read, as Laravel's select(). A field whose
     // column is not named is read as empty.
     fn select(names: string[]): Constraint {
-        return Constraint { columns: names[:], conds: conds, orders: orders, lim: lim, off: off }
+        return Constraint { columns: names[:], conds: conds, orders: orders, lim: lim, off: off, nested: nested }
     }
 
     fn where(column: string, op: string, value: string): Constraint throws Exception {
@@ -53,13 +54,13 @@ struct Constraint {
     fn whereExpr(cond: dexqu.Expr): Constraint {
         let all: dexqu.Expr[] = conds[:]
         all.push(cond)
-        return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off }
+        return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off, nested: nested }
     }
 
     fn orderBy(column: string, direction: string = "asc"): Constraint {
         let all: string[] = orders[:]
         all.push(column + " " + direction.toUpper())
-        return Constraint { columns: columns, conds: conds, orders: all, lim: lim, off: off }
+        return Constraint { columns: columns, conds: conds, orders: all, lim: lim, off: off, nested: nested }
     }
 
     fn latest(column: string = "created_at"): Constraint {
@@ -71,11 +72,24 @@ struct Constraint {
     }
 
     fn limit(n: int): Constraint {
-        return Constraint { columns: columns, conds: conds, orders: orders, lim: n, off: off }
+        return Constraint { columns: columns, conds: conds, orders: orders, lim: n, off: off, nested: nested }
     }
 
     fn offset(n: int): Constraint {
-        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: n }
+        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: n, nested: nested }
+    }
+
+    // with names relationships of the related rows to load in turn, as
+    // Laravel's with("posts.author") reaches the posts' authors:
+    //
+    //     query.constraint().orderBy("title").with(["author"])
+    fn with(names: string[]): Constraint {
+        let all: string[] = nested[:]
+        foreach (names as n) {
+            all.push(n)
+        }
+
+        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: off, nested: all }
     }
 
     // over applies this on top of a query's own: its conditions are added, and
@@ -106,7 +120,7 @@ struct Constraint {
             skip = off
         }
 
-        return Constraint { columns: cols, conds: all, orders: order, lim: n, off: skip }
+        return Constraint { columns: cols, conds: all, orders: order, lim: n, off: skip, nested: base.nested }
     }
 }
 
@@ -115,7 +129,8 @@ fn constraint(): Constraint {
     let noColumns: string[] = []
     let noConds: dexqu.Expr[] = []
     let noOrders: string[] = []
-    return Constraint { columns: noColumns, conds: noConds, orders: noOrders, lim: -1, off: -1 }
+    let noNested: string[] = []
+    return Constraint { columns: noColumns, conds: noConds, orders: noOrders, lim: -1, off: -1, nested: noNested }
 }
 
 // A query on one table, read into T: Laravel's query builder over dexqu. Each
@@ -209,7 +224,7 @@ struct Query<T> {
     // conditions are added, and its columns and order replace these. A model's
     // load applies the one with() was given to the related query.
     fn constrained(c: Constraint): Query<T> {
-        return narrowed(c.over(narrow))
+        return narrowed(c.over(narrow)).with(c.nested)
     }
 
     // relations gives the query the model's load function, which loads a
@@ -223,12 +238,32 @@ struct Query<T> {
     // one more query each, however many rows there are.
     //
     //     User.query().with(["posts", "roles"]).get()
+    //
+    // A dotted name reaches through: "posts.author" loads the posts, then the
+    // posts' authors, by the Post model's own load, one query a level.
     fn with(names: string[]): Query<T> {
         let all: string[] = eager[:]
         let by: Constraint[] = eagerBy[:]
         foreach (names as n) {
-            all.push(n)
-            by.push(constraint())
+            let head: string = n
+            let rest: string = ""
+            let dot: int = n.indexOf(".")
+            if (dot >= 0) {
+                head = n.substring(0, dot)
+                rest = n.substring(dot + 1, n.len())
+            }
+
+            let at: int = all.indexOf(head)
+            if (at < 0) {
+                all.push(head)
+                by.push(constraint())
+                at = all.len() - 1
+            }
+
+            if (!rest.isEmpty()) {
+                let nested: string[] = [rest]
+                by[at] = by[at].with(nested)
+            }
         }
 
         return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: narrow, eager: all, eagerBy: by, loader: loader }
@@ -242,8 +277,15 @@ struct Query<T> {
     fn withConstraint(name: string, c: Constraint): Query<T> {
         let names: string[] = eager[:]
         let by: Constraint[] = eagerBy[:]
-        names.push(name)
-        by.push(c)
+        let at: int = names.indexOf(name)
+        if (at < 0) {
+            names.push(name)
+            by.push(c)
+        } else {
+            // A nested name with() already gave this relationship is kept.
+            by[at] = c.with(by[at].nested)
+        }
+
         return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: narrow, eager: names, eagerBy: by, loader: loader }
     }
 
