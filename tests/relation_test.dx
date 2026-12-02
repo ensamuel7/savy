@@ -1,0 +1,30 @@
+import "@/database/relation"
+
+struct Post {
+    id: long
+    userId: long
+    title: string
+}
+
+fn main(): void {
+    let posts: Post[] = [
+        Post { id: 1, userId: 2, title: "a" },
+        Post { id: 2, userId: 1, title: "b" },
+        Post { id: 3, userId: 2, title: "c" }
+    ]
+
+    let byUser = relation.grouped(posts, relation.keysOf(posts, "user_id"))
+    assert(byUser.of(2).len() == 2)
+    assert(byUser.of(2)[0].title == "a")
+    assert(byUser.of(2)[1].title == "c")
+    assert(byUser.of(1)[0].title == "b")
+    assert(byUser.of(9).len() == 0)
+    assert(byUser.count(2) == 2)
+
+    let byId = relation.indexed(posts, relation.keysOf(posts, "id"))
+    let found: Post? = byId.of(3)
+    assert(found != null)
+    assert(byId.of(4) == null)
+
+    assert(relation.distinct(["1", "2", "1"]).len() == 2)
+}

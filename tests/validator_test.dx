@@ -1,0 +1,29 @@
+import "json"
+import "@/validation/validator"
+
+struct Signup {
+    name: string `validate:"required|string|max:5"`
+    email: string `validate:"required|email"`
+    age: int `validate:"integer|min:18"`
+    password: string `validate:"required|confirmed"`
+    plan: string `validate:"in:free,pro"`
+}
+
+fn main(): void {
+    let good: json.Value = { name: "Ada", email: "ada@example.com", age: 36, password: "x", password_confirmation: "x", plan: "pro" }
+    assert(!validator.check(good, Signup {}).failed())
+
+    let bad: json.Value = { name: "Adelaide", email: "nope", age: 12, password: "x", password_confirmation: "y", plan: "gold" }
+    let errs: validator.Errors = validator.check(bad, Signup {})
+    assert(errs.first("name") == "The name field must not be greater than 5 characters.")
+    assert(errs.first("email") == "The email field must be a valid email address.")
+    assert(errs.first("age") == "The age field must be at least 18.")
+    assert(errs.first("password") == "The password field confirmation does not match.")
+    assert(errs.first("plan") == "The selected plan is invalid.")
+
+    let empty: json.Value = {}
+    let missing: validator.Errors = validator.check(empty, Signup {})
+    assert(missing.first("name") == "The name field is required.")
+    assert(!missing.has("age"))
+    assert(missing.toJson().startsWith("{\"message\":\"The name field is required. (and 2 more errors)\""))
+}

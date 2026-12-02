@@ -1,0 +1,103 @@
+import "db"
+import "num"
+import "time"
+import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/database/connection"
+
+// The jobs table, as Laravel's database queue keeps it: a job is claimed by
+// setting reserved_at, and a claim older than retry_after is taken as a
+// worker that died and is claimed again.
+struct Row {
+    id: long
+    payload: string
+    attempts: int
+}
+
+fn push(queue: string, payload: string, delay: int): void throws Exception {
+    let now: long = time.unixNow()
+    let ins: dexqu.Insert = dexqu.insertInto("jobs")
+        .set("queue", dexqu.text(queue))
+        .set("payload", dexqu.text(payload))
+        .set("attempts", dexqu.integer(0))
+        .set("available_at", dexqu.bigint(now + num.toLong(delay)))
+        .set("created_at", dexqu.bigint(now))
+    connection.run(ins.build(connection.grammar()))
+}
+
+// reserve claims up to max jobs that are due, in one statement: an UPDATE of
+// the rows a subquery picks, returning them. On Postgres the subquery locks
+// with SKIP LOCKED, so workers claim different jobs without waiting on each
+// other; SQLite runs one writer at a time, so the statement is atomic there
+// as it stands.
+fn reserve(queue: string, max: int, retryAfter: int): Row[] throws Exception {
+    let now: long = time.unixNow()
+    let unclaimed: dexqu.Expr = dexqu.or([dexqu.col("reserved_at").isNull(), dexqu.col("reserved_at").lte(dexqu.bigint(now - num.toLong(retryAfter)))])
+    let due: dexqu.Select = dexqu.from("jobs")
+        .columns(["id"])
+        .where(dexqu.col("queue").eq(dexqu.text(queue)))
+        .where(dexqu.col("available_at").lte(dexqu.bigint(now)))
+        .where(unclaimed)
+        .orderBy("id")
+        .limit(max)
+    if (connection.grammar() == dexqu.Dialect.Postgres) {
+        due = due.forUpdate().skipLocked()
+    }
+
+    let claim: dexqu.Update = dexqu.update("jobs")
+        .set("reserved_at", dexqu.bigint(now))
+        .set("attempts", dexqu.col("attempts").plus(dexqu.integer(1)))
+        .where(dexqu.col("id").inSelect(due))
+        .returning(["id", "payload", "attempts"])
+
+    let st: int = connection.prepare(claim.build(connection.grammar()))
+    let out: Row[] = []
+    while (db.next(st)) {
+        let r: Row = Row {}
+        db.fill(r, st)
+        out.push(r)
+    }
+
+    db.finalize(st)
+    return out
+}
+
+fn delete(id: string): void throws Exception {
+    let ids: string[] = [id]
+    deleteAll(ids)
+}
+
+// deleteAll removes finished jobs in one statement, and throws when fewer
+// went than were named: a job left behind would run again once its claim
+// passed retry_after.
+fn deleteAll(ids: string[]): void throws Exception {
+    if (ids.len() == 0) {
+        return
+    }
+
+    let items: dexqu.Expr[] = []
+    foreach (ids as id) {
+        items.push(dexqu.text(id))
+    }
+
+    let gone: int = connection.run(dexqu.deleteFrom("jobs").where(dexqu.col("id").in(items)).build(connection.grammar()))
+    if (gone != ids.len()) {
+        throw Exception("Removed " + gone + " of " + ids.len() + " finished jobs; the rest will run again after retry_after")
+    }
+}
+
+// release puts a job back to be tried again after delay seconds.
+fn release(id: string, delay: int): void throws Exception {
+    let up: dexqu.Update = dexqu.update("jobs")
+        .set("reserved_at", dexqu.sqlNull())
+        .set("available_at", dexqu.bigint(time.unixNow() + num.toLong(delay)))
+        .where(dexqu.col("id").eq(dexqu.text(id)))
+    connection.run(up.build(connection.grammar()))
+}
+
+fn size(queue: string): long throws Exception {
+    return connection.scalar(dexqu.from("jobs").select([dexqu.countAll()]).where(dexqu.col("queue").eq(dexqu.text(queue))).build(connection.grammar()))
+}
+
+fn clear(queue: string): int throws Exception {
+    return connection.run(dexqu.deleteFrom("jobs").where(dexqu.col("queue").eq(dexqu.text(queue))).build(connection.grammar()))
+}

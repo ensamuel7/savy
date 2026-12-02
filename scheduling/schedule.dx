@@ -1,0 +1,220 @@
+import "fmt"
+import "json"
+import "str"
+import "time"
+import "@/queue/queue"
+
+type Task = fn(): void
+
+// The scheduled tasks: each is a cron expression and what to run. A task is
+// added by call() or job() and given its frequency by the methods of the
+// Event that comes back, as in Laravel's routes/console.php:
+//
+//     schedule.call(pruneSessions).hourly()
+//     schedule.job("send-digest", { kind: "daily" }).dailyAt("07:30")
+let crons: string[] = []
+let tasks: Task[] = []
+let labels: string[] = []
+
+// One scheduled task, by its place in the schedule. Each method sets its
+// cron expression and returns it, so they chain.
+struct Event {
+    at: int
+
+    fn cron(expression: string): &Event {
+        crons[at] = expression
+        return self
+    }
+
+    fn everyMinute(): &Event {
+        return cron("* * * * *")
+    }
+
+    fn everyFiveMinutes(): &Event {
+        return cron("*/5 * * * *")
+    }
+
+    fn everyTenMinutes(): &Event {
+        return cron("*/10 * * * *")
+    }
+
+    fn everyFifteenMinutes(): &Event {
+        return cron("*/15 * * * *")
+    }
+
+    fn everyThirtyMinutes(): &Event {
+        return cron("0,30 * * * *")
+    }
+
+    fn hourly(): &Event {
+        return cron("0 * * * *")
+    }
+
+    fn hourlyAt(minute: int): &Event {
+        return cron("" + minute + " * * * *")
+    }
+
+    fn daily(): &Event {
+        return cron("0 0 * * *")
+    }
+
+    // dailyAt takes the time as "HH:MM".
+    fn dailyAt(at: string): &Event {
+        let parts: string[] = at.split(":")
+        return cron("" + str.toInt(parts[1]) + " " + str.toInt(parts[0]) + " * * *")
+    }
+
+    fn weekly(): &Event {
+        return cron("0 0 * * 0")
+    }
+
+    fn monthly(): &Event {
+        return cron("0 0 1 * *")
+    }
+
+    fn weekdays(): &Event {
+        return onDays("1-5")
+    }
+
+    fn weekends(): &Event {
+        return onDays("0,6")
+    }
+
+    // name labels the task in schedule:list and in what the scheduler prints.
+    fn name(label: string): &Event {
+        labels[at] = label
+        return self
+    }
+
+    // onDays keeps the minute and hour already set and limits the days of
+    // the week: daily().weekdays() is midnight, Monday to Friday.
+    private fn onDays(days: string): &Event {
+        let fields: string[] = crons[at].split(" ")
+        return cron(fields[0] + " " + fields[1] + " " + fields[2] + " " + fields[3] + " " + days)
+    }
+}
+
+// call schedules a function. It runs every minute until given a frequency.
+fn call(task: Task): Event {
+    crons.push("* * * * *")
+    tasks.push(task)
+    labels.push("Closure")
+    return Event { at: crons.len() - 1 }
+}
+
+// job schedules dispatching a queued job, so a worker runs it, not the
+// scheduler.
+fn job(name: string, data: json.Value): Event {
+    let payload: string = json.encode(data)
+    let e: Event = call(fn(): void {
+        try {
+            let data: json.Value = json.decode(payload)
+            queue.dispatch(name, data)
+        } catch (err: Exception) {
+            fmt.println("  Could not dispatch " + name + ": " + err.message)
+        }
+    })
+    labels[e.at] = name
+    return e
+}
+
+// run starts every task due this minute, each on a thread of its own, so a
+// slow one does not hold back the rest. schedule:run calls it from cron,
+// once a minute.
+fn run(): int {
+    let now: long = time.unixNow()
+    let ran: int = 0
+    for (let i: int = 0; i < crons.len(); i++) {
+        if (!due(crons[i], now)) {
+            continue
+        }
+
+        let task: Task = tasks[i]
+        let label: string = labels[i]
+        fmt.println("  " + time.format(now, "%Y-%m-%d %H:%M:%S") + " Running " + label)
+        spawn {
+            try {
+                task()
+            } catch (e: Exception) {
+                fmt.println("  " + label + " failed: " + e.message)
+            }
+        }
+        ran++
+    }
+
+    return ran
+}
+
+// work runs the schedule until the process stops, waking at the start of
+// each minute: schedule:work, for where there is no cron.
+fn work(): void {
+    fmt.println("  Running scheduled tasks every minute.")
+    while (true) {
+        let now: long = time.unixNow()
+        let wait: long = 60 - now % 60
+        time.sleep(str.toInt("" + wait * 1000))
+        run()
+    }
+}
+
+fn list(): void {
+    for (let i: int = 0; i < crons.len(); i++) {
+        fmt.println("  " + crons[i] + "  " + labels[i])
+    }
+}
+
+// due says whether a five-field cron expression, minute hour day month
+// weekday, matches the minute of this time.
+fn due(expression: string, at: long): bool {
+    let fields: string[] = expression.split(" ")
+    if (fields.len() != 5) {
+        return false
+    }
+
+    let now: string[] = time.format(at, "%M %H %d %m %w").split(" ")
+    for (let i: int = 0; i < 5; i++) {
+        if (!matches(fields[i], str.toInt(now[i]))) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// matches checks one cron field: *, */n, a, a-b, a-b/n, or a list of them.
+fn matches(field: string, value: int): bool {
+    foreach (field.split(",") as part) {
+        let step: int = 1
+        let range: string = part
+        let slash: int = part.indexOf("/")
+        if (slash >= 0) {
+            step = str.toInt(part.substring(slash + 1, part.len()))
+            range = part.substring(0, slash)
+        }
+
+        if (range == "*") {
+            if (step > 0 && value % step == 0) {
+                return true
+            }
+
+            continue
+        }
+
+        let dash: int = range.indexOf("-")
+        if (dash >= 0) {
+            let low: int = str.toInt(range.substring(0, dash))
+            let high: int = str.toInt(range.substring(dash + 1, range.len()))
+            if (value >= low && value <= high && step > 0 && (value - low) % step == 0) {
+                return true
+            }
+
+            continue
+        }
+
+        if (str.toInt(range) == value) {
+            return true
+        }
+    }
+
+    return false
+}

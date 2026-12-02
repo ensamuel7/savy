@@ -93,6 +93,9 @@ th{color:var(--heading);font-weight:600}
     <a href="#relationships">Relationships</a>
     <a href="#migrations">Migrations</a>
     <a href="#seeding">Seeding</a>
+    <h4>Background work</h4>
+    <a href="#queues">Queues</a>
+    <a href="#scheduling">Scheduling</a>
     <h4>Going further</h4>
     <a href="#commands">Commands</a>
     <a href="#imports">Imports</a>
@@ -122,7 +125,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.48 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+  <p>Savy needs dex 0.9.49 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
 cd myapp
 cp .env.example .env
@@ -177,6 +180,8 @@ require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect</code></pre>
     <tr><td><code>savy/database/relation</code></td><td>Eloquent relations</td><td>hasMany, hasOne, belongsTo, belongsToMany</td></tr>
     <tr><td><code>savy/database/schema</code></td><td>Schema facade</td><td>Tables, for migrations</td></tr>
     <tr><td><code>savy/database/migration</code></td><td>Migrations</td><td>Registers migrations</td></tr>
+    <tr><td><code>savy/queue/queue</code></td><td>Queue</td><td>Jobs on the database or Redis, workers, retries</td></tr>
+    <tr><td><code>savy/scheduling/schedule</code></td><td>Console\Scheduling</td><td>Tasks by cron expression</td></tr>
   </table>
   <p>File names are lowercase, as Dex module names are. Where Laravel writes a facade in capitals, an app can do the same with an alias: <code>import "savy/database/db" as "DB"</code>.</p>
 </section>
@@ -529,6 +534,64 @@ fn run(): void {
 }</code></pre>
 </section>
 
+<section id="queues">
+  <h2>Queues</h2>
+  <p>A job is a function that takes the data it was dispatched with. It fails by throwing:</p>
+<pre><code>// app/jobs/sendWelcomeEmail.dx
+import "json"
+import "@/app/models/user" as "User"
+
+fn handle(data: json.Value): void {
+    let found: User? = User.find(data["userId"].asLong())
+    if (found == null) {
+        throw Exception("No user " + data["userId"].asLong())
+    }
+
+    mail.send(found.email, "Welcome")
+}</code></pre>
+  <p>Dex cannot make a job from a class name, as Laravel does, so jobs are named in <code>app/jobs.dx</code>, and <code>bootstrap/app.dx</code> passes it to <code>withJobs</code>:</p>
+<pre><code>import "savy/queue/queue"
+import "@/app/jobs/sendWelcomeEmail"
+
+fn register(): void {
+    queue.register("send-welcome-email", sendWelcomeEmail.handle)
+}</code></pre>
+  <p>Dispatch one by name, with its data and, if wanted, a delay in seconds and a queue:</p>
+<pre><code>queue.dispatch("send-welcome-email", { userId: user.id })
+queue.dispatch("send-digest", { kind: "weekly" }, 3600, "mail")</code></pre>
+  <p><code>QUEUE_CONNECTION</code> picks where jobs wait:</p>
+  <table>
+    <tr><th>Driver</th><th>How</th><th>For</th></tr>
+    <tr><td><code>sync</code></td><td>Runs the job at once, in the caller</td><td>Development and tests</td></tr>
+    <tr><td><code>database</code></td><td>The <code>jobs</code> table. A worker claims a batch with one <code>UPDATE … RETURNING</code>; on Postgres the claim uses <code>FOR UPDATE SKIP LOCKED</code>, so workers never wait on each other</td><td>Most apps: nothing more to run</td></tr>
+    <tr><td><code>redis</code></td><td>A list per queue. A worker waits on <code>BLMOVE</code>, so an idle queue costs no polling and a job starts the moment it is pushed</td><td>Many jobs, many workers</td></tr>
+  </table>
+  <p><code>./build/main queue:work</code> runs jobs on <code>QUEUE_WORKERS</code> threads in one process. A job that throws is tried again after <code>QUEUE_BACKOFF</code> seconds, up to <code>QUEUE_TRIES</code> times, then kept in <code>failed_jobs</code>, where <code>queue:failed</code> lists it and <code>queue:retry</code> (all, or one id) queues it again. A worker that dies holding a job gives it back after <code>retry_after</code>, 90 seconds. A job runs at least once: one that finished but whose removal was lost runs again, so a job should be safe to repeat.</p>
+  <p>The jobs tables come from a migration, as Laravel's <code>0001_01_01_000002_create_jobs_table</code> does; the skeleton has it.</p>
+  <h3>Work after the response</h3>
+<pre><code>queue.afterResponse(fn(): void {
+    cache.warm(user.id)
+})</code></pre>
+  <p><code>afterResponse</code> runs the work on another thread, at once, and stores nothing, so the response does not wait for it. It is Laravel's <code>defer()</code>, a name Dex keeps as a keyword. Use it for what can be lost if the process stops; dispatch what must happen.</p>
+  <div class="note cost"><strong>What it costs.</strong> On an M1 Pro, with four workers and each job reading a user by id: 20,000 jobs through SQLite (WAL) in 0.76 s, about 26,000 a second, and through a local Redis in 1.9 s, about 10,600 a second. A database worker claims ten jobs per statement and removes the batch's finished jobs with one more, so it writes twice per ten jobs. Redis costs two round trips per job, which is why it trails SQLite on one machine; it is the one to use when workers run on several.</div>
+</section>
+
+<section id="scheduling">
+  <h2>Scheduling</h2>
+  <p><code>routes/console.dx</code> says what runs when, as Laravel's <code>routes/console.php</code> does:</p>
+<pre><code>import "savy/scheduling/schedule"
+
+fn register(): void {
+    schedule.call(pruneSessions).hourly().name("prune-sessions")
+    schedule.job("send-digest", { kind: "daily" }).dailyAt("07:30")
+    schedule.call(report).cron("*/15 9-17 * * 1-5")
+}</code></pre>
+  <p><code>call</code> runs a function; <code>job</code> dispatches a queued job, so a worker does the work, not the scheduler. Frequencies: <code>everyMinute</code>, <code>everyFiveMinutes</code>, <code>everyTenMinutes</code>, <code>everyFifteenMinutes</code>, <code>everyThirtyMinutes</code>, <code>hourly</code>, <code>hourlyAt</code>, <code>daily</code>, <code>dailyAt("HH:MM")</code>, <code>weekly</code>, <code>monthly</code>, <code>weekdays</code>, <code>weekends</code>, or any five-field <code>cron</code> expression. Times are the server's local time.</p>
+  <p>Run it either way Laravel does: from cron, once a minute,</p>
+<pre class="plain"><code>* * * * * cd /srv/myapp && ./build/main schedule:run</code></pre>
+  <p>or as a process of its own with <code>./build/main schedule:work</code>, which wakes at the start of each minute. Each due task starts on a thread of its own, so a slow one does not hold back the others.</p>
+</section>
+
 <section id="commands">
   <h2>Commands</h2>
   <p>The app's binary is also its <code>artisan</code>:</p>
@@ -542,6 +605,13 @@ fn run(): void {
     <tr><td><code>migrate:status</code></td><td>Lists which have run</td></tr>
     <tr><td><code>db:seed</code></td><td>Runs the seeders</td></tr>
     <tr><td><code>route:list</code></td><td>Lists the routes</td></tr>
+    <tr><td><code>queue:work</code></td><td>Runs queued jobs; <code>--queue=name</code>, <code>--stop-when-empty</code></td></tr>
+    <tr><td><code>queue:failed</code></td><td>Lists failed jobs</td></tr>
+    <tr><td><code>queue:retry</code></td><td>Queues failed jobs again: all, or one id</td></tr>
+    <tr><td><code>queue:clear</code></td><td>Empties a queue</td></tr>
+    <tr><td><code>schedule:run</code></td><td>Starts the tasks due this minute</td></tr>
+    <tr><td><code>schedule:work</code></td><td>Runs the schedule until stopped</td></tr>
+    <tr><td><code>schedule:list</code></td><td>Lists the schedule</td></tr>
   </table>
 </section>
 

@@ -34,17 +34,23 @@ fn register(): void {
 | `savy/database/relation` | Eloquent relations | hasMany, hasOne, belongsTo, belongsToMany, one query each |
 | `savy/database/schema` | Schema | Tables, for migrations |
 | `savy/database/migration` | Migrations | Registers migrations |
+| `savy/queue/queue` | Queue | Jobs on the database or Redis, worker threads, retries, failed jobs |
+| `savy/scheduling/schedule` | Console\Scheduling | Tasks by cron expression, from cron or `schedule:work` |
 
 Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/main/dexqu), so names are quoted, values are bound, and SQL is written for SQLite, Postgres or MySQL.
 
 ## Requirements
 
-dex 0.9.48 or later. An app's `dex.mod` requires Savy and, as `// indirect`, dexqu, because a Dex build reads only the program's `dex.mod`:
+dex 0.9.49 or later. An app's `dex.mod` requires Savy and, as `// indirect`, dexqu, because a Dex build reads only the program's `dex.mod`:
 
 ```
 require github.com/ensamuel7/savy v0.1.0 as savy
 require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect
 ```
+
+## Tests
+
+`dex test tests` runs Savy's own tests.
 
 ## Docs
 

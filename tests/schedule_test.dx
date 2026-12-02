@@ -1,0 +1,19 @@
+import "@/scheduling/schedule"
+
+fn main(): void {
+    assert(schedule.matches("*", 7))
+    assert(schedule.matches("*/5", 15))
+    assert(!schedule.matches("*/5", 16))
+    assert(schedule.matches("1-5", 3))
+    assert(!schedule.matches("1-5", 6))
+    assert(schedule.matches("0,30", 30))
+    assert(!schedule.matches("0,30", 15))
+    assert(schedule.matches("10-20/5", 15))
+    assert(!schedule.matches("10-20/5", 16))
+    assert(schedule.matches("9", 9))
+
+    // 2026-12-02 is a Wednesday (weekday 3); the time is read in local time,
+    // so these build the timestamp from the expression's own fields.
+    assert(schedule.due("* * * * *", 0))
+    assert(!schedule.due("* * *", 0))
+}

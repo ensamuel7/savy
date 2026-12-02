@@ -1,10 +1,13 @@
 import "fmt"
 import "os"
+import "time"
 import "@/support/env"
 import "@/config/config"
 import "@/routing/route"
 import "@/database/connection"
 import "@/database/migrator"
+import "@/queue/queue"
+import "@/scheduling/schedule"
 
 type Step = fn(): void
 
@@ -47,47 +50,89 @@ struct Application {
                     step()
                 }
 
-                fmt.println("  seeded")
+                fmt.println("  Seeded.")
             }
             case "route:list": {
                 route.list()
             }
+            case "queue:work": {
+                queue.work(option(args, "queue", "default"), args.contains("--stop-when-empty"))
+            }
+            case "queue:failed": {
+                foreach (queue.failedJobs() as f) {
+                    fmt.println("  " + f.id + "  " + time.format(f.failedAt, "%Y-%m-%d %H:%M:%S") + "  " + f.queue + "  " + f.exception)
+                }
+            }
+            case "queue:retry": {
+                let id: string = "all"
+                if (args.len() > 1) {
+                    id = args[1]
+                }
+
+                fmt.println("  Queued " + queue.retry(id) + " failed job(s) again.")
+            }
+            case "queue:clear": {
+                queue.clear(option(args, "queue", "default"))
+                fmt.println("  Cleared.")
+            }
+            case "schedule:run": {
+                schedule.run()
+                // The tasks run on their own threads; this waits for them
+                // to have started before the process exits.
+                time.sleep(100)
+            }
+            case "schedule:work": {
+                schedule.work()
+            }
+            case "schedule:list": {
+                schedule.list()
+            }
             default: {
                 fmt.println("  Unknown command '" + command + "'")
-                fmt.println("  commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, db:seed, route:list")
+                fmt.println("  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, schedule:run, schedule:work, schedule:list")
                 os.exit(1)
             }
         }
     }
 }
 
-// What bootstrap/app.dx describes: the config files to load, the route files
-// to register, the migrations and the seeders. configure() starts one, as Laravel's
-// Application::configure() does, and create() boots it.
+// What bootstrap/app.dx describes: the config files to load, the routes,
+// migrations, seeders, jobs and schedule. configure() starts one, as
+// Laravel's Application::configure() does, and create() boots it.
 struct Builder {
     configs: Step[]
     routes: Step[]
     migrations: Step[]
     seeders: Step[]
+    jobs: Step[]
+    schedules: Step[]
 
     fn withConfig(files: Step[]): Builder {
-        return Builder { configs: files, routes: routes, migrations: migrations, seeders: seeders }
+        return Builder { configs: files, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules }
     }
 
     fn withRouting(files: Step[]): Builder {
-        return Builder { configs: configs, routes: files, migrations: migrations, seeders: seeders }
+        return Builder { configs: configs, routes: files, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules }
     }
 
     fn withMigrations(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: files, seeders: seeders }
+        return Builder { configs: configs, routes: routes, migrations: files, seeders: seeders, jobs: jobs, schedules: schedules }
     }
 
     fn withSeeders(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: files }
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: files, jobs: jobs, schedules: schedules }
     }
 
-    // create loads .env, then the config files, opens the database when one
-    // is configured, and registers the routes and migrations.
+    fn withJobs(files: Step[]): Builder {
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: files, schedules: schedules }
+    }
+
+    fn withSchedule(files: Step[]): Builder {
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: files }
+    }
+
+    // create loads .env, then the config files, opens the database and the
+    // queue when they are configured, and registers the rest.
     fn create(): Application throws Exception {
         env.load(".env")
         foreach (configs as step) {
@@ -98,11 +143,20 @@ struct Builder {
             connection.connect()
         }
 
+        queue.connect()
         foreach (routes as step) {
             step()
         }
 
         foreach (migrations as step) {
+            step()
+        }
+
+        foreach (jobs as step) {
+            step()
+        }
+
+        foreach (schedules as step) {
             step()
         }
 
@@ -112,5 +166,16 @@ struct Builder {
 
 fn configure(): Builder {
     let none: Step[] = []
-    return Builder { configs: none, routes: none, migrations: none, seeders: none }
+    return Builder { configs: none, routes: none, migrations: none, seeders: none, jobs: none, schedules: none }
+}
+
+// option reads --name=value from the arguments, or the fallback.
+private fn option(args: string[], name: string, fallback: string): string {
+    foreach (args as a) {
+        if (a.startsWith("--" + name + "=")) {
+            return a.substring(name.len() + 3, a.len())
+        }
+    }
+
+    return fallback
 }

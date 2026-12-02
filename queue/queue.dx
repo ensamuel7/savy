@@ -1,0 +1,302 @@
+import "db"
+import "fmt"
+import "json"
+import "time"
+import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/config/config"
+import "@/database/connection"
+import "@/queue/databaseQueue"
+import "@/queue/redisQueue"
+import "@/support/strings"
+
+// A job's handler: it gets the data the job was dispatched with, and fails
+// by throwing.
+type Handler = fn(json.Value): void
+
+let names: string[] = []
+let handlers: Handler[] = []
+
+// register names a job, as a Laravel job class is named. app/jobs.dx calls it
+// for each job while the app boots:
+//
+//     queue.register("send-welcome-email", sendWelcomeEmail.handle)
+fn register(name: string, handler: Handler): void {
+    names.push(name)
+    handlers.push(handler)
+}
+
+// connect opens the queue's store when it is Redis. The app calls it while it
+// boots; the database queue uses the app's database connection.
+fn connect(): void throws Exception {
+    if (driver() == "redis") {
+        redisQueue.connect(config.get("queue.redis.host", "127.0.0.1"), config.integer("queue.redis.port", 6379), config.get("queue.redis.password"))
+    }
+}
+
+// dispatch queues a job to be run by a worker, after delay seconds:
+//
+//     queue.dispatch("send-welcome-email", { userId: user.id })
+//
+// With the sync driver it runs at once, in the caller, as Laravel's does.
+fn dispatch(job: string, data: json.Value, delay: int = 0, onQueue: string = "default"): void throws Exception {
+    if (find(job) < 0) {
+        throw Exception("No job is registered as '" + job + "'")
+    }
+
+    let payload: string = envelope(job, json.encode(data), 0)
+    switch (driver()) {
+        case "sync": {
+            // Through a local: handlers[i](data) is compiled to nothing.
+            let handler: Handler = handlers[find(job)]
+            handler(data)
+        }
+        case "database": {
+            databaseQueue.push(onQueue, payload, delay)
+        }
+        case "redis": {
+            redisQueue.push(onQueue, payload, delay)
+        }
+        default: {
+            throw Exception("Unknown queue driver '" + driver() + "'")
+        }
+    }
+}
+
+// afterResponse runs work on another thread, now, without storing it, so the
+// response does not wait for it: Laravel's defer(), which Dex keeps as a
+// keyword. For what can be lost if the process stops, such as warming a
+// cache; dispatch what must happen.
+fn afterResponse(task: fn(): void): void {
+    spawn {
+        try {
+            task()
+        } catch (e: Exception) {
+            fmt.println("  Deferred task failed: " + e.message)
+        }
+    }
+}
+
+// work runs jobs from a queue until the process is stopped, on
+// queue.workers threads. With stopWhenEmpty it runs on this thread until the
+// queue has nothing due, then returns.
+fn work(onQueue: string, stopWhenEmpty: bool): void throws Exception {
+    let workers: int = config.integer("queue.workers", 1)
+    fmt.println("  Processing jobs from the [" + onQueue + "] queue on the " + driver() + " driver.")
+    if (stopWhenEmpty || workers <= 1) {
+        loop(onQueue, stopWhenEmpty)
+        return
+    }
+
+    for (let i: int = 1; i < workers; i++) {
+        spawn {
+            try {
+                loop(onQueue, false)
+            } catch (e: Exception) {
+                fmt.println("  Worker stopped: " + e.message)
+            }
+        }
+    }
+
+    loop(onQueue, false)
+}
+
+fn size(onQueue: string = "default"): long throws Exception {
+    if (driver() == "redis") {
+        return redisQueue.size(onQueue)
+    }
+
+    return databaseQueue.size(onQueue)
+}
+
+fn clear(onQueue: string = "default"): void throws Exception {
+    if (driver() == "redis") {
+        redisQueue.clear(onQueue)
+    } else {
+        databaseQueue.clear(onQueue)
+    }
+}
+
+// A job that ran out of tries.
+struct Failed {
+    id: long
+    queue: string
+    payload: string
+    exception: string
+    failedAt: long
+}
+
+fn failedJobs(): Failed[] throws Exception {
+    let st: int = connection.prepare(dexqu.from("failed_jobs").columns(["id", "queue", "payload", "exception", "failed_at"]).orderBy("id").build(connection.grammar()))
+    let out: Failed[] = []
+    while (db.next(st)) {
+        let f: Failed = Failed {}
+        db.fill(f, st)
+        out.push(f)
+    }
+
+    db.finalize(st)
+    return out
+}
+
+// retry queues failed jobs again with their attempts reset, and removes them
+// from failed_jobs: all of them, or the one with this id.
+fn retry(id: string = "all"): int throws Exception {
+    let n: int = 0
+    foreach (failedJobs() as f) {
+        if (id != "all" && id != "${f.id}") {
+            continue
+        }
+
+        let env: json.Value = json.decode(f.payload)
+        let payload: string = envelope(env["job"].asString(), json.encode(env["data"]), 0)
+        if (driver() == "redis") {
+            redisQueue.push(f.queue, payload, 0)
+        } else {
+            databaseQueue.push(f.queue, payload, 0)
+        }
+
+        connection.run(dexqu.deleteFrom("failed_jobs").where(dexqu.col("id").eq(dexqu.bigint(f.id))).build(connection.grammar()))
+        n++
+    }
+
+    return n
+}
+
+private fn loop(onQueue: string, stopWhenEmpty: bool): void throws Exception {
+    let tries: int = config.integer("queue.tries", 3)
+    let backoff: int = config.integer("queue.backoff", 0)
+    let idleMs: int = config.integer("queue.sleep", 1000)
+    let batch: int = config.integer("queue.batch", 10)
+    let retryAfter: int = config.integer("queue.retry_after", 90)
+
+    if (driver() == "redis") {
+        let h: int = redisQueue.open(config.get("queue.redis.host", "127.0.0.1"), config.integer("queue.redis.port", 6379), config.get("queue.redis.password"))
+        let migrated: long = 0
+        while (true) {
+            let now: long = time.unixNow()
+            if (now != migrated) {
+                redisQueue.migrate(h, onQueue)
+                migrated = now
+            }
+
+            let raw: string = redisQueue.pop(h, onQueue)
+            if (raw.isEmpty()) {
+                if (stopWhenEmpty) {
+                    return
+                }
+
+                continue
+            }
+
+            let env: json.Value = json.decode(raw)
+            let attempts: int = env["attempts"].asInt() + 1
+            let error: string = run(env["job"].asString(), env["data"], attempts)
+            if (error.isEmpty()) {
+                redisQueue.delete(h, onQueue, raw)
+            } else if (attempts >= tries) {
+                redisQueue.delete(h, onQueue, raw)
+                failed(onQueue, raw, error)
+            } else {
+                redisQueue.release(h, onQueue, raw, envelope(env["job"].asString(), json.encode(env["data"]), attempts), backoff)
+            }
+        }
+    }
+
+    while (true) {
+        let rows: databaseQueue.Row[] = databaseQueue.reserve(onQueue, batch, retryAfter)
+        if (rows.len() == 0) {
+            if (stopWhenEmpty) {
+                return
+            }
+
+            time.sleep(idleMs)
+            continue
+        }
+
+        // Finished jobs are removed together once the batch is done: one
+        // write for the batch rather than one per job.
+        let finished: string[] = []
+        foreach (rows as row) {
+            let env: json.Value = json.decode(row.payload)
+            let id: string = "${row.id}"
+            let error: string = run(env["job"].asString(), env["data"], row.attempts)
+            if (error.isEmpty()) {
+                finished.push(id)
+            } else if (row.attempts >= tries) {
+                databaseQueue.delete(id)
+                failed(onQueue, row.payload, error)
+            } else {
+                databaseQueue.release(id, backoff)
+            }
+        }
+
+        try {
+            databaseQueue.deleteAll(finished)
+        } catch (e: Exception) {
+            fmt.println("  " + e.message)
+        }
+    }
+}
+
+// run calls a job's handler and reports how it went, as Laravel's worker
+// does. It answers the error the job failed with, or "".
+private fn run(job: string, data: json.Value, attempt: int): string {
+    let started: long = time.nowNs()
+    let at: int = find(job)
+    if (at < 0) {
+        let missing: string = "No job is registered as '" + job + "'"
+        report(job, started, "FAIL", missing)
+        return missing
+    }
+
+    let handler: Handler = handlers[at]
+    try {
+        handler(data)
+    } catch (e: Exception) {
+        report(job, started, "FAIL", "Attempt " + attempt + ": " + e.message)
+        return e.message
+    }
+
+    report(job, started, "DONE", "")
+    return ""
+}
+
+// failed keeps a job that ran out of tries in failed_jobs, as Laravel does.
+private fn failed(onQueue: string, payload: string, error: string): void throws Exception {
+    if (!connection.connected()) {
+        fmt.println("  Failed job dropped, no database for failed_jobs: " + payload)
+        return
+    }
+
+    let ins: dexqu.Insert = dexqu.insertInto("failed_jobs")
+        .set("connection", dexqu.text(driver()))
+        .set("queue", dexqu.text(onQueue))
+        .set("payload", dexqu.text(payload))
+        .set("exception", dexqu.text(error))
+        .set("failed_at", dexqu.bigint(time.unixNow()))
+    connection.run(ins.build(connection.grammar()))
+}
+
+private fn report(job: string, started: long, status: string, detail: string): void {
+    let ms: long = (time.nowNs() - started) / 1000000
+    let line: string = "  " + time.format(time.unixNow(), "%Y-%m-%d %H:%M:%S") + " " + job + " " + status + " " + ms + "ms"
+    if (!detail.isEmpty()) {
+        line = line + " (" + detail + ")"
+    }
+
+    fmt.println(line)
+}
+
+// envelope is a job's stored payload: its name, its data, and the attempts
+// so far, which the Redis queue keeps in the payload.
+private fn envelope(job: string, data: string, attempts: int): string {
+    return "{\"job\":" + strings.quoted(job) + ",\"data\":" + data + ",\"attempts\":" + attempts + "}"
+}
+
+private fn find(job: string): int {
+    return names.indexOf(job)
+}
+
+private fn driver(): string {
+    return config.get("queue.default", "sync")
+}

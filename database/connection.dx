@@ -31,6 +31,17 @@ fn connect(): void throws Exception {
     if (conn < 0) {
         throw Exception("Could not open the " + name + " database connection")
     }
+
+    if (driver == "sqlite") {
+        // A write waits up to busy_timeout for another writer rather than
+        // failing at once; WAL lets reads go on beside a write, and NORMAL
+        // syncs at checkpoints rather than on every commit, which WAL keeps
+        // safe against a crash of the app (not of the machine).
+        db.exec(conn, "PRAGMA busy_timeout = " + config.integer(base + "busy_timeout", 5000))
+        db.exec(conn, "PRAGMA journal_mode = " + config.get(base + "journal_mode", "wal"))
+        db.exec(conn, "PRAGMA synchronous = " + config.get(base + "synchronous", "normal"))
+        db.exec(conn, "PRAGMA foreign_keys = ON")
+    }
 }
 
 fn connected(): bool {
