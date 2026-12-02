@@ -5,8 +5,8 @@ import "time"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/config/config"
 import "@/database/connection"
-import "@/queue/drivers/databaseQueue"
-import "@/queue/drivers/redisQueue"
+import "@/queue/drivers/databaseDriver"
+import "@/queue/drivers/redisDriver"
 import "@/support/strings"
 
 // A job's handler: it gets the data the job was dispatched with, and fails
@@ -29,7 +29,7 @@ fn register(name: string, handler: Handler): void {
 // boots; the database queue uses the app's database connection.
 fn connect(): void throws Exception {
     if (driver() == "redis") {
-        redisQueue.connect(config.get("queue.redis.host", "127.0.0.1"), config.integer("queue.redis.port", 6379), config.get("queue.redis.password"))
+        redisDriver.connect(config.get("queue.redis.host", "127.0.0.1"), config.integer("queue.redis.port", 6379), config.get("queue.redis.password"))
     }
 }
 
@@ -51,10 +51,10 @@ fn dispatch(job: string, data: json.Value, delay: int = 0, onQueue: string = "de
             handler(data)
         }
         case "database": {
-            databaseQueue.push(onQueue, payload, delay)
+            databaseDriver.push(onQueue, payload, delay)
         }
         case "redis": {
-            redisQueue.push(onQueue, payload, delay)
+            redisDriver.push(onQueue, payload, delay)
         }
         default: {
             throw Exception("Unknown queue driver '" + driver() + "'")
@@ -102,17 +102,17 @@ fn work(onQueue: string, stopWhenEmpty: bool): void throws Exception {
 
 fn size(onQueue: string = "default"): long throws Exception {
     if (driver() == "redis") {
-        return redisQueue.size(onQueue)
+        return redisDriver.size(onQueue)
     }
 
-    return databaseQueue.size(onQueue)
+    return databaseDriver.size(onQueue)
 }
 
 fn clear(onQueue: string = "default"): void throws Exception {
     if (driver() == "redis") {
-        redisQueue.clear(onQueue)
+        redisDriver.clear(onQueue)
     } else {
-        databaseQueue.clear(onQueue)
+        databaseDriver.clear(onQueue)
     }
 }
 
@@ -150,9 +150,9 @@ fn retry(id: string = "all"): int throws Exception {
         let env: json.Value = json.decode(f.payload)
         let payload: string = envelope(env["job"].asString(), json.encode(env["data"]), 0)
         if (driver() == "redis") {
-            redisQueue.push(f.queue, payload, 0)
+            redisDriver.push(f.queue, payload, 0)
         } else {
-            databaseQueue.push(f.queue, payload, 0)
+            databaseDriver.push(f.queue, payload, 0)
         }
 
         connection.run(dexqu.deleteFrom("failed_jobs").where(dexqu.col("id").eq(dexqu.bigint(f.id))).build(connection.grammar()))
@@ -170,16 +170,16 @@ private fn loop(onQueue: string, stopWhenEmpty: bool): void throws Exception {
     let retryAfter: int = config.integer("queue.retry_after", 90)
 
     if (driver() == "redis") {
-        let h: int = redisQueue.open(config.get("queue.redis.host", "127.0.0.1"), config.integer("queue.redis.port", 6379), config.get("queue.redis.password"))
+        let h: int = redisDriver.open(config.get("queue.redis.host", "127.0.0.1"), config.integer("queue.redis.port", 6379), config.get("queue.redis.password"))
         let migrated: long = 0
         while (true) {
             let now: long = time.unixNow()
             if (now != migrated) {
-                redisQueue.migrate(h, onQueue)
+                redisDriver.migrate(h, onQueue)
                 migrated = now
             }
 
-            let raw: string = redisQueue.pop(h, onQueue)
+            let raw: string = redisDriver.pop(h, onQueue)
             if (raw.isEmpty()) {
                 if (stopWhenEmpty) {
                     return
@@ -192,18 +192,18 @@ private fn loop(onQueue: string, stopWhenEmpty: bool): void throws Exception {
             let attempts: int = env["attempts"].asInt() + 1
             let error: string = run(env["job"].asString(), env["data"], attempts)
             if (error.isEmpty()) {
-                redisQueue.delete(h, onQueue, raw)
+                redisDriver.delete(h, onQueue, raw)
             } else if (attempts >= tries) {
-                redisQueue.delete(h, onQueue, raw)
+                redisDriver.delete(h, onQueue, raw)
                 failed(onQueue, raw, error)
             } else {
-                redisQueue.release(h, onQueue, raw, envelope(env["job"].asString(), json.encode(env["data"]), attempts), backoff)
+                redisDriver.release(h, onQueue, raw, envelope(env["job"].asString(), json.encode(env["data"]), attempts), backoff)
             }
         }
     }
 
     while (true) {
-        let rows: databaseQueue.Row[] = databaseQueue.reserve(onQueue, batch, retryAfter)
+        let rows: databaseDriver.Row[] = databaseDriver.reserve(onQueue, batch, retryAfter)
         if (rows.len() == 0) {
             if (stopWhenEmpty) {
                 return
@@ -223,15 +223,15 @@ private fn loop(onQueue: string, stopWhenEmpty: bool): void throws Exception {
             if (error.isEmpty()) {
                 finished.push(id)
             } else if (row.attempts >= tries) {
-                databaseQueue.delete(id)
+                databaseDriver.delete(id)
                 failed(onQueue, row.payload, error)
             } else {
-                databaseQueue.release(id, backoff)
+                databaseDriver.release(id, backoff)
             }
         }
 
         try {
-            databaseQueue.deleteAll(finished)
+            databaseDriver.deleteAll(finished)
         } catch (e: Exception) {
             fmt.println("  " + e.message)
         }

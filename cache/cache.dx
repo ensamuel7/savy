@@ -1,9 +1,9 @@
 import "time"
 import "num"
 import "@/config/config"
-import "@/cache/drivers/arrayStore"
-import "@/cache/drivers/databaseStore"
-import "@/cache/drivers/redisStore"
+import "@/cache/drivers/arrayDriver"
+import "@/cache/drivers/databaseDriver"
+import "@/cache/drivers/redisDriver"
 
 // The cache, as Laravel's Cache facade: values kept by key for a number of
 // seconds, in the store CACHE_STORE names.
@@ -25,7 +25,7 @@ fn connect(): void throws Exception {
     store = config.get("cache.default", "array")
     prefix = config.get("cache.prefix", "savy_cache_")
     if (store == "redis") {
-        redisStore.connect(config.get("cache.redis.host", "127.0.0.1"), config.integer("cache.redis.port", 6379), config.get("cache.redis.password"))
+        redisDriver.connect(config.get("cache.redis.host", "127.0.0.1"), config.integer("cache.redis.port", 6379), config.get("cache.redis.password"))
     } else if (store != "array" && store != "database") {
         throw Exception("Unknown cache store '" + store + "'")
     }
@@ -38,20 +38,20 @@ fn get(key: string, fallback: string = ""): string throws Exception {
     let hit: bool = false
     switch (store) {
         case "database": {
-            let row: databaseStore.Entry = databaseStore.get(prefix + key, now())
+            let row: databaseDriver.Entry = databaseDriver.get(prefix + key, now())
             hit = row.found
             found = row.value
         }
         case "redis": {
-            hit = redisStore.has(prefix + key)
+            hit = redisDriver.has(prefix + key)
             if (hit) {
-                found = redisStore.get(prefix + key)
+                found = redisDriver.get(prefix + key)
             }
         }
         default: {
-            hit = arrayStore.has(prefix + key, now())
+            hit = arrayDriver.has(prefix + key, now())
             if (hit) {
-                found = arrayStore.get(prefix + key)
+                found = arrayDriver.get(prefix + key)
             }
         }
     }
@@ -66,27 +66,27 @@ fn get(key: string, fallback: string = ""): string throws Exception {
 fn has(key: string): bool throws Exception {
     switch (store) {
         case "database": {
-            return databaseStore.get(prefix + key, now()).found
+            return databaseDriver.get(prefix + key, now()).found
         }
         case "redis": {
-            return redisStore.has(prefix + key)
+            return redisDriver.has(prefix + key)
         }
     }
 
-    return arrayStore.has(prefix + key, now())
+    return arrayDriver.has(prefix + key, now())
 }
 
 // put keeps a value for this many seconds; 0 keeps it until it is forgotten.
 fn put(key: string, value: string, seconds: int = 0): void throws Exception {
     switch (store) {
         case "database": {
-            databaseStore.put(prefix + key, value, expiry(seconds))
+            databaseDriver.put(prefix + key, value, expiry(seconds))
         }
         case "redis": {
-            redisStore.put(prefix + key, value, seconds)
+            redisDriver.put(prefix + key, value, seconds)
         }
         default: {
-            arrayStore.put(prefix + key, value, expiry(seconds))
+            arrayDriver.put(prefix + key, value, expiry(seconds))
         }
     }
 }
@@ -100,14 +100,14 @@ fn forever(key: string, value: string): void throws Exception {
 fn add(key: string, value: string, seconds: int = 0): bool throws Exception {
     switch (store) {
         case "database": {
-            return databaseStore.add(prefix + key, value, expiry(seconds), now())
+            return databaseDriver.add(prefix + key, value, expiry(seconds), now())
         }
         case "redis": {
-            return redisStore.add(prefix + key, value, seconds)
+            return redisDriver.add(prefix + key, value, seconds)
         }
     }
 
-    return arrayStore.add(prefix + key, value, expiry(seconds), now())
+    return arrayDriver.add(prefix + key, value, expiry(seconds), now())
 }
 
 // remember is the value kept for key, or what compute gives, kept for this
@@ -140,13 +140,13 @@ fn pull(key: string, fallback: string = ""): string throws Exception {
 fn forget(key: string): void throws Exception {
     switch (store) {
         case "database": {
-            databaseStore.forget(prefix + key)
+            databaseDriver.forget(prefix + key)
         }
         case "redis": {
-            redisStore.forget(prefix + key)
+            redisDriver.forget(prefix + key)
         }
         default: {
-            arrayStore.forget(prefix + key)
+            arrayDriver.forget(prefix + key)
         }
     }
 }
@@ -156,14 +156,14 @@ fn forget(key: string): void throws Exception {
 fn increment(key: string, by: long = 1): long throws Exception {
     switch (store) {
         case "database": {
-            return databaseStore.increment(prefix + key, by, now())
+            return databaseDriver.increment(prefix + key, by, now())
         }
         case "redis": {
-            return redisStore.increment(prefix + key, by)
+            return redisDriver.increment(prefix + key, by)
         }
     }
 
-    return arrayStore.increment(prefix + key, by, now())
+    return arrayDriver.increment(prefix + key, by, now())
 }
 
 fn decrement(key: string, by: long = 1): long throws Exception {
@@ -175,13 +175,13 @@ fn decrement(key: string, by: long = 1): long throws Exception {
 fn flush(): void throws Exception {
     switch (store) {
         case "database": {
-            databaseStore.flush()
+            databaseDriver.flush()
         }
         case "redis": {
-            redisStore.flush(prefix)
+            redisDriver.flush(prefix)
         }
         default: {
-            arrayStore.flush()
+            arrayDriver.flush()
         }
     }
 }

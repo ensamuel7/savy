@@ -8,8 +8,8 @@ import "@/http/response"
 import "@/routing/route"
 import "@/support/strings"
 import "@/broadcasting/channels"
-import "@/broadcasting/drivers/pusherServer"
-import "@/broadcasting/drivers/liveDriver"
+import "@/broadcasting/drivers/pusherDriver"
+import "@/broadcasting/drivers/livethingDriver"
 
 // Broadcasting, as Laravel's: events sent from the app to browsers over a
 // WebSocket, on channels. BROADCAST_CONNECTION picks how:
@@ -67,14 +67,14 @@ fn event(channel: string, name: string, payload: json.Value): void throws Except
     switch (driver) {
         case "savy": {
             if (serving) {
-                pusherServer.publish(channel, name, payload)
+                pusherDriver.publish(channel, name, payload)
             } else {
                 relay(channel, name, payload)
             }
         }
         case "livething": {
             if (serving) {
-                liveDriver.publish(channel, name, payload)
+                livethingDriver.publish(channel, name, payload)
             } else {
                 relay(channel, name, payload)
             }
@@ -101,9 +101,9 @@ fn serve(): void {
     let which: string = driver
     spawn {
         if (which == "savy") {
-            pusherServer.serve(key, secret, port)
+            pusherDriver.serve(key, secret, port)
         } else {
-            liveDriver.serve(port)
+            livethingDriver.serve(port)
         }
     }
 }
@@ -134,11 +134,11 @@ fn authEndpoint(req: http.HttpRequest): http.HttpResponse {
     let key: string = config.get("broadcasting.key")
     let secret: string = config.get("broadcasting.secret")
     if (channel.startsWith("presence-")) {
-        let auth: string = pusherServer.signature(socketId, channel, channelData, key, secret)
+        let auth: string = pusherDriver.signature(socketId, channel, channelData, key, secret)
         return response.ok({ auth: auth, channel_data: channelData })
     }
 
-    return response.ok({ auth: pusherServer.signature(socketId, channel, "", key, secret) })
+    return response.ok({ auth: pusherDriver.signature(socketId, channel, "", key, secret) })
 }
 
 // eventsEndpoint takes an event another process of the app relayed, signed
@@ -159,9 +159,9 @@ fn eventsEndpoint(req: http.HttpRequest): http.HttpResponse {
     let name: string = e["event"].asString()
     let n: int = 0
     if (driver == "livething") {
-        n = liveDriver.publish(channel, name, e["data"])
+        n = livethingDriver.publish(channel, name, e["data"])
     } else {
-        n = pusherServer.publish(channel, name, e["data"])
+        n = pusherDriver.publish(channel, name, e["data"])
     }
 
     return response.ok({ delivered: n })

@@ -190,7 +190,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
     <tr><td><code>savy/queue/queue</code></td><td>Queue</td><td>Jobs on the database or Redis, workers, retries</td></tr>
     <tr><td><code>savy/scheduling/schedule</code></td><td>Console\Scheduling</td><td>Tasks by cron expression</td></tr>
   </table>
-  <p>A component with more than one backend keeps them in its <code>drivers/</code> folder: <code>cache/drivers/redisStore.dx</code>, <code>queue/drivers/databaseQueue.dx</code>, <code>broadcasting/drivers/pusherServer.dx</code>. An app uses the component; the driver is picked by configuration.</p>
+  <p>A component with more than one backend keeps them in its <code>drivers/</code> folder: <code>cache/drivers/redisDriver.dx</code>, <code>queue/drivers/databaseDriver.dx</code>, <code>broadcasting/drivers/pusherDriver.dx</code>. An app uses the component; the driver is picked by configuration.</p>
   <p>File names are lowercase, as Dex module names are. Where Laravel writes a facade in capitals, an app can do the same with an alias: <code>import "savy/database/db" as "DB"</code>.</p>
 </section>
 
