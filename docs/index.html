@@ -17,8 +17,9 @@
   --text:#3a3d4a;--text2:#6b6f82;--heading:#1a1d2e;
   --accent:#5e6ad2;--green:#16a34a;--orange:#ea580c;
 }
-html{scroll-behavior:smooth;scroll-padding-top:24px}
+html,body{height:100%;overflow:hidden}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.7}
+:root{--toc-w:220px}
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 
@@ -26,13 +27,43 @@ a:hover{text-decoration:underline}
 .logo{padding:0 24px 20px;font-size:1.35rem;font-weight:700;color:var(--heading);display:flex;align-items:center;justify-content:space-between}
 .logo span{color:var(--accent)}
 .theme-btn{background:none;border:1px solid var(--border);color:var(--text2);border-radius:6px;padding:2px 8px;cursor:pointer;font-size:.8rem}
-.sidebar h4{padding:16px 24px 6px;font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--text2)}
-.sidebar nav a{display:block;padding:5px 24px;color:var(--text);font-size:.9rem}
+.sidebar nav{padding-bottom:48px}
+.nav-group-toggle{display:flex;align-items:center;justify-content:space-between;padding:18px 24px 6px;font-size:.72rem;text-transform:uppercase;letter-spacing:1.4px;font-weight:700;cursor:pointer;user-select:none;border-left:3px solid transparent}
+.nav-group-toggle:hover{background:var(--surface2)}
+.nav-group-toggle .chevron{font-size:.6rem;transition:transform .2s;color:var(--text2)}
+.nav-group.collapsed .chevron{transform:rotate(-90deg)}
+.nav-group-links{overflow:hidden;transition:max-height .25s ease}
+.nav-group.collapsed .nav-group-links{max-height:0 !important}
+.label-start{color:#7c8cf5;border-left-color:#7c8cf5}
+.label-basics{color:#c792ea;border-left-color:#c792ea}
+.label-data{color:#2dd4bf;border-left-color:#2dd4bf}
+.label-security{color:#f472b6;border-left-color:#f472b6}
+.label-deeper{color:#4ade80;border-left-color:#4ade80}
+.label-further{color:#fb923c;border-left-color:#fb923c}
+.sidebar nav a{display:block;padding:5px 24px 5px 28px;color:var(--text2);font-size:.88rem;cursor:pointer}
+.sidebar nav a.hidden{display:none}
+.search-box{padding:0 24px 16px}
+.search-box input{width:100%;padding:7px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:.85rem;outline:none}
+.search-box input:focus{border-color:var(--accent)}
+.search-box input::placeholder{color:var(--text2)}
 .sidebar nav a:hover{background:var(--surface2);text-decoration:none}
 .sidebar nav a.active{color:var(--heading);background:var(--surface2);border-right:2px solid var(--accent)}
 
-main{margin-left:var(--sidebar-w);padding:56px 64px 120px;max-width:calc(var(--sidebar-w) + 860px)}
-section{margin-bottom:64px}
+main{margin-left:var(--sidebar-w);margin-right:var(--toc-w);padding:56px 64px 120px;height:100vh;overflow-y:auto;overflow-x:hidden}
+main > section{display:none;max-width:860px}
+main > section.active{display:block}
+main > section > h2:first-child{border-top:none;padding-top:0}
+.pager{display:flex;justify-content:space-between;gap:16px;margin-top:56px;padding-top:24px;border-top:1px solid var(--border)}
+.pager a{display:block;padding:12px 16px;border:1px solid var(--border);border-radius:8px;max-width:48%}
+.pager a:hover{border-color:var(--accent);text-decoration:none}
+.pager small{display:block;color:var(--text2);font-size:.75rem}
+.pager .next{margin-left:auto;text-align:right}
+.toc{position:fixed;top:0;right:0;bottom:0;width:var(--toc-w);padding:56px 16px 48px 20px;overflow-y:auto;font-size:.82rem;border-left:1px solid var(--border);background:var(--bg)}
+.toc-title{font-size:.7rem;text-transform:uppercase;letter-spacing:1.4px;font-weight:700;color:var(--text2);margin-bottom:12px}
+.toc a{display:block;padding:3px 0;color:var(--text2);line-height:1.5;cursor:pointer}
+.toc a:hover{color:var(--heading);text-decoration:none}
+.toc a.toc-active{color:var(--accent);font-weight:600}
+.toc a.toc-h3{padding-left:12px;font-size:.78rem}
 h1{font-size:2.2rem;color:var(--heading);margin-bottom:8px;letter-spacing:-.02em}
 .tagline{font-size:1.1rem;color:var(--text2);margin-bottom:32px}
 h2{font-size:1.55rem;color:var(--heading);margin:0 0 16px;padding-top:8px;border-top:1px solid var(--border);padding-top:32px}
@@ -62,9 +93,14 @@ th{color:var(--heading);font-weight:600}
 [data-theme="light"] .hl-num{color:#c2410c}[data-theme="light"] .hl-cmt{color:#6b7280}[data-theme="light"] .hl-bool{color:#dc2626}
 [data-theme="light"] .hl-mod,[data-theme="light"] .hl-fn{color:#2563eb}[data-theme="light"] .hl-punct{color:#0e7490}
 
+@media (max-width:1100px){
+  .toc{display:none}
+  main{margin-right:0}
+}
 @media (max-width:820px){
+  html,body{height:auto;overflow:auto}
   .sidebar{position:static;width:auto;border-right:none;border-bottom:1px solid var(--border);padding:16px 0}
-  main{margin-left:0;padding:32px 16px 80px}
+  main{margin-left:0;padding:32px 16px 80px;height:auto;overflow:visible}
   h1{font-size:1.8rem}
 }
 </style>
@@ -72,50 +108,76 @@ th{color:var(--heading);font-weight:600}
 <body>
 <aside class="sidebar">
   <div class="logo"><div>Sa<span>vy</span></div><button class="theme-btn" id="theme-btn" aria-label="Switch theme">◐</button></div>
+  <div class="search-box"><input type="text" id="search" placeholder="Search docs  ⌘K" autocomplete="off"></div>
   <nav>
-    <h4>Start</h4>
-    <a href="#introduction">Introduction</a>
-    <a href="#install">Getting started</a>
-    <a href="#structure">App structure</a>
-    <a href="#framework">Batteries included</a>
-    <h4>The basics</h4>
-    <a href="#configuration">Configuration</a>
-    <a href="#bootstrap">Booting the app</a>
-    <a href="#routing">Routing</a>
-    <a href="#groups">Groups</a>
-    <a href="#middleware">Middleware</a>
-    <a href="#guards">Guards</a>
-    <a href="#responses">Responses</a>
-    <a href="#controllers">Controllers</a>
-    <a href="#requests">Request input</a>
-    <a href="#validation">Validation</a>
-    <h4>Database</h4>
-    <a href="#database">Connecting</a>
-    <a href="#queries">Queries</a>
-    <a href="#models">Models</a>
-    <a href="#relationships">Relationships</a>
-    <a href="#resources">Resources</a>
-    <a href="#migrations">Migrations</a>
-    <a href="#seeding">Seeding</a>
-    <h4>Background work</h4>
-    <a href="#events">Events</a>
-    <a href="#http-client">HTTP client</a>
-    <a href="#warden">Warden: API tokens</a>
-    <a href="#security">Encryption and hashing</a>
-    <a href="#rate-limiting">Rate limiting</a>
-    <a href="#helpers">String helpers</a>
-    <a href="#mail">Mail</a>
-    <a href="#notifications">Notifications</a>
-    <a href="#storage">File storage</a>
-    <a href="#cache">Cache</a>
-    <a href="#broadcasting">Broadcasting</a>
-    <a href="#queues">Queues</a>
-    <a href="#scheduling">Scheduling</a>
-    <h4>Going further</h4>
-    <a href="#commands">Commands</a>
-    <a href="#imports">Imports</a>
-    <a href="#native">Native to Dex</a>
-    <a href="#performance">What it costs</a>
+    <div class="nav-group">
+      <div class="nav-group-toggle label-start" onclick="toggleGroup(this)">Getting started <span class="chevron">&#9660;</span></div>
+      <div class="nav-group-links">
+        <a data-section="introduction">Introduction</a>
+        <a data-section="install">Installation</a>
+        <a data-section="structure">App structure</a>
+        <a data-section="framework">Batteries included</a>
+        <a data-section="configuration">Configuration</a>
+        <a data-section="bootstrap">Booting the app</a>
+      </div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-group-toggle label-basics" onclick="toggleGroup(this)">The basics <span class="chevron">&#9660;</span></div>
+      <div class="nav-group-links">
+        <a data-section="routing">Routing</a>
+        <a data-section="groups">Route groups</a>
+        <a data-section="middleware">Middleware</a>
+        <a data-section="guards">Guards</a>
+        <a data-section="controllers">Controllers</a>
+        <a data-section="requests">Request input</a>
+        <a data-section="validation">Validation</a>
+        <a data-section="responses">Responses</a>
+      </div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-group-toggle label-data" onclick="toggleGroup(this)">Database <span class="chevron">&#9660;</span></div>
+      <div class="nav-group-links">
+        <a data-section="database">Connecting</a>
+        <a data-section="queries">Queries</a>
+        <a data-section="models">Models</a>
+        <a data-section="relationships">Relationships</a>
+        <a data-section="resources">Resources</a>
+        <a data-section="migrations">Migrations</a>
+        <a data-section="seeding">Seeding</a>
+      </div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-group-toggle label-security" onclick="toggleGroup(this)">Security <span class="chevron">&#9660;</span></div>
+      <div class="nav-group-links">
+        <a data-section="warden">Warden: API tokens</a>
+        <a data-section="security">Encryption and hashing</a>
+        <a data-section="rate-limiting">Rate limiting</a>
+      </div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-group-toggle label-deeper" onclick="toggleGroup(this)">Digging deeper <span class="chevron">&#9660;</span></div>
+      <div class="nav-group-links">
+        <a data-section="events">Events</a>
+        <a data-section="http-client">HTTP client</a>
+        <a data-section="mail">Mail</a>
+        <a data-section="notifications">Notifications</a>
+        <a data-section="storage">File storage</a>
+        <a data-section="cache">Cache</a>
+        <a data-section="broadcasting">Broadcasting</a>
+        <a data-section="queues">Queues</a>
+        <a data-section="scheduling">Scheduling</a>
+        <a data-section="helpers">String helpers</a>
+      </div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-group-toggle label-further" onclick="toggleGroup(this)">Going further <span class="chevron">&#9660;</span></div>
+      <div class="nav-group-links">
+        <a data-section="commands">Commands</a>
+        <a data-section="imports">Imports</a>
+        <a data-section="native">Native to Dex</a>
+        <a data-section="performance">What it costs</a>
+      </div>
+    </div>
   </nav>
 </aside>
 
@@ -1179,6 +1241,8 @@ let valid: bool = crypto.secureEquals(req.headers.get("x-signature"), crypto.hma
 </section>
 </main>
 
+<aside class="toc"><div class="toc-title">On this page</div><div id="toc-links"></div></aside>
+
 <script>
 function hlEsc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function highlightAll(){
@@ -1246,22 +1310,106 @@ function initTheme(){
   });
 }
 
-function trackSection(){
-  var links=document.querySelectorAll('.sidebar nav a');
-  var sections=[].map.call(links,function(a){return document.querySelector(a.getAttribute('href'));});
-  function update(){
-    var current=0;
-    sections.forEach(function(s,i){if(s&&s.getBoundingClientRect().top<120)current=i;});
-    links.forEach(function(a,i){a.classList.toggle('active',i===current);});
+var order=[].map.call(document.querySelectorAll('.sidebar nav a'),function(a){return a.getAttribute('data-section');});
+function titleOf(id){var a=document.querySelector('.sidebar nav a[data-section="'+id+'"]');return a?a.textContent:id;}
+
+// show displays one section, marks its link, and rebuilds the contents.
+function show(id,heading){
+  var el=document.getElementById(id);
+  if(!el||el.tagName!=='SECTION'){return;}
+  document.querySelectorAll('main > section').forEach(function(s){s.classList.remove('active');});
+  el.classList.add('active');
+  document.querySelectorAll('.sidebar nav a').forEach(function(a){a.classList.toggle('active',a.getAttribute('data-section')===id);});
+  var link=document.querySelector('.sidebar nav a[data-section="'+id+'"]');
+  if(link){
+    var group=link.closest('.nav-group');
+    if(group&&group.classList.contains('collapsed')){toggleGroup(group.querySelector('.nav-group-toggle'));}
+    link.scrollIntoView({block:'nearest'});
   }
-  window.addEventListener('scroll',update,{passive:true});
-  update();
+  pager(el,id);
+  buildToc(el);
+  var main=document.querySelector('main');
+  if(heading){var h=document.getElementById(heading);if(h){main.scrollTo(0,h.offsetTop-24);}}
+  else{main.scrollTo(0,0);}
+  try{history.replaceState(null,'','#'+id);}catch(e){}
+}
+
+// pager adds the previous and next sections to the foot of one.
+function pager(el,id){
+  var old=el.querySelector('.pager');if(old)old.remove();
+  var i=order.indexOf(id);if(i<0)return;
+  var nav=document.createElement('div');nav.className='pager';
+  if(i>0){var p=document.createElement('a');p.className='prev';p.innerHTML='<small>Previous</small>'+titleOf(order[i-1]);p.addEventListener('click',function(){show(order[i-1]);});nav.appendChild(p);}
+  if(i<order.length-1){var n=document.createElement('a');n.className='next';n.innerHTML='<small>Next</small>'+titleOf(order[i+1]);n.addEventListener('click',function(){show(order[i+1]);});nav.appendChild(n);}
+  el.appendChild(nav);
+}
+
+function toggleGroup(toggle){
+  var group=toggle.parentElement,links=group.querySelector('.nav-group-links');
+  links.style.maxHeight=links.scrollHeight+'px';
+  if(group.classList.contains('collapsed')){group.classList.remove('collapsed');}
+  else{links.offsetHeight;group.classList.add('collapsed');}
+}
+
+function buildToc(el){
+  var box=document.getElementById('toc-links');box.innerHTML='';
+  el.querySelectorAll('h2, h3').forEach(function(h,i){
+    if(!h.id)h.id=el.id+'-'+i;
+    var a=document.createElement('a');a.textContent=h.textContent.trim();
+    if(h.tagName==='H3')a.className='toc-h3';
+    a.setAttribute('data-target',h.id);
+    a.addEventListener('click',function(){var main=document.querySelector('main');main.scrollTo({top:h.offsetTop-24,behavior:'smooth'});});
+    box.appendChild(a);
+  });
+  markToc();
+}
+
+function markToc(){
+  var el=document.querySelector('main > section.active');if(!el)return;
+  var main=document.querySelector('main'),current=null;
+  el.querySelectorAll('h2[id], h3[id]').forEach(function(h){if(h.getBoundingClientRect().top<=120)current=h.id;});
+  document.querySelectorAll('#toc-links a').forEach(function(a){a.classList.toggle('toc-active',a.getAttribute('data-target')===current);});
+}
+
+// search narrows the sidebar to the sections whose text holds every word.
+function initSearch(){
+  var input=document.getElementById('search');
+  input.addEventListener('input',function(){
+    var words=input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    document.querySelectorAll('.sidebar nav a').forEach(function(a){
+      var text=(a.textContent+' '+(document.getElementById(a.getAttribute('data-section'))||{textContent:''}).textContent).toLowerCase();
+      var hit=words.every(function(w){return text.indexOf(w)!==-1;});
+      a.classList.toggle('hidden',words.length>0&&!hit);
+    });
+    if(words.length){document.querySelectorAll('.nav-group.collapsed').forEach(function(g){toggleGroup(g.querySelector('.nav-group-toggle'));});}
+  });
+  input.addEventListener('keydown',function(e){
+    if(e.key==='Enter'){var first=document.querySelector('.sidebar nav a:not(.hidden)');if(first)show(first.getAttribute('data-section'));}
+  });
+  document.addEventListener('keydown',function(e){if((e.metaKey||e.ctrlKey)&&e.key==='k'){e.preventDefault();input.focus();input.select();}});
+}
+
+function initNav(){
+  document.querySelectorAll('.nav-group-links').forEach(function(l){l.style.maxHeight=l.scrollHeight+'px';});
+  document.querySelectorAll('.sidebar nav a').forEach(function(a){a.addEventListener('click',function(){show(a.getAttribute('data-section'));});});
+  // A link in the text to #section opens that section; to a heading, its section at the heading.
+  document.addEventListener('click',function(e){
+    var a=e.target.closest('main a[href^="#"]');if(!a)return;
+    var id=a.getAttribute('href').slice(1),el=document.getElementById(id);if(!el)return;
+    e.preventDefault();
+    if(el.tagName==='SECTION'){show(id);}
+    else{var sec=el.closest('section');if(sec)show(sec.id,id);}
+  });
+  document.querySelector('main').addEventListener('scroll',markToc,{passive:true});
+  var start=(location.hash||'').slice(1);
+  show(document.getElementById(start)?start:'introduction');
 }
 
 initTheme();
 highlightAll();
 addCopyButtons();
-trackSection();
+initSearch();
+initNav();
 </script>
 </body>
 </html>
