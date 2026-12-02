@@ -31,7 +31,4 @@ Savy needs dex 0.9.47 or later.
 
 ## Docs
 
-- [How an app is laid out](docs/structure.md)
-- [Routing and middleware](docs/routing.md)
-- [Guards: who is asking](docs/guards.md)
-- [Responses](docs/responses.md)
+Open [docs/index.html](docs/index.html) in a browser: routing, groups, middleware, guards, responses, controllers, and what each costs.

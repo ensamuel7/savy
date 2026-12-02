@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Savy Docs</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0f1117;--surface:#161822;--surface2:#1e2030;--border:#2e3148;
+  --text:#c8cad8;--text2:#8b8fa8;--heading:#e2e4f0;
+  --accent:#7c8cf5;--green:#4ade80;--orange:#fb923c;
+  --sidebar-w:250px;
+}
+[data-theme="light"]{
+  --bg:#f8f9fc;--surface:#ffffff;--surface2:#f0f1f5;--border:#d8dae5;
+  --text:#3a3d4a;--text2:#6b6f82;--heading:#1a1d2e;
+  --accent:#5e6ad2;--green:#16a34a;--orange:#ea580c;
+}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.7}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+
+.sidebar{position:fixed;top:0;left:0;bottom:0;width:var(--sidebar-w);background:var(--surface);border-right:1px solid var(--border);padding:28px 0;overflow-y:auto}
+.logo{padding:0 24px 20px;font-size:1.35rem;font-weight:700;color:var(--heading);display:flex;align-items:center;justify-content:space-between}
+.logo span{color:var(--accent)}
+.theme-btn{background:none;border:1px solid var(--border);color:var(--text2);border-radius:6px;padding:2px 8px;cursor:pointer;font-size:.8rem}
+.sidebar h4{padding:16px 24px 6px;font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--text2)}
+.sidebar nav a{display:block;padding:5px 24px;color:var(--text);font-size:.9rem}
+.sidebar nav a:hover{background:var(--surface2);text-decoration:none}
+.sidebar nav a.active{color:var(--heading);background:var(--surface2);border-right:2px solid var(--accent)}
+
+main{margin-left:var(--sidebar-w);padding:56px 64px 120px;max-width:calc(var(--sidebar-w) + 860px)}
+section{margin-bottom:64px}
+h1{font-size:2.2rem;color:var(--heading);margin-bottom:8px;letter-spacing:-.02em}
+.tagline{font-size:1.1rem;color:var(--text2);margin-bottom:32px}
+h2{font-size:1.55rem;color:var(--heading);margin:0 0 16px;padding-top:8px;border-top:1px solid var(--border);padding-top:32px}
+h3{font-size:1.1rem;color:var(--heading);margin:28px 0 10px}
+p{margin:0 0 14px}
+ul{margin:0 0 14px 22px}
+li{margin-bottom:4px}
+code{font-family:'JetBrains Mono','SF Mono',Menlo,monospace;font-size:.86em;background:var(--surface2);padding:1px 6px;border-radius:4px}
+pre{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px 18px;margin:0 0 18px;overflow-x:auto;line-height:1.55}
+pre code{background:none;padding:0;font-size:.85rem}
+.copy-btn{position:absolute;top:8px;right:8px;background:var(--surface2);border:1px solid var(--border);color:var(--text2);border-radius:5px;padding:2px 8px;font-size:.72rem;cursor:pointer;opacity:0;transition:opacity .15s}
+pre:hover .copy-btn{opacity:1}
+.copy-btn:hover{color:var(--heading);border-color:var(--accent)}
+table{border-collapse:collapse;width:100%;margin:0 0 18px;font-size:.92rem}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);vertical-align:top}
+th{color:var(--heading);font-weight:600}
+.note{background:var(--surface);border-left:3px solid var(--accent);border-radius:0 6px 6px 0;padding:12px 16px;margin:0 0 18px}
+.note.cost{border-left-color:var(--green)}
+.note strong{color:var(--heading)}
+
+.hl-kw{color:#c792ea}.hl-type{color:#ffcb6b}.hl-str{color:#c3e88d}.hl-num{color:#f78c6c}
+.hl-cmt{color:#546e7a;font-style:italic}.hl-bool{color:#ff5370}.hl-mod{color:#82aaff}.hl-fn{color:#82aaff}.hl-punct{color:#89ddff}
+[data-theme="light"] .hl-kw{color:#7c3aed}[data-theme="light"] .hl-type{color:#b45309}[data-theme="light"] .hl-str{color:#16a34a}
+[data-theme="light"] .hl-num{color:#c2410c}[data-theme="light"] .hl-cmt{color:#6b7280}[data-theme="light"] .hl-bool{color:#dc2626}
+[data-theme="light"] .hl-mod,[data-theme="light"] .hl-fn{color:#2563eb}[data-theme="light"] .hl-punct{color:#0e7490}
+
+@media (max-width:820px){
+  .sidebar{position:static;width:auto;border-right:none;border-bottom:1px solid var(--border);padding:16px 0}
+  main{margin-left:0;padding:32px 16px 80px}
+  h1{font-size:1.8rem}
+}
+</style>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="logo"><div>Sa<span>vy</span></div><button class="theme-btn" id="theme-btn" aria-label="Switch theme">◐</button></div>
+  <nav>
+    <h4>Start</h4>
+    <a href="#introduction">Introduction</a>
+    <a href="#install">Getting started</a>
+    <a href="#structure">How an app is laid out</a>
+    <h4>The basics</h4>
+    <a href="#routing">Routing</a>
+    <a href="#groups">Groups</a>
+    <a href="#middleware">Middleware</a>
+    <a href="#guards">Guards</a>
+    <a href="#responses">Responses</a>
+    <a href="#controllers">Controllers</a>
+    <h4>Going further</h4>
+    <a href="#imports">Imports</a>
+    <a href="#performance">What it costs</a>
+  </nav>
+</aside>
+
+<main>
+<section id="introduction">
+  <h1>Savy</h1>
+  <p class="tagline">A web framework for Dex: routes, controllers, middleware and guards, compiled to one native binary.</p>
+  <p>Savy gives a Dex program the shape of a web application: a file of routes, controllers that answer them, middleware that runs before a group of them, and guards that decide who is asking. It is written in Dex and compiles with your app, so there is no runtime to install and no interpreter between a request and your code.</p>
+<pre><code>import "savy/route"
+import "@/app/controllers/userController"
+import "@/app/middleware/auth"
+
+fn main(): void {
+    let users: userController.UserController = userController.UserController {}
+
+    route.group("/api", [auth.check], fn(): void {
+        route.get("/users", users.index)
+        route.get("/users/:id", users.show)
+    })
+
+    route.serve(8000)
+}</code></pre>
+</section>
+
+<section id="install">
+  <h2>Getting started</h2>
+  <p>Savy needs dex 0.9.47 or later. <code>example-app/</code> in the Savy repository is a working application: copy it as the start of yours.</p>
+<pre class="plain"><code>cd example-app
+dex run main.dx</code></pre>
+  <p>The server listens on port 8000. Try it:</p>
+<pre class="plain"><code>curl localhost:8000/api/users                                  # 401: no token
+curl -H "Authorization: Bearer secret" localhost:8000/api/users  # 200</code></pre>
+</section>
+
+<section id="structure">
+  <h2>How an app is laid out</h2>
+<pre class="plain"><code>example-app/
+  dex.mod                 the app's module, with Savy as a dependency
+  main.dx                 registers the routes and starts the server
+  routes/api.dx           the routes
+  app/controllers/        handlers, grouped by what they serve
+  app/middleware/         code that runs before a group's handlers
+  app/guards/             code that decides who is asking</code></pre>
+  <p>Savy is a dependency of your app, the way <code>vendor/laravel/framework</code> is to a Laravel app. Your <code>dex.mod</code> names it:</p>
+<pre class="plain"><code>module example.com/app
+
+require github.com/ensamuel7/savy v0.1.0 as savy</code></pre>
+  <p><code>as savy</code> is what lets every file write <code>import "savy/route"</code> rather than the whole module path.</p>
+</section>
+
+<section id="routing">
+  <h2>Routing</h2>
+<pre><code>route.get("/users", users.index)
+route.post("/users", users.store)
+route.put("/users/:id", users.update)
+route.patch("/users/:id", users.update)
+route.delete("/users/:id", users.destroy)</code></pre>
+  <p>A handler is a <code>route.Handler</code>: any function that takes the request and returns a response.</p>
+<pre><code>fn index(req: http.HttpRequest): http.HttpResponse {
+    return response.ok({ users: [] })
+}</code></pre>
+  <p>A plain function, a lambda, or a controller's method all fit. A method keeps the controller it was read from, so <code>users.index</code> carries whatever <code>users</code> holds: a database handle, a cache, settings.</p>
+  <h3>Route parameters</h3>
+  <p>A segment written <code>:name</code> matches one segment of the path, and its value is in <code>req.params</code>:</p>
+<pre><code>route.get("/users/:id", users.show)
+
+fn show(req: http.HttpRequest): http.HttpResponse {
+    return response.ok({ id: req.params.get("id") })
+}</code></pre>
+</section>
+
+<section id="groups">
+  <h2>Groups</h2>
+  <p>A group gives every route registered inside it a shared prefix and shared middleware:</p>
+<pre><code>route.group("/api", [auth.check, throttle.limit], fn(): void {
+    route.get("/users", users.index)          // GET /api/users
+    route.post("/users", users.store)         // POST /api/users
+})</code></pre>
+  <p>Groups nest. An inner group's prefix follows the outer one's, and the outer group's middleware runs first.</p>
+<pre><code>route.group("/api", [auth.check], fn(): void {
+    route.group("/admin", [admin.only], fn(): void {
+        route.delete("/users/:id", users.destroy)   // auth.check, then admin.only
+    })
+})</code></pre>
+</section>
+
+<section id="middleware">
+  <h2>Middleware</h2>
+  <p>A middleware is a <code>route.Middleware</code>. It receives the request and the next handler in line, and either calls <code>next</code> or answers the request itself:</p>
+<pre><code>import "http"
+import "savy/route"
+import "savy/response"
+
+fn check(req: http.HttpRequest, next: route.Handler): http.HttpResponse {
+    if (req.headers.get("authorization") != "Bearer secret") {
+        return response.unauthorized()
+    }
+
+    return next(req)
+}</code></pre>
+  <p>Because it wraps <code>next</code>, a middleware can also act after the handler: time it, add a header to what it returned, log the status.</p>
+</section>
+
+<section id="guards">
+  <h2>Guards</h2>
+  <p>Middleware can let a request through or refuse it, but it cannot tell the handler <em>who</em> is asking. A guard can. It reads the request and returns the context the handler needs, or <code>null</code> to refuse:</p>
+<pre><code>struct Ctx {
+    userId: long
+    role: string
+}
+
+fn user(req: http.HttpRequest): Ctx? {
+    if (req.headers.get("authorization") != "Bearer secret") {
+        return null
+    }
+
+    return Ctx { userId: 7, role: "admin" }
+}</code></pre>
+  <p>A guarded handler takes the context as its second argument:</p>
+<pre><code>fn show(req: http.HttpRequest, ctx: session.Ctx): http.HttpResponse {
+    return response.ok({ id: ctx.userId, role: ctx.role })
+}
+
+route.get("/me", route.guarded(session.user, profileController.show))</code></pre>
+  <p>A refused request is answered 401 and never reaches the handler. <code>Ctx</code> is your app's own type: Savy does not know what it holds, and the compiler checks that the guard and the handler agree on it.</p>
+  <div class="note"><strong>Coming next:</strong> a guard on a whole group, so its routes are written once instead of wrapping each one.</div>
+</section>
+
+<section id="responses">
+  <h2>Responses</h2>
+  <p><code>savy/response</code> builds JSON answers. Each takes a JSON value, and an object literal already is one, so nothing is encoded by hand:</p>
+<pre><code>return response.ok({ items: items, total: items.len() })
+return response.created({ id: id })
+return response.noContent()
+return response.badRequest("name is required")
+return response.unauthorized()
+return response.forbidden()
+return response.notFound()
+return response.redirect("/login")</code></pre>
+  <p>Structs and arrays of structs convert inside a literal: <code>{ items: users }</code> with <code>users</code> a <code>User[]</code> is all it takes.</p>
+</section>
+
+<section id="controllers">
+  <h2>Controllers</h2>
+  <p>A controller is a struct whose methods are handlers. What the handlers share, such as a database connection, goes in its fields, and each method reads it as it needs:</p>
+<pre><code>import "http"
+import "savy/response"
+
+struct UserController {
+    db: int
+
+    fn index(req: http.HttpRequest): http.HttpResponse {
+        return response.ok(userStore.all(db))
+    }
+
+    fn show(req: http.HttpRequest): http.HttpResponse {
+        return response.ok(userStore.find(db, req.params.get("id")))
+    }
+}</code></pre>
+  <p>Build one when the app starts and register its methods: <code>route.get("/users", users.index)</code>.</p>
+</section>
+
+<section id="imports">
+  <h2>Imports</h2>
+  <p>There is one way to write each kind of import:</p>
+  <table>
+    <tr><th>What</th><th>Write</th></tr>
+    <tr><td>The standard library</td><td><code>import "http"</code></td></tr>
+    <tr><td>A file of your own app</td><td><code>import "@/app/controllers/userController"</code></td></tr>
+    <tr><td>Savy, or any dependency</td><td><code>import "savy/route"</code></td></tr>
+  </table>
+  <p><code>@/</code> is the root of your app, wherever the importing file sits, so nothing needs a chain of <code>../</code>. A dependency is imported by the name your <code>dex.mod</code> gives it with <code>as</code>.</p>
+</section>
+
+<section id="performance">
+  <h2>What it costs</h2>
+  <p>Savy's conveniences are resolved when your routes are registered, not when a request arrives.</p>
+  <div class="note cost"><strong>At start-up,</strong> each route's middleware is wrapped around its handler once, into a single function. <strong>Per request,</strong> that costs one call for each middleware and nothing else: no lookup of which group a route belongs to, and no list of middleware walked.</div>
+  <p>Routing itself is Dex's HTTP server: exact paths match by hash and parameterised ones by segment, in compiled code, with the server's own options (worker processes, <code>io_uring</code>, gzip) available to a Savy app as to any Dex program.</p>
+</section>
+</main>
+
+<script>
+function hlEsc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function highlightAll(){
+  var kwSet={fn:1,'function':1,let:1,'if':1,'else':1,'while':1,'for':1,foreach:1,'return':1,'import':1,struct:1,type:1,as:1,'break':1,'continue':1,'try':1,'catch':1,'throw':1,'null':1};
+  var tySet={int:1,long:1,'double':1,bool:1,string:1,'void':1};
+  document.querySelectorAll('pre:not(.plain) > code').forEach(function(block){
+    var text=block.textContent,out='',i=0,len=text.length;
+    while(i<len){
+      if((text[i]==='/'&&text[i+1]==='/')||(text[i]==='#'&&(i===0||text[i-1]===' '))){
+        var end=text.indexOf('\n',i);if(end===-1)end=len;
+        out+='<span class="hl-cmt">'+hlEsc(text.slice(i,end))+'</span>';i=end;continue;
+      }
+      if(text[i]==='"'){
+        var j=i+1;while(j<len&&text[j]!=='"'&&text[j]!=='\n'){if(text[j]==='\\')j++;j++;}j++;
+        out+='<span class="hl-str">'+hlEsc(text.slice(i,j))+'</span>';i=j;continue;
+      }
+      if(/[0-9]/.test(text[i])&&(i===0||!/[a-zA-Z_]/.test(text[i-1]))){
+        var j=i;while(j<len&&/[0-9.]/.test(text[j]))j++;
+        out+='<span class="hl-num">'+hlEsc(text.slice(i,j))+'</span>';i=j;continue;
+      }
+      if(/[a-zA-Z_]/.test(text[i])){
+        var j=i;while(j<len&&/[a-zA-Z0-9_]/.test(text[j]))j++;
+        var word=text.slice(i,j);
+        if(text[j]==='.'&&/[a-zA-Z_]/.test(text[j+1]||'')){
+          var k=j+1;while(k<len&&/[a-zA-Z0-9_]/.test(text[k]))k++;
+          out+='<span class="hl-mod">'+hlEsc(word)+'</span><span class="hl-punct">.</span><span class="hl-fn">'+hlEsc(text.slice(j+1,k))+'</span>';
+          i=k;continue;
+        }
+        if(word==='true'||word==='false')out+='<span class="hl-bool">'+word+'</span>';
+        else if(kwSet[word])out+='<span class="hl-kw">'+word+'</span>';
+        else if(tySet[word])out+='<span class="hl-type">'+word+'</span>';
+        else out+=hlEsc(word);
+        i=j;continue;
+      }
+      if('(){}[]:;,.?'.indexOf(text[i])!==-1){out+='<span class="hl-punct">'+hlEsc(text[i])+'</span>';i++;continue;}
+      out+=hlEsc(text[i]);i++;
+    }
+    block.innerHTML=out;
+  });
+}
+
+function addCopyButtons(){
+  document.querySelectorAll('pre').forEach(function(pre){
+    var btn=document.createElement('button');
+    btn.className='copy-btn';btn.textContent='Copy';
+    btn.addEventListener('click',function(){
+      var text=pre.querySelector('code').textContent;
+      try{navigator.clipboard.writeText(text);btn.textContent='Copied';}catch(e){btn.textContent='Select and copy';}
+      setTimeout(function(){btn.textContent='Copy';},1500);
+    });
+    pre.appendChild(btn);
+  });
+}
+
+function storedTheme(){try{return localStorage.getItem('savy-theme');}catch(e){return null;}}
+function applyTheme(t){if(t==='light')document.documentElement.setAttribute('data-theme','light');else document.documentElement.removeAttribute('data-theme');}
+function initTheme(){
+  var t=storedTheme();
+  if(!t)t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark';
+  applyTheme(t);
+  document.getElementById('theme-btn').addEventListener('click',function(){
+    var next=document.documentElement.getAttribute('data-theme')==='light'?'dark':'light';
+    applyTheme(next);
+    try{localStorage.setItem('savy-theme',next);}catch(e){}
+  });
+}
+
+function trackSection(){
+  var links=document.querySelectorAll('.sidebar nav a');
+  var sections=[].map.call(links,function(a){return document.querySelector(a.getAttribute('href'));});
+  function update(){
+    var current=0;
+    sections.forEach(function(s,i){if(s&&s.getBoundingClientRect().top<120)current=i;});
+    links.forEach(function(a,i){a.classList.toggle('active',i===current);});
+  }
+  window.addEventListener('scroll',update,{passive:true});
+  update();
+}
+
+initTheme();
+highlightAll();
+addCopyButtons();
+trackSection();
+</script>
+</body>
+</html>
