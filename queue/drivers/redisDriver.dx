@@ -38,7 +38,8 @@ fn push(queue: string, payload: string, delay: int): void {
 // migrate moves the delayed jobs that are due onto the queue. A worker calls
 // it about once a second rather than before every job.
 fn migrate(h: int, queue: string): void {
-    let script: string = "local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1]) for _, p in ipairs(due) do redis.call('ZREM', KEYS[1], p) redis.call('LPUSH', KEYS[2], p) end return #due"
+    let script: string =
+        "local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1]) for _, p in ipairs(due) do redis.call('ZREM', KEYS[1], p) redis.call('LPUSH', KEYS[2], p) end return #due"
     redis.command(h, ["EVAL", script, "2", key(queue) + ":delayed", key(queue), "" + time.unixNow()])
 }
 
@@ -61,7 +62,8 @@ fn release(h: int, queue: string, payload: string, again: string, delay: int): v
 }
 
 fn size(queue: string): long {
-    return str.toLong(redis.command(conn, ["LLEN", key(queue)])) + str.toLong(redis.command(conn, ["ZCARD", key(queue) + ":delayed"]))
+    return str.toLong(redis.command(conn, ["LLEN", key(queue)])) +
+        str.toLong(redis.command(conn, ["ZCARD", key(queue) + ":delayed"]))
 }
 
 fn clear(queue: string): void {

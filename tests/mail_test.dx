@@ -1,0 +1,20 @@
+import "@/config/config"
+import "@/mail/mail"
+
+fn main(): void {
+    config.set("mail.default", "array")
+    config.set("mail.from", "app@example.com")
+    try {
+        mail.connect()
+        let base: mail.Message = mail.to("ada@example.com").subject("Hi")
+        mail.send(base.text("plain").html("<p>rich</p>"))
+        mail.send(base.to("grace@example.com").text("both"))
+        let sent: mail.Message[] = mail.sent()
+        assert(sent.len() == 2)
+        assert(sent[0].recipients.len() == 1 && sent[0].title == "Hi" && sent[0].rich == "<p>rich</p>")
+        assert(sent[1].recipients.len() == 2 && sent[1].recipients[1] == "grace@example.com")
+        assert(base.plain.isEmpty())
+    } catch (e: Exception) {
+        assert(false)
+    }
+}

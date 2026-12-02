@@ -1,0 +1,205 @@
+import "crypto"
+import "db"
+import "json"
+import "time"
+import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/broadcasting/broadcast"
+import "@/database/connection"
+import "@/mail/mail"
+import "@/queue/queue"
+import "@/support/strings"
+
+// Notifications, as Laravel's: one message to a user on the channels it names.
+//
+//     mail       an email, the notification's message, to the user's address
+//     database   a row in the notifications table, read back for a bell icon
+//     broadcast  an event on the user's private channel, which Laravel Echo's
+//                .notification() hears as it hears Laravel's own
+//
+//     notify.send(
+//         notify.to(user.id, user.email),
+//         notify.notification("InvoicePaid")
+//             .via(["mail", "database", "broadcast"])
+//             .mail(mail.to(user.email).subject("Invoice paid").text("Thanks!"))
+//             .with({ invoiceId: invoice.id, amount: invoice.amount })
+//     )
+
+// Who a notification goes to: an id for the database and broadcast channels,
+// an address for mail, and the private channel it is broadcast on.
+struct Notifiable {
+    id: long
+    email: string
+    channel: string
+}
+
+struct Notification {
+    kind: string
+    channels: string[]
+    message: mail.Message
+    payload: json.Value
+
+    fn via(names: string[]): Notification {
+        return Notification { kind: kind, channels: names, message: message, payload: payload }
+    }
+
+    // mail is the email the mail channel sends; with no recipient, it goes to
+    // the notifiable's address.
+    fn mail(m: mail.Message): Notification {
+        return Notification { kind: kind, channels: channels, message: m, payload: payload }
+    }
+
+    // with is the data the database row keeps and the broadcast carries.
+    fn with(data: json.Value): Notification {
+        return Notification { kind: kind, channels: channels, message: message, payload: data }
+    }
+}
+
+// A notification as the database keeps it.
+struct Stored {
+    id: string
+    kind: string
+    data: json.Value
+    readAt: long
+    createdAt: long
+}
+
+// to names a user: by id and address, broadcast on private-users.<id>.
+fn to(id: long, email: string = ""): Notifiable {
+    return Notifiable { id: id, email: email, channel: "private-users." + id }
+}
+
+fn notification(kind: string): Notification {
+    let none: string[] = []
+    let empty: string[] = []
+    let nothing: json.Value = json.decode("{}")
+    return Notification { kind: kind, channels: none, message: mail.Message { recipients: empty, title: "", plain: "", rich: "", sender: "" }, payload: nothing }
+}
+
+// send delivers a notification on each of its channels, now.
+fn send(n: Notifiable, note: Notification): void throws Exception {
+    deliver(n, note)
+}
+
+// queue delivers a notification from a queue worker.
+fn queue(n: Notifiable, note: Notification): void throws Exception {
+    queue.dispatch("savy:send-notification", {
+        id: n.id,
+        email: n.email,
+        channel: n.channel,
+        kind: note.kind,
+        via: note.channels,
+        to: note.message.recipients,
+        subject: note.message.title,
+        text: note.message.plain,
+        html: note.message.rich,
+        data: note.payload
+    })
+}
+
+// register adds the job queue() dispatches. The app calls it while it boots.
+fn register(): void {
+    queue.register("savy:send-notification", sendQueued)
+}
+
+// unread is a user's unread notifications, newest first.
+fn unread(userId: long): Stored[] throws Exception {
+    return stored(userId, true)
+}
+
+fn all(userId: long): Stored[] throws Exception {
+    return stored(userId, false)
+}
+
+fn markAsRead(id: string): void throws Exception {
+    connection.run(dexqu.update("notifications").set("read_at", dexqu.bigint(time.unixNow())).where(dexqu.col("id").eq(dexqu.text(id))).build(connection.grammar()))
+}
+
+fn markAllAsRead(userId: long): int throws Exception {
+    return connection.run(
+        dexqu.update("notifications")
+            .set("read_at", dexqu.bigint(time.unixNow()))
+            .where(dexqu.and([dexqu.col("notifiable_id").eq(dexqu.bigint(userId)), dexqu.col("read_at").eq(dexqu.bigint(0))]))
+            .build(connection.grammar())
+    )
+}
+
+private fn deliver(n: Notifiable, note: Notification): void throws Exception {
+    let id: string = crypto.uuid()
+    foreach (note.channels as channel) {
+        switch (channel) {
+            case "mail": {
+                let m: mail.Message = note.message
+                if (m.recipients.len() == 0) {
+                    m = m.to(n.email)
+                }
+
+                mail.send(m)
+            }
+            case "database": {
+                connection.run(
+                    dexqu.insertInto("notifications")
+                        .set("id", dexqu.text(id))
+                        .set("type", dexqu.text(note.kind))
+                        .set("notifiable_id", dexqu.bigint(n.id))
+                        .set("data", dexqu.text(json.encode(note.payload)))
+                        .set("read_at", dexqu.bigint(0))
+                        .set("created_at", dexqu.bigint(time.unixNow()))
+                        .build(connection.grammar())
+                )
+            }
+            case "broadcast": {
+                let body: string = json.encode(note.payload)
+                let fields: string = "\"id\":" + strings.quoted(id) + ",\"type\":" + strings.quoted(note.kind)
+                if (body.len() > 2) {
+                    fields = fields + "," + body.substring(1, body.len() - 1)
+                }
+
+                let event: json.Value = json.decode("{" + fields + "}")
+                broadcast.event(n.channel, "Illuminate\\Notifications\\Events\\BroadcastNotificationCreated", event)
+            }
+            default: {
+                throw Exception("Unknown notification channel '" + channel + "'")
+            }
+        }
+    }
+}
+
+private fn sendQueued(data: json.Value): void throws Exception {
+    let channels: string[] = []
+    let via: json.Value = data["via"]
+    for (let i: int = 0; i < via.len(); i++) {
+        channels.push(via[i].asString())
+    }
+
+    let recipients: string[] = []
+    let list: json.Value = data["to"]
+    for (let i: int = 0; i < list.len(); i++) {
+        recipients.push(list[i].asString())
+    }
+
+    let m: mail.Message = mail.Message { recipients: recipients, title: data["subject"].asString(), plain: data["text"].asString(), rich: data["html"].asString(), sender: "" }
+    let n: Notifiable = Notifiable { id: data["id"].asLong(), email: data["email"].asString(), channel: data["channel"].asString() }
+    deliver(n, Notification { kind: data["kind"].asString(), channels: channels, message: m, payload: data["data"] })
+}
+
+private fn stored(userId: long, onlyUnread: bool): Stored[] throws Exception {
+    let cond: dexqu.Expr = dexqu.col("notifiable_id").eq(dexqu.bigint(userId))
+    if (onlyUnread) {
+        cond = dexqu.and([cond, dexqu.col("read_at").eq(dexqu.bigint(0))])
+    }
+
+    let st: int = connection.prepare(dexqu.from("notifications").columns(["id", "type", "data", "read_at", "created_at"]).where(cond).orderBy("created_at DESC").build(connection.grammar()))
+    let out: Stored[] = []
+    while (db.next(st)) {
+        let id: string = db.col(st, 0)
+        let kind: string = db.col(st, 1)
+        let data: string = db.col(st, 2)
+        let readAt: long = db.col(st, 3)
+        let createdAt: long = db.col(st, 4)
+        let parsed: json.Value = json.decode(data)
+        out.push(Stored { id: id, kind: kind, data: parsed, readAt: readAt, createdAt: createdAt })
+    }
+
+    db.finalize(st)
+    return out
+}

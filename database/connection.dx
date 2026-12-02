@@ -20,11 +20,14 @@ fn connect(): void throws Exception {
     }
 
     if (driver != "sqlite") {
-        dsn = "host=" + config.get(base + "host", "127.0.0.1")
-            + " port=" + config.get(base + "port")
-            + " dbname=" + config.get(base + "database")
-            + " user=" + config.get(base + "username")
-            + " password=" + config.get(base + "password")
+        dsn = "host=" + config.get(
+            base + "host",
+            "127.0.0.1"
+        ) + " port=" + config.get(
+            base + "port"
+        ) + " dbname=" + config.get(
+            base + "database"
+        ) + " user=" + config.get(base + "username") + " password=" + config.get(base + "password")
     }
 
     conn = db.open(driver, dsn)

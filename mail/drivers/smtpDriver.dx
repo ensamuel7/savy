@@ -1,0 +1,18 @@
+import "smtp"
+
+// Mail over SMTP: port 465 is TLS from the start, any other upgrades with
+// STARTTLS, and with a username set an unencrypted connection is refused
+// rather than sending the password in the clear.
+fn send(
+    host: string,
+    port: int,
+    username: string,
+    password: string,
+    from: string,
+    to: string,
+    subject: string,
+    text: string,
+    html: string
+): bool {
+    return smtp.sendHtml(host, port, username, password, from, to, subject, text, html)
+}

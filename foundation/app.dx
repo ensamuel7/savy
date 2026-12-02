@@ -11,6 +11,8 @@ import "@/queue/queue"
 import "@/cache/cache"
 import "@/broadcasting/broadcast"
 import "@/events/event"
+import "@/mail/mail"
+import "@/notifications/notify"
 import "@/encryption/crypt"
 import "@/scheduling/schedule"
 
@@ -175,6 +177,8 @@ struct Builder {
         queue.connect()
         cache.connect()
         broadcast.connect()
+        mail.connect()
+        notify.register()
         foreach (routes as step) {
             step()
         }

@@ -1,0 +1,151 @@
+import "fmt"
+import "json"
+import "@/config/config"
+import "@/queue/queue"
+import "@/mail/drivers/smtpDriver"
+
+// Mail, as Laravel's Mail: a message is built, then sent now or queued.
+// MAIL_MAILER picks how it leaves:
+//
+//     smtp    an SMTP server: MAIL_HOST, MAIL_PORT, MAIL_USERNAME, MAIL_PASSWORD
+//     log     printed, for development
+//     array   kept in memory, for tests to look at with sent()
+//
+//     mail.send(
+//         mail.to(user.email)
+//             .subject("Welcome to Savy")
+//             .text("Hello " + user.name)
+//             .html("<p>Hello <b>" + user.name + "</b></p>")
+//     )
+
+struct Message {
+    recipients: string[]
+    title: string
+    plain: string
+    rich: string
+    sender: string
+
+    // Each method returns a new message, so one can be the base of several.
+    fn to(address: string): Message {
+        let all: string[] = recipients[:]
+        all.push(address)
+        return Message { recipients: all, title: title, plain: plain, rich: rich, sender: sender }
+    }
+
+    fn subject(text: string): Message {
+        return Message { recipients: recipients, title: text, plain: plain, rich: rich, sender: sender }
+    }
+
+    // text is the plain-text body, which every mail client can show.
+    fn text(body: string): Message {
+        return Message { recipients: recipients, title: title, plain: body, rich: rich, sender: sender }
+    }
+
+    // html is the body a client that renders HTML shows in place of text.
+    fn html(body: string): Message {
+        return Message { recipients: recipients, title: title, plain: plain, rich: body, sender: sender }
+    }
+
+    // from overrides MAIL_FROM_ADDRESS for this message.
+    fn from(address: string): Message {
+        return Message { recipients: recipients, title: title, plain: plain, rich: rich, sender: address }
+    }
+}
+
+let mailer: string = "log"
+let sentMessages: Message[] = []
+
+// connect reads mail.default. The app calls it once while it boots, and it
+// registers the job mail.queue dispatches.
+fn connect(): void throws Exception {
+    mailer = config.get("mail.default", "log")
+    if (mailer != "smtp" && mailer != "log" && mailer != "array") {
+        throw Exception("Unknown mailer '" + mailer + "'")
+    }
+
+    queue.register("savy:send-mail", sendQueued)
+}
+
+// to starts a message to an address.
+fn to(address: string): Message {
+    return Message { recipients: [address], title: "", plain: "", rich: "", sender: "" }
+}
+
+// send delivers a message to each of its recipients.
+fn send(m: Message): void throws Exception {
+    deliver(m)
+}
+
+// deliver is send, under a name a statement can begin with inside this
+// module, where a bare send(...) is a channel send.
+private fn deliver(m: Message): void throws Exception {
+    if (m.recipients.len() == 0) {
+        throw Exception("A message needs a recipient")
+    }
+
+    let from: string = m.sender
+    if (from.isEmpty()) {
+        from = config.get("mail.from", "hello@example.com")
+    }
+
+    switch (mailer) {
+        case "smtp": {
+            foreach (m.recipients as address) {
+                let ok: bool = smtpDriver.send(
+                    config.get("mail.host", "127.0.0.1"),
+                    config.integer("mail.port", 587),
+                    config.get("mail.username"),
+                    config.get("mail.password"),
+                    from,
+                    address,
+                    m.title,
+                    m.plain,
+                    m.rich
+                )
+                if (!ok) {
+                    throw Exception("Could not send mail to " + address)
+                }
+            }
+        }
+        case "array": {
+            sentMessages.push(m)
+        }
+        default: {
+            foreach (m.recipients as address) {
+                fmt.println("  [mail] to " + address + ": " + m.title)
+            }
+        }
+    }
+}
+
+// queue sends a message from a queue worker, so a request does not wait on
+// the mail server.
+fn queue(m: Message): void throws Exception {
+    queue.dispatch(
+        "savy:send-mail",
+        { to: m.recipients, subject: m.title, text: m.plain, html: m.rich, from: m.sender }
+    )
+}
+
+// sent is what the array mailer kept, for a test to check.
+fn sent(): Message[] {
+    return sentMessages
+}
+
+fn sendQueued(data: json.Value): void throws Exception {
+    let recipients: string[] = []
+    let list: json.Value = data["to"]
+    for (let i: int = 0; i < list.len(); i++) {
+        recipients.push(list[i].asString())
+    }
+
+    deliver(
+        Message {
+            recipients: recipients,
+            title: data["subject"].asString(),
+            plain: data["text"].asString(),
+            rich: data["html"].asString(),
+            sender: data["from"].asString()
+        }
+    )
+}

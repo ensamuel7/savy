@@ -101,6 +101,8 @@ th{color:var(--heading);font-weight:600}
     <a href="#security">Encryption and hashing</a>
     <a href="#rate-limiting">Rate limiting</a>
     <a href="#helpers">String helpers</a>
+    <a href="#mail">Mail</a>
+    <a href="#notifications">Notifications</a>
     <a href="#cache">Cache</a>
     <a href="#broadcasting">Broadcasting</a>
     <a href="#queues">Queues</a>
@@ -132,7 +134,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.53 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+  <p>Savy needs dex 0.9.54 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
 cd myapp
 cp .env.example .env
@@ -198,6 +200,8 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
     <tr><td><code>savy/hashing/hash</code></td><td>Hashing</td><td>Passwords</td></tr>
     <tr><td><code>savy/cache/rateLimiter</code></td><td>RateLimiter</td><td>Attempts by key, and the throttle middleware</td></tr>
     <tr><td><code>savy/support/str</code></td><td>Support\Str</td><td>String helpers</td></tr>
+    <tr><td><code>savy/mail/mail</code></td><td>Mail</td><td>Messages over SMTP, now or queued</td></tr>
+    <tr><td><code>savy/notifications/notify</code></td><td>Notifications</td><td>Mail, database and broadcast notifications</td></tr>
     <tr><td><code>savy/cache/cache</code></td><td>Cache</td><td>Values by key on the array, database or Redis store</td></tr>
     <tr><td><code>savy/broadcasting/broadcast</code></td><td>Broadcasting</td><td>Events to browsers: Savy's Pusher-protocol server or LiveThing</td></tr>
     <tr><td><code>savy/queue/queue</code></td><td>Queue</td><td>Jobs on the database or Redis, workers, retries</td></tr>
@@ -767,6 +771,42 @@ Str.after("ada@example.com", "@")      // "example.com"
 Str.mask("4242424242424242", "*", 4)   // "4242************"
 Str.random(32)                         // 32 letters and digits, from a secure source
 Str.uuid()</code></pre>
+</section>
+
+<section id="mail">
+  <h2>Mail</h2>
+  <p><code>savy/mail/mail</code> builds a message and sends it now or from a queue worker, as Laravel's <code>Mail</code>. <code>MAIL_MAILER</code> picks how it leaves: <code>smtp</code> through <code>MAIL_HOST</code> (port 465 is TLS, others upgrade with STARTTLS, and a password is never sent unencrypted), <code>log</code> to print it, or <code>array</code> to keep it in memory for a test to read with <code>mail.sent()</code>.</p>
+<pre><code>import "savy/mail/mail"
+
+let welcome: mail.Message = mail.to(user.email)
+    .subject("Welcome to Savy")
+    .text("Hello " + user.name)
+    .html("&lt;p&gt;Hello &lt;b&gt;" + user.name + "&lt;/b&gt;&lt;/p&gt;")
+
+mail.send(welcome)     // now
+mail.queue(welcome)    // from a queue worker, so the request does not wait on the mail server</code></pre>
+  <p>A message with both <code>text</code> and <code>html</code> goes as multipart/alternative, so every client shows one of them. Each builder method returns a new message, so one can be the base of several.</p>
+</section>
+
+<section id="notifications">
+  <h2>Notifications</h2>
+  <p><code>savy/notifications/notify</code> sends one notification to a user on the channels it names, as Laravel's notifications: <code>mail</code>, <code>database</code> (the <code>notifications</code> table, from the skeleton's migration) and <code>broadcast</code> (the user's private channel).</p>
+<pre><code>// app/notifications/invoicePaid.dx
+fn make(invoice: Invoice): notify.Notification {
+    return notify.notification("InvoicePaid")
+        .via(["mail", "database", "broadcast"])
+        .mail(mail.to("").subject("Invoice paid").text("Thanks for your payment."))
+        .with({ invoiceId: invoice.id, amount: invoice.amount })
+}
+
+notify.send(notify.to(user.id, user.email), invoicePaid.make(invoice))
+notify.queue(notify.to(user.id, user.email), invoicePaid.make(invoice))   // from a worker</code></pre>
+  <p>Mail with no recipient goes to the user's address. The database channel keeps the type and data; read them back for a bell icon:</p>
+<pre><code>let unread: notify.Stored[] = notify.unread(me.id)   // newest first
+notify.markAsRead(unread[0].id)
+notify.markAllAsRead(me.id)</code></pre>
+  <p>The broadcast channel sends on <code>private-users.&lt;id&gt;</code> as Laravel's <code>BroadcastNotificationCreated</code>, with <code>id</code> and <code>type</code>, so Laravel Echo's own <code>.notification()</code> hears it:</p>
+<pre><code>echo.private("users." + userId).notification((n) =&gt; toast(n.type, n))</code></pre>
 </section>
 
 <section id="cache">

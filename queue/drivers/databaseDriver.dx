@@ -31,7 +31,10 @@ fn push(queue: string, payload: string, delay: int): void throws Exception {
 // as it stands.
 fn reserve(queue: string, max: int, retryAfter: int): Row[] throws Exception {
     let now: long = time.unixNow()
-    let unclaimed: dexqu.Expr = dexqu.or([dexqu.col("reserved_at").isNull(), dexqu.col("reserved_at").lte(dexqu.bigint(now - num.toLong(retryAfter)))])
+    let unclaimed: dexqu.Expr = dexqu.or([
+        dexqu.col("reserved_at").isNull(),
+        dexqu.col("reserved_at").lte(dexqu.bigint(now - num.toLong(retryAfter)))
+    ])
     let due: dexqu.Select = dexqu.from("jobs")
         .columns(["id"])
         .where(dexqu.col("queue").eq(dexqu.text(queue)))
@@ -79,9 +82,12 @@ fn deleteAll(ids: string[]): void throws Exception {
         items.push(dexqu.text(id))
     }
 
-    let gone: int = connection.run(dexqu.deleteFrom("jobs").where(dexqu.col("id").in(items)).build(connection.grammar()))
+    let gone: int =
+        connection.run(dexqu.deleteFrom("jobs").where(dexqu.col("id").in(items)).build(connection.grammar()))
     if (gone != ids.len()) {
-        throw Exception("Removed " + gone + " of " + ids.len() + " finished jobs; the rest will run again after retry_after")
+        throw Exception(
+            "Removed " + gone + " of " + ids.len() + " finished jobs; the rest will run again after retry_after"
+        )
     }
 }
 
@@ -95,9 +101,16 @@ fn release(id: string, delay: int): void throws Exception {
 }
 
 fn size(queue: string): long throws Exception {
-    return connection.scalar(dexqu.from("jobs").select([dexqu.countAll()]).where(dexqu.col("queue").eq(dexqu.text(queue))).build(connection.grammar()))
+    return connection.scalar(
+        dexqu.from("jobs")
+            .select([dexqu.countAll()])
+            .where(dexqu.col("queue").eq(dexqu.text(queue)))
+            .build(connection.grammar())
+    )
 }
 
 fn clear(queue: string): int throws Exception {
-    return connection.run(dexqu.deleteFrom("jobs").where(dexqu.col("queue").eq(dexqu.text(queue))).build(connection.grammar()))
+    return connection.run(
+        dexqu.deleteFrom("jobs").where(dexqu.col("queue").eq(dexqu.text(queue))).build(connection.grammar())
+    )
 }

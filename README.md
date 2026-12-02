@@ -40,6 +40,8 @@ fn register(): void {
 | `savy/hashing/hash` | Hashing | Passwords, PBKDF2, and bcrypt hashes from Laravel |
 | `savy/cache/rateLimiter` | RateLimiter | Attempts by key, and the throttle middleware |
 | `savy/support/str` | Support\Str | String helpers |
+| `savy/mail/mail` | Mail | Messages over SMTP, now or queued |
+| `savy/notifications/notify` | Notifications | Mail, database and broadcast notifications |
 | `savy/cache/cache` | Cache | Values by key on the array, database or Redis store |
 | `savy/broadcasting/broadcast` | Broadcasting | Events to browsers over Savy's Pusher-protocol server or LiveThing |
 | `savy/queue/queue` | Queue | Jobs on the database or Redis, worker threads, retries, failed jobs |
@@ -49,7 +51,7 @@ Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/mai
 
 ## Requirements
 
-dex 0.9.53 or later. An app's `dex.mod` requires Savy and, as `// indirect`, its dependencies dexqu and livething, because a Dex build reads only the program's `dex.mod`:
+dex 0.9.54 or later. An app's `dex.mod` requires Savy and, as `// indirect`, its dependencies dexqu and livething, because a Dex build reads only the program's `dex.mod`:
 
 ```
 require github.com/ensamuel7/savy v0.1.0 as savy
