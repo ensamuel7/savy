@@ -96,6 +96,7 @@ th{color:var(--heading);font-weight:600}
     <a href="#seeding">Seeding</a>
     <h4>Background work</h4>
     <a href="#cache">Cache</a>
+    <a href="#broadcasting">Broadcasting</a>
     <a href="#queues">Queues</a>
     <a href="#scheduling">Scheduling</a>
     <h4>Going further</h4>
@@ -159,11 +160,12 @@ curl -H "Authorization: Bearer secret" localhost:8000/api/users  # 200</code></p
   database/migrations/     one file per change to the schema
   database/migrations.dx   the list of them, oldest first
   database/seeders/        rows to start with</code></pre>
-  <p>The app's <code>dex.mod</code> names Savy, and names Savy's own dependency, <code>dexqu</code>: a Dex build reads only the program's <code>dex.mod</code>, and <code>dex get</code> adds a library's requirements as <code>// indirect</code>.</p>
+  <p>The app's <code>dex.mod</code> names Savy, and names Savy's own dependencies, <code>dexqu</code> and <code>livething</code>: a Dex build reads only the program's <code>dex.mod</code>, and <code>dex get</code> adds a library's requirements as <code>// indirect</code>.</p>
 <pre class="plain"><code>module github.com/you/myapp
 
 require github.com/ensamuel7/savy v0.1.0 as savy
-require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect</code></pre>
+require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect
+require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pre>
 </section>
 
 <section id="framework">
@@ -184,9 +186,11 @@ require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect</code></pre>
     <tr><td><code>savy/database/schema</code></td><td>Schema facade</td><td>Tables, for migrations</td></tr>
     <tr><td><code>savy/database/migration</code></td><td>Migrations</td><td>Registers migrations</td></tr>
     <tr><td><code>savy/cache/cache</code></td><td>Cache</td><td>Values by key on the array, database or Redis store</td></tr>
+    <tr><td><code>savy/broadcasting/broadcast</code></td><td>Broadcasting</td><td>Events to browsers: Savy's Pusher-protocol server or LiveThing</td></tr>
     <tr><td><code>savy/queue/queue</code></td><td>Queue</td><td>Jobs on the database or Redis, workers, retries</td></tr>
     <tr><td><code>savy/scheduling/schedule</code></td><td>Console\Scheduling</td><td>Tasks by cron expression</td></tr>
   </table>
+  <p>A component with more than one backend keeps them in its <code>drivers/</code> folder: <code>cache/drivers/redisStore.dx</code>, <code>queue/drivers/databaseQueue.dx</code>, <code>broadcasting/drivers/pusherServer.dx</code>. An app uses the component; the driver is picked by configuration.</p>
   <p>File names are lowercase, as Dex module names are. Where Laravel writes a facade in capitals, an app can do the same with an alias: <code>import "savy/database/db" as "DB"</code>.</p>
 </section>
 
@@ -662,6 +666,73 @@ let code: string = cache.pull("signup-code")   // read, then forget
 cache.flush()                                  // or ./build/main cache:clear</code></pre>
   <p>A value is a string; a struct goes in as <code>json.encode</code> and comes back through <code>json.decode</code>. Keys are kept under <code>CACHE_PREFIX</code>, <code>savy_cache_</code> by default, and on Redis <code>flush</code> removes only the keys under it, so a Redis shared with the queue or with other apps keeps theirs.</p>
   <div class="note cost"><strong>What it costs.</strong> <code>increment</code> is one statement on the database, an upsert that adds to the number in place, so concurrent increments from any number of threads or servers are never lost; on Redis it is <code>INCRBY</code>. The array store holds one lock for each read or write.</div>
+</section>
+
+<section id="broadcasting">
+  <h2>Broadcasting</h2>
+  <p><code>savy/broadcasting/broadcast</code> sends events from the app to browsers over a WebSocket, as Laravel's broadcasting does. <code>BROADCAST_CONNECTION</code> picks how:</p>
+  <table>
+    <tr><th>Connection</th><th>What runs</th><th>The browser uses</th></tr>
+    <tr><td><code>savy</code></td><td>Savy's own WebSocket server, beside the app on <code>BROADCAST_PORT</code>, speaking the Pusher protocol as Laravel Reverb does</td><td>The stock <code>laravel-echo</code> and <code>pusher-js</code></td></tr>
+    <tr><td><code>livething</code></td><td>A <a href="https://livething.dev">LiveThing</a> server, from DexModules' <code>livething</code></td><td><code>@livething/client</code></td></tr>
+    <tr><td><code>log</code></td><td>Nothing; each event is printed</td><td>Development</td></tr>
+    <tr><td><code>null</code></td><td>Nothing</td><td>Tests</td></tr>
+  </table>
+  <p>Send an event to a channel from anywhere in the app: a controller, a job, a scheduled task.</p>
+<pre><code>import "savy/broadcasting/broadcast"
+
+broadcast.event("private-orders." + order.id, "OrderShipped", { id: order.id, status: "shipped" })</code></pre>
+  <p>An event sent by a process that does not hold the sockets, such as a queue worker, is relayed to the one that does, signed with <code>BROADCAST_SECRET</code>, so it reaches the same browsers.</p>
+  <h3>Who may join</h3>
+  <p>A channel named <code>private-*</code> or <code>presence-*</code> is joined only when <code>routes/channels.dx</code> says so, as Laravel's <code>routes/channels.php</code>. A <code>{placeholder}</code> matches one dot-separated part, and the authorizer is given the request, so the app's guard signs in a socket as it does an HTTP request:</p>
+<pre><code>import "http"
+import "json"
+import "savy/broadcasting/broadcast"
+import "@/app/guards/token"
+import "@/app/models/user" as "User"
+
+fn register(): void {
+    // private-users.&lt;id&gt;: a user's own channel.
+    broadcast.channel("users.{id}", fn(req: http.HttpRequest, params: string[]): bool {
+        let me: User? = token.user(req)
+        return me != null &amp;&amp; "${me.id}" == params[0]
+    })
+
+    // presence-online: who is here, with each member's name.
+    broadcast.presence("online", fn(req: http.HttpRequest, params: string[]): json.Value {
+        let me: User? = token.user(req)
+        if (me == null) {
+            return broadcast.refuse()
+        }
+
+        return { id: me.id, info: { name: me.name } }
+    })
+}</code></pre>
+  <p><code>bootstrap/app.dx</code> loads it with <code>.withBroadcasting([channels.register])</code>.</p>
+  <h3>In the browser, with Laravel Echo</h3>
+<pre><code>import Echo from "laravel-echo"
+import Pusher from "pusher-js"
+
+const echo = new Echo({
+  broadcaster: "reverb", key: "savy-key", wsHost: "localhost", wsPort: 8080,
+  forceTLS: false, enabledTransports: ["ws", "wss"], Pusher,
+  authEndpoint: "/broadcasting/auth",
+  auth: { headers: { Authorization: "Bearer " + token } },
+})
+
+echo.private("orders.42").listen(".OrderShipped", (e) =&gt; show(e))
+echo.join("online").here((members) =&gt; list(members)).joining((m) =&gt; add(m))
+echo.join("online").whisper("typing", { name })   // client events reach the others</code></pre>
+  <p>Savy answers <code>/broadcasting/auth</code> itself, with the signature the server checks. Public, private and presence channels, member lists, joining and leaving, and whispers all work as they do against Reverb.</p>
+  <h3>In the browser, with LiveThing</h3>
+<pre><code>import { channels, client, connect } from "@livething/client"
+
+const socket = client()(connect("wss://example.com:8080", { token: () =&gt; token }), channels())
+socket.connect()
+const orders = socket.channel("orders", "private-orders.42")
+orders.on("OrderShipped", (e) =&gt; show(e))
+await orders.subscribe()</code></pre>
+  <p>The same authorizers decide: the socket's token arrives as a bearer token and its cookie as a cookie, so the guard needs no change.</p>
 </section>
 
 <section id="queues">

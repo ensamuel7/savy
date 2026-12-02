@@ -1,9 +1,9 @@
 import "time"
 import "num"
 import "@/config/config"
-import "@/cache/arrayStore"
-import "@/cache/databaseStore"
-import "@/cache/redisStore"
+import "@/cache/drivers/arrayStore"
+import "@/cache/drivers/databaseStore"
+import "@/cache/drivers/redisStore"
 
 // The cache, as Laravel's Cache facade: values kept by key for a number of
 // seconds, in the store CACHE_STORE names.

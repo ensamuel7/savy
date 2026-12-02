@@ -5,8 +5,8 @@ import "time"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/config/config"
 import "@/database/connection"
-import "@/queue/databaseQueue"
-import "@/queue/redisQueue"
+import "@/queue/drivers/databaseQueue"
+import "@/queue/drivers/redisQueue"
 import "@/support/strings"
 
 // A job's handler: it gets the data the job was dispatched with, and fails

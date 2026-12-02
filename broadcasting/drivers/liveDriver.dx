@@ -1,0 +1,83 @@
+import "http"
+import "json"
+import "github.com/ensamuel7/dex-modules/livething"
+import "@/broadcasting/channels"
+
+// Broadcasting over LiveThing, for browsers using @livething/client. The app
+// is a livething App whose channels follow the same rules as on Savy's own
+// server: a private- or presence- channel is joined when the authorizer
+// routes/channels.dx registered for it says so. The authorizer gets a request
+// made from the socket's opening one: its Cookie, Origin and Authorization,
+// with the client's token as a bearer token, so the guard that signs in an
+// HTTP request signs in a socket the same way.
+struct Broadcasts {
+    // Who is asking is settled per channel, by its authorizer.
+    #[allow(unused-param)]
+    fn authenticate(c: livething.Conn): livething.Auth {
+        return livething.accept("")
+    }
+
+    // Broadcasting goes from the app to the browser; what a client sends is
+    // not taken.
+    #[allow(unused-param)]
+    fn event(c: livething.Conn, channel: string, name: string, payload: json.Value): void {}
+
+    #[allow(unused-param)]
+    fn request(c: livething.Conn, channel: string, name: string, payload: json.Value): livething.Reply {
+        return livething.fail("not-found", livething.nothing())
+    }
+
+    #[allow(unused-param)]
+    fn subscribe(c: livething.Conn, channel: string, family: string, payload: json.Value): string {
+        if (channels.authorize(requestOf(c), channel).isEmpty()) {
+            return "forbidden"
+        }
+
+        return ""
+    }
+
+    #[allow(unused-param)]
+    fn closed(c: livething.Conn): void {}
+}
+
+fn serve(port: int): void {
+    livething.serve(Broadcasts {}, port)
+}
+
+fn publish(channel: string, event: string, payload: json.Value): int {
+    return livething.broadcast(channel, event, payload)
+}
+
+// requestOf is the HTTP request a socket's authorizer is given.
+fn requestOf(c: livething.Conn): http.HttpRequest {
+    let headers: map[string, string] = {}
+    let cookie: string = c.header("Cookie")
+    if (!cookie.isEmpty()) {
+        headers.set("cookie", cookie)
+    }
+
+    let origin: string = c.header("Origin")
+    if (!origin.isEmpty()) {
+        headers.set("origin", origin)
+    }
+
+    let auth: string = c.header("Authorization")
+    if (auth.isEmpty() && !c.token.isEmpty()) {
+        auth = "Bearer " + c.token
+    }
+
+    if (!auth.isEmpty()) {
+        headers.set("authorization", auth)
+    }
+
+    let path: string = c.path
+    let query: string = ""
+    let q: int = path.indexOf("?")
+    if (q >= 0) {
+        query = path.substring(q + 1, path.len())
+        path = path.substring(0, q)
+    }
+
+    let params: map[string, string] = {}
+    return http.HttpRequest { method: "GET", path: path, body: "", query: query, params: params, headers: headers }
+}

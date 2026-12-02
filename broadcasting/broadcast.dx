@@ -1,0 +1,181 @@
+import "crypto"
+import "fmt"
+import "http"
+import "json"
+import "@/config/config"
+import "@/http/request"
+import "@/http/response"
+import "@/routing/route"
+import "@/support/strings"
+import "@/broadcasting/channels"
+import "@/broadcasting/drivers/pusherServer"
+import "@/broadcasting/drivers/liveDriver"
+
+// Broadcasting, as Laravel's: events sent from the app to browsers over a
+// WebSocket, on channels. BROADCAST_CONNECTION picks how:
+//
+//     savy       Savy's own server, beside the app on BROADCAST_PORT, speaking
+//                the Pusher protocol, as Laravel Reverb does, so Laravel Echo
+//                and pusher-js connect to it unchanged
+//     livething  a LiveThing server, for @livething/client
+//     log        prints each event, for development
+//     null       sends nothing
+//
+// A channel named private-* or presence-* is joined only when the app says
+// so, through the authorizers routes/channels.dx registers.
+
+let driver: string = "null"
+let serving: bool = false
+
+// connect reads the driver config names as broadcasting.default. The app
+// calls it once while it boots.
+fn connect(): void throws Exception {
+    driver = config.get("broadcasting.default", "null")
+    if (driver != "savy" && driver != "livething" && driver != "log" && driver != "null") {
+        throw Exception("Unknown broadcast connection '" + driver + "'")
+    }
+}
+
+// channel lets a private channel be joined when check says so, as Laravel's
+// Broadcast::channel. The pattern names the channel without its private-
+// prefix; a {placeholder} matches one dot-separated part:
+//
+//     broadcast.channel("orders.{id}", fn(req: http.HttpRequest, params: string[]): bool {
+//         let me: User? = token.user(req)
+//         return me != null && Order.ownedBy(params[0], me.id)
+//     })
+fn channel(pattern: string, check: channels.Authorize): void {
+    channels.addPrivate(pattern, check)
+}
+
+// presence lets a presence channel be joined, answering who the member is,
+// { id, info }, or refuse(), as a presence channel's callback does in Laravel.
+fn presence(pattern: string, member: channels.Member): void {
+    channels.addPresence(pattern, member)
+}
+
+// refuse is the answer of a presence authorizer that keeps the member out.
+fn refuse(): json.Value {
+    return json.decode("null")
+}
+
+// event sends an event to everyone on a channel, as Laravel's
+// broadcast(new OrderShipped($order)):
+//
+//     broadcast.event("private-orders." + order.id, "OrderShipped", { id: order.id })
+fn event(channel: string, name: string, payload: json.Value): void throws Exception {
+    switch (driver) {
+        case "savy": {
+            if (serving) {
+                pusherServer.publish(channel, name, payload)
+            } else {
+                relay(channel, name, payload)
+            }
+        }
+        case "livething": {
+            if (serving) {
+                liveDriver.publish(channel, name, payload)
+            } else {
+                relay(channel, name, payload)
+            }
+        }
+        case "log": {
+            fmt.println("  [broadcast] " + channel + " " + name + " " + json.encode(payload))
+        }
+        default: {
+        }
+    }
+}
+
+// serve starts the WebSocket server on its own thread, beside the app's HTTP
+// server. foundation/app calls it for the serve command.
+fn serve(): void {
+    if (driver != "savy" && driver != "livething") {
+        return
+    }
+
+    serving = true
+    let port: int = config.integer("broadcasting.port", 8080)
+    let key: string = config.get("broadcasting.key")
+    let secret: string = config.get("broadcasting.secret")
+    let which: string = driver
+    spawn {
+        if (which == "savy") {
+            pusherServer.serve(key, secret, port)
+        } else {
+            liveDriver.serve(port)
+        }
+    }
+}
+
+// routes adds the endpoints the drivers need to the app: /broadcasting/auth,
+// which Echo asks before joining a private or presence channel, and
+// /broadcasting/events, which another process of the app, a queue worker,
+// sends its events to so the one holding the sockets can deliver them.
+fn routes(): void {
+    if (driver != "savy" && driver != "livething") {
+        return
+    }
+
+    route.post("/broadcasting/auth", authEndpoint)
+    route.post("/broadcasting/events", eventsEndpoint)
+}
+
+// authEndpoint answers Echo's POST /broadcasting/auth, socket_id and
+// channel_name in the form, with the signature the server checks.
+fn authEndpoint(req: http.HttpRequest): http.HttpResponse {
+    let socketId: string = request.input(req, "socket_id")
+    let channel: string = request.input(req, "channel_name")
+    let channelData: string = channels.authorize(req, channel)
+    if (channelData.isEmpty()) {
+        return response.forbidden()
+    }
+
+    let key: string = config.get("broadcasting.key")
+    let secret: string = config.get("broadcasting.secret")
+    if (channel.startsWith("presence-")) {
+        let auth: string = pusherServer.signature(socketId, channel, channelData, key, secret)
+        return response.ok({ auth: auth, channel_data: channelData })
+    }
+
+    return response.ok({ auth: pusherServer.signature(socketId, channel, "", key, secret) })
+}
+
+// eventsEndpoint takes an event another process of the app relayed, signed
+// with the app's secret, and delivers it.
+fn eventsEndpoint(req: http.HttpRequest): http.HttpResponse {
+    let secret: string = config.get("broadcasting.secret")
+    let given: string = ""
+    if (req.headers.has("x-savy-signature")) {
+        given = req.headers.get("x-savy-signature")
+    }
+
+    if (secret.isEmpty() || given != crypto.hmacSha256Hex(secret, req.body)) {
+        return response.forbidden()
+    }
+
+    let e: json.Value = json.decode(req.body)
+    let channel: string = e["channel"].asString()
+    let name: string = e["event"].asString()
+    let n: int = 0
+    if (driver == "livething") {
+        n = liveDriver.publish(channel, name, e["data"])
+    } else {
+        n = pusherServer.publish(channel, name, e["data"])
+    }
+
+    return response.ok({ delivered: n })
+}
+
+// relay sends an event to the process serving the sockets, from a process
+// that is not: a queue worker or a scheduled task.
+fn relay(channel: string, name: string, payload: json.Value): void throws Exception {
+    let body: string = "{\"channel\":" + strings.quoted(channel) + ",\"event\":" + strings.quoted(name) + ",\"data\":" + json.encode(payload) + "}"
+    let secret: string = config.get("broadcasting.secret")
+    let url: string = config.get("broadcasting.relay", "http://127.0.0.1:" + config.get("app.port", "8000")) + "/broadcasting/events"
+    let headers: string = "Content-Type: application/json\nX-Savy-Signature: " + crypto.hmacSha256Hex(secret, body)
+    let res: http.HttpResponse = http.post(url, body, headers)
+    if (res.statusCode != 200) {
+        throw Exception("Could not relay the broadcast to " + url + ": " + res.statusCode)
+    }
+}

@@ -1,0 +1,91 @@
+import "http"
+import "json"
+
+// The channels a browser may join only when the app says so, registered by
+// routes/channels.dx through broadcast.channel and broadcast.presence, and
+// asked by whichever driver serves the sockets.
+
+// private and presence authorizers: given the request that asked to join and
+// the values the channel's {placeholders} matched. A presence one answers the
+// member, { id, info }, or refuse().
+type Authorize = fn(http.HttpRequest, string[]): bool
+type Member = fn(http.HttpRequest, string[]): json.Value
+
+let privatePatterns: string[] = []
+let privateChecks: Authorize[] = []
+let presencePatterns: string[] = []
+let presenceChecks: Member[] = []
+
+fn addPrivate(pattern: string, check: Authorize): void {
+    privatePatterns.push(pattern)
+    privateChecks.push(check)
+}
+
+fn addPresence(pattern: string, member: Member): void {
+    presencePatterns.push(pattern)
+    presenceChecks.push(member)
+}
+
+// authorize says whether a request may join a channel: "" when it may not,
+// otherwise the channel_data a presence channel carries, or "{}".
+fn authorize(req: http.HttpRequest, channel: string): string {
+    if (channel.startsWith("private-")) {
+        let name: string = channel.substring(8, channel.len())
+        for (let i: int = 0; i < privatePatterns.len(); i++) {
+            let params: string[] = matched(privatePatterns[i], name)
+            if (params.len() > 0 || privatePatterns[i] == name) {
+                let check: Authorize = privateChecks[i]
+                if (check(req, params)) {
+                    return "{}"
+                }
+
+                return ""
+            }
+        }
+
+        return ""
+    }
+
+    if (channel.startsWith("presence-")) {
+        let name: string = channel.substring(9, channel.len())
+        for (let i: int = 0; i < presencePatterns.len(); i++) {
+            let params: string[] = matched(presencePatterns[i], name)
+            if (params.len() > 0 || presencePatterns[i] == name) {
+                let member: Member = presenceChecks[i]
+                let who: json.Value = member(req, params)
+                if (who.isNull()) {
+                    return ""
+                }
+
+                return "{\"user_id\":" + json.encode(who["id"]) + ",\"user_info\":" + json.encode(who["info"]) + "}"
+            }
+        }
+
+        return ""
+    }
+
+    return "{}"
+}
+
+// matched is the values a pattern's {placeholders} take in a channel name,
+// or none when it does not match.
+fn matched(pattern: string, name: string): string[] {
+    let none: string[] = []
+    let want: string[] = pattern.split(".")
+    let have: string[] = name.split(".")
+    if (want.len() != have.len()) {
+        return none
+    }
+
+    let params: string[] = []
+    for (let i: int = 0; i < want.len(); i++) {
+        if (want[i].startsWith("{") && want[i].endsWith("}")) {
+            params.push(have[i])
+        } else if (want[i] != have[i]) {
+            return none
+        }
+    }
+
+    return params
+}
+

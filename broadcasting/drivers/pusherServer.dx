@@ -1,0 +1,356 @@
+import "crypto"
+import "json"
+import "str"
+import "ws"
+import "@/support/strings"
+
+// A WebSocket server speaking the Pusher protocol, version 7, as Laravel
+// Reverb does, so a browser connects with the stock Laravel Echo and pusher-js:
+//
+//     new Echo({ broadcaster: "reverb", key: "<BROADCAST_KEY>", wsHost: "localhost", wsPort: 8080, forceTLS: false })
+//
+// A public channel is joined freely. A private- or presence- channel needs
+// the signature the app's /broadcasting/auth endpoint gave the browser: an
+// HMAC-SHA256 of the socket id and channel, under the app's secret. Events a
+// client sends on a private or presence channel, named client-*, go to the
+// other members, which is how Echo's whisper works.
+//
+// The state is a few maps under one lock: request threads publish while the
+// server's thread reads and writes them.
+
+let mu: mutex = mutex
+let appKey: string = ""
+let appSecret: string = ""
+let nextId: int = 0
+
+// socket id by fd, the channels each fd is in, the fds in each channel, and
+// a presence member's channel_data by channel and fd. A list is held as text,
+// one entry per line.
+let socketIds: map[string, string] = {}
+let channelsOf: map[string, string] = {}
+let membersOf: map[string, string] = {}
+let presence: map[string, string] = {}
+
+fn serve(key: string, secret: string, port: int): void {
+    mu.lock()
+    appKey = key
+    appSecret = secret
+    mu.unlock()
+    ws.handleConnect(opened)
+    ws.handleMessage(received)
+    ws.handleDisconnect(gone)
+    ws.listen(port)
+}
+
+// publish sends an event to everyone in a channel and says how many it
+// reached. The payload goes as the JSON text Pusher's data field carries.
+fn publish(channel: string, event: string, payload: json.Value): int {
+    let frame: string = "{\"event\":" + strings.quoted(event) + ",\"channel\":" + strings.quoted(channel) + ",\"data\":" + strings.quoted(json.encode(payload)) + "}"
+    return sendTo(channel, frame, -1)
+}
+
+// signature is what /broadcasting/auth answers for a private channel, or a
+// presence one with its channel_data.
+fn signature(socketId: string, channel: string, channelData: string, key: string, secret: string): string {
+    let message: string = socketId + ":" + channel
+    if (!channelData.isEmpty()) {
+        message = message + ":" + channelData
+    }
+
+    return key + ":" + crypto.hmacSha256Hex(secret, message)
+}
+
+// ---- The connection ----
+
+fn opened(sock: ws.Conn, path: string): void {
+    let route: string = path
+    let q: int = route.indexOf("?")
+    if (q >= 0) {
+        route = route.substring(0, q)
+    }
+
+    mu.lock()
+    let key: string = appKey
+    nextId++
+    let socketId: string = "" + nextId + "." + sock.fd
+    let fd: string = "" + sock.fd
+    if (route == "/app/" + key) {
+        socketIds.set(fd, socketId)
+    }
+
+    mu.unlock()
+    if (route != "/app/" + key) {
+        ws.send(sock, errorFrame(4001, "Application does not exist"))
+        ws.close(sock)
+        return
+    }
+
+    let data: string = "{\"socket_id\":" + strings.quoted(socketId) + ",\"activity_timeout\":30}"
+    ws.send(sock, "{\"event\":\"pusher:connection_established\",\"data\":" + strings.quoted(data) + "}")
+}
+
+fn received(sock: ws.Conn, msg: string): void {
+    let m: json.Value = json.decode(msg)
+    let event: string = m["event"].asString()
+    if (event == "pusher:ping") {
+        ws.send(sock, "{\"event\":\"pusher:pong\",\"data\":\"{}\"}")
+        return
+    }
+
+    if (event == "pusher:subscribe") {
+        subscribe(sock, m["data"])
+        return
+    }
+
+    if (event == "pusher:unsubscribe") {
+        leave(sock.fd, m["data"]["channel"].asString(), true)
+        return
+    }
+
+    // A client event goes to the channel's other members, on a channel that
+    // needed authorizing and that the sender is in.
+    let channel: string = m["channel"].asString()
+    if (event.startsWith("client-") && authorized(channel) && isMember(sock.fd, channel)) {
+        let frame: string = "{\"event\":" + strings.quoted(event) + ",\"channel\":" + strings.quoted(channel) + ",\"data\":" + json.encode(m["data"]) + "}"
+        sendTo(channel, frame, sock.fd)
+    }
+}
+
+fn gone(sock: ws.Conn): void {
+    let fd: string = "" + sock.fd
+    mu.lock()
+    let joined: string = ""
+    if (channelsOf.has(fd)) {
+        joined = channelsOf.get(fd)
+    }
+
+    mu.unlock()
+    foreach (lines(joined) as channel) {
+        leave(sock.fd, channel, false)
+    }
+
+    mu.lock()
+    socketIds.remove(fd)
+    channelsOf.remove(fd)
+    mu.unlock()
+}
+
+// ---- Channels ----
+
+fn subscribe(sock: ws.Conn, data: json.Value): void {
+    let channel: string = data["channel"].asString()
+    let fd: string = "" + sock.fd
+    mu.lock()
+    let socketId: string = ""
+    if (socketIds.has(fd)) {
+        socketId = socketIds.get(fd)
+    }
+
+    let key: string = appKey
+    let secret: string = appSecret
+    mu.unlock()
+
+    let channelData: string = ""
+    if (channel.startsWith("presence-")) {
+        channelData = data["channel_data"].asString()
+    }
+
+    if (authorized(channel) && data["auth"].asString() != signature(socketId, channel, channelData, key, secret)) {
+        ws.send(sock, errorFrame(4009, "Connection is unauthorized"))
+        return
+    }
+
+    let firstOfUser: bool = join(sock.fd, channel, channelData)
+    if (!channel.startsWith("presence-")) {
+        ws.send(sock, "{\"event\":\"pusher_internal:subscription_succeeded\",\"channel\":" + strings.quoted(channel) + ",\"data\":\"{}\"}")
+        return
+    }
+
+    ws.send(sock, "{\"event\":\"pusher_internal:subscription_succeeded\",\"channel\":" + strings.quoted(channel) + ",\"data\":" + strings.quoted(presenceData(channel)) + "}")
+    if (firstOfUser) {
+        sendTo(channel, "{\"event\":\"pusher_internal:member_added\",\"channel\":" + strings.quoted(channel) + ",\"data\":" + strings.quoted(channelData) + "}", sock.fd)
+    }
+}
+
+// join adds fd to a channel, and says whether it is the first connection of
+// its presence member there, whose arrival the others are told of.
+fn join(fd: int, channel: string, channelData: string): bool {
+    let key: string = "" + fd
+    let user: string = userOf(channelData)
+    mu.lock()
+    let members: string = textAt(membersOf, channel)
+    let already: bool = contains(members, key)
+    let first: bool = !user.isEmpty() && !hasUser(channel, user, key)
+    if (!already) {
+        membersOf.set(channel, add(members, key))
+        channelsOf.set(key, add(textAt(channelsOf, key), channel))
+    }
+
+    if (!channelData.isEmpty()) {
+        presence.set(channel + "\n" + key, channelData)
+    }
+
+    mu.unlock()
+    return first && !already
+}
+
+// leave takes fd out of a channel; the others in a presence channel are told
+// when its member's last connection there goes.
+fn leave(fd: int, channel: string, unlist: bool): void {
+    let key: string = "" + fd
+    mu.lock()
+    let members: string = textAt(membersOf, channel)
+    if (!contains(members, key)) {
+        mu.unlock()
+        return
+    }
+
+    let rest: string = remove(members, key)
+    if (rest.isEmpty()) {
+        membersOf.remove(channel)
+    } else {
+        membersOf.set(channel, rest)
+    }
+
+    if (unlist) {
+        channelsOf.set(key, remove(textAt(channelsOf, key), channel))
+    }
+
+    let channelData: string = textAt(presence, channel + "\n" + key)
+    presence.remove(channel + "\n" + key)
+    let user: string = userOf(channelData)
+    let lastOfUser: bool = !user.isEmpty() && !hasUser(channel, user, key)
+    mu.unlock()
+
+    if (lastOfUser) {
+        sendTo(channel, "{\"event\":\"pusher_internal:member_removed\",\"channel\":" + strings.quoted(channel) + ",\"data\":" + strings.quoted("{\"user_id\":" + strings.quoted(user) + "}") + "}", fd)
+    }
+}
+
+// presenceData is the members a presence channel's new subscriber is told
+// of: each user once, with the info its channel_data gave.
+fn presenceData(channel: string): string {
+    mu.lock()
+    let members: string = textAt(membersOf, channel)
+    let ids: string[] = []
+    let infos: string[] = []
+    foreach (lines(members) as key) {
+        let data: string = textAt(presence, channel + "\n" + key)
+        let user: string = userOf(data)
+        if (!user.isEmpty() && !ids.contains(user)) {
+            ids.push(user)
+            let parsed: json.Value = json.decode(data)
+            infos.push(json.encode(parsed["user_info"]))
+        }
+    }
+
+    mu.unlock()
+    let idList: string[] = []
+    let hash: string[] = []
+    for (let i: int = 0; i < ids.len(); i++) {
+        idList.push(strings.quoted(ids[i]))
+        hash.push(strings.quoted(ids[i]) + ":" + infos[i])
+    }
+
+    return "{\"presence\":{\"ids\":[" + strings.join(idList, ",") + "],\"hash\":{" + strings.join(hash, ",") + "},\"count\":" + ids.len() + "}}"
+}
+
+// sendTo writes a frame to every connection in a channel but one, -1 for
+// none, and says how many it reached.
+fn sendTo(channel: string, frame: string, except: int): int {
+    mu.lock()
+    let members: string = textAt(membersOf, channel)
+    mu.unlock()
+    let n: int = 0
+    foreach (lines(members) as key) {
+        let fd: int = str.toInt(key)
+        if (fd != except) {
+            ws.send(ws.Conn { fd: fd, isServer: 1, ssl: 0 }, frame)
+            n++
+        }
+    }
+
+    return n
+}
+
+fn isMember(fd: int, channel: string): bool {
+    mu.lock()
+    let found: bool = contains(textAt(membersOf, channel), "" + fd)
+    mu.unlock()
+    return found
+}
+
+// authorized says whether a channel needs the auth endpoint's signature.
+fn authorized(channel: string): bool {
+    return channel.startsWith("private-") || channel.startsWith("presence-")
+}
+
+// hasUser says whether a presence member has a connection in a channel other
+// than skip. The caller holds the lock.
+private fn hasUser(channel: string, user: string, skip: string): bool {
+    foreach (lines(textAt(membersOf, channel)) as key) {
+        if (key != skip && userOf(textAt(presence, channel + "\n" + key)) == user) {
+            return true
+        }
+    }
+
+    return false
+}
+
+private fn userOf(channelData: string): string {
+    if (channelData.isEmpty()) {
+        return ""
+    }
+
+    let parsed: json.Value = json.decode(channelData)
+    let id: json.Value = parsed["user_id"]
+    if (id.isNumber()) {
+        return "" + id.asLong()
+    }
+
+    return id.asString()
+}
+
+private fn errorFrame(code: int, message: string): string {
+    return "{\"event\":\"pusher:error\",\"data\":" + strings.quoted("{\"code\":" + code + ",\"message\":" + strings.quoted(message) + "}") + "}"
+}
+
+private fn textAt(m: map[string, string], key: string): string {
+    if (m.has(key)) {
+        return m.get(key)
+    }
+
+    return ""
+}
+
+private fn lines(text: string): string[] {
+    let out: string[] = []
+    if (text.isEmpty()) {
+        return out
+    }
+
+    return text.split("\n")
+}
+
+private fn contains(list: string, item: string): bool {
+    return lines(list).contains(item)
+}
+
+private fn add(list: string, item: string): string {
+    if (list.isEmpty()) {
+        return item
+    }
+
+    return list + "\n" + item
+}
+
+private fn remove(list: string, item: string): string {
+    let kept: string[] = []
+    foreach (lines(list) as entry) {
+        if (entry != item) {
+            kept.push(entry)
+        }
+    }
+
+    return strings.join(kept, "\n")
+}

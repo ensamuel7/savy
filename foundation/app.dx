@@ -8,6 +8,7 @@ import "@/database/connection"
 import "@/database/migrator"
 import "@/queue/queue"
 import "@/cache/cache"
+import "@/broadcasting/broadcast"
 import "@/scheduling/schedule"
 
 type Step = fn(): void
@@ -29,6 +30,7 @@ struct Application {
             case "serve": {
                 let port: int = config.integer("app.port", 8000)
                 fmt.println("  " + name + " serving on http://localhost:" + port)
+                broadcast.serve()
                 route.serve(port)
             }
             case "migrate": {
@@ -111,33 +113,40 @@ struct Builder {
     seeders: Step[]
     jobs: Step[]
     schedules: Step[]
+    channels: Step[]
 
     fn withConfig(files: Step[]): Builder {
-        return Builder { configs: files, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules }
+        return Builder { configs: files, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels }
     }
 
     fn withRouting(files: Step[]): Builder {
-        return Builder { configs: configs, routes: files, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules }
+        return Builder { configs: configs, routes: files, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels }
     }
 
     fn withMigrations(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: files, seeders: seeders, jobs: jobs, schedules: schedules }
+        return Builder { configs: configs, routes: routes, migrations: files, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels }
     }
 
     fn withSeeders(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: files, jobs: jobs, schedules: schedules }
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: files, jobs: jobs, schedules: schedules, channels: channels }
     }
 
     fn withJobs(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: files, schedules: schedules }
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: files, schedules: schedules, channels: channels }
     }
 
     fn withSchedule(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: files }
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: files, channels: channels }
     }
 
-    // create loads .env, then the config files, opens the database, the queue
-    // and the cache when they are configured, and registers the rest.
+    // withBroadcasting registers who may join which channels: routes/channels.dx.
+    fn withBroadcasting(files: Step[]): Builder {
+        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: files }
+    }
+
+    // create loads .env, then the config files, opens the database, the queue,
+    // the cache and broadcasting when they are configured, and registers the
+    // rest.
     fn create(): Application throws Exception {
         env.load(".env")
         foreach (configs as step) {
@@ -150,7 +159,13 @@ struct Builder {
 
         queue.connect()
         cache.connect()
+        broadcast.connect()
         foreach (routes as step) {
+            step()
+        }
+
+        broadcast.routes()
+        foreach (channels as step) {
             step()
         }
 
@@ -172,7 +187,7 @@ struct Builder {
 
 fn configure(): Builder {
     let none: Step[] = []
-    return Builder { configs: none, routes: none, migrations: none, seeders: none, jobs: none, schedules: none }
+    return Builder { configs: none, routes: none, migrations: none, seeders: none, jobs: none, schedules: none, channels: none }
 }
 
 // option reads --name=value from the arguments, or the fallback.
