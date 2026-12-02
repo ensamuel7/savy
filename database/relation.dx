@@ -1,5 +1,6 @@
 import "db"
 import "reflect"
+import "str"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 import "@/database/query"
@@ -63,15 +64,165 @@ struct One<C> {
     }
 }
 
-// hasMany loads the rows of the related query whose foreign key names one of
-// the parents, as Laravel's hasMany with eager loading. The model defines it:
+// The relationship functions a model's relations function calls, one line
+// each, as Laravel's relationship methods:
 //
-//     fn posts(users: User[]): relation.Many<Post> throws Exception {
-//         return relation.hasMany(users, Post.query(), "user_id")
+//     fn relations(r: builder.Relations<User>): void throws Exception {
+//         relation.hasMany(r, "posts", Post.query().latest())
+//         relation.belongsToMany(r, "roles", Role.query())
 //     }
 //
-// and a controller loads it for a list: User.posts(users).of(users[0].id).
-fn hasMany<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localKey: string = "id"): Many<C> throws Exception {
+// Each loads its relationship only when it is the one asked for, for all the
+// rows at once with one query, and puts each row's share in the model's field
+// of the same name. Keys left out follow Laravel's conventions, from the
+// model names: a user's posts by user_id, its roles through role_user.
+
+// hasMany: a user has many posts, found by their user_id.
+fn hasMany<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, foreignKey: string = "", localKey: string = "id"): void throws Exception {
+    if (!asked(r, name)) {
+        return
+    }
+
+    let fk: string = foreignKey
+    if (fk.isEmpty()) {
+        fk = modelKey(r.rows[0])
+    }
+
+    let many: Many<C> = manyOf(r.rows, related.constrained(r.constraint), fk, localKey)
+    let at: int = fieldOf(r.rows[0], name)
+    let keys: string[] = keysOf(r.rows, localKey)
+    for (let i: int = 0; i < r.rows.len(); i++) {
+        let row: P = r.rows[i]
+        reflect.set(row, at, many.of(str.toLong(keys[i])))
+        let rows: P[] = r.rows
+        rows[i] = row
+    }
+}
+
+// hasOne: a user has one profile, found by its user_id.
+fn hasOne<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, foreignKey: string = "", localKey: string = "id"): void throws Exception {
+    if (!asked(r, name)) {
+        return
+    }
+
+    let fk: string = foreignKey
+    if (fk.isEmpty()) {
+        fk = modelKey(r.rows[0])
+    }
+
+    let one: One<C> = oneOf(r.rows, related.constrained(r.constraint), fk, localKey)
+    let at: int = fieldOf(r.rows[0], name)
+    let keys: string[] = keysOf(r.rows, localKey)
+    for (let i: int = 0; i < r.rows.len(); i++) {
+        let row: P = r.rows[i]
+        reflect.set(row, at, one.of(str.toLong(keys[i])))
+        let rows: P[] = r.rows
+        rows[i] = row
+    }
+}
+
+// belongsTo: a post belongs to its author, by the post's foreign key, which is
+// the relationship's name and _id unless given: author_id.
+fn belongsTo<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, foreignKey: string = "", ownerKey: string = "id"): void throws Exception {
+    if (!asked(r, name)) {
+        return
+    }
+
+    let fk: string = foreignKey
+    if (fk.isEmpty()) {
+        fk = strings.snake(name) + "_id"
+    }
+
+    let one: One<C> = ownerOf(r.rows, related.constrained(r.constraint), fk, ownerKey)
+    let at: int = fieldOf(r.rows[0], name)
+    let keys: string[] = keysOf(r.rows, fk)
+    for (let i: int = 0; i < r.rows.len(); i++) {
+        let row: P = r.rows[i]
+        reflect.set(row, at, one.of(str.toLong(keys[i])))
+        let rows: P[] = r.rows
+        rows[i] = row
+    }
+}
+
+// belongsToMany: a user belongs to many roles, through a pivot table named
+// for both models in alphabetical order, role_user, with a key for each.
+fn belongsToMany<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, pivot: string = "", foreignPivotKey: string = "", relatedPivotKey: string = "", parentKey: string = "id", relatedKey: string = "id"): void throws Exception {
+    if (!asked(r, name)) {
+        return
+    }
+
+    let sample: C = related.sample
+    let parentName: string = modelName(r.rows[0])
+    let relatedName: string = modelName(sample)
+    let table: string = pivot
+    if (table.isEmpty()) {
+        let both: string[] = [parentName, relatedName]
+        both.sort("asc")
+        table = both[0] + "_" + both[1]
+    }
+
+    let ownKey: string = foreignPivotKey
+    if (ownKey.isEmpty()) {
+        ownKey = parentName + "_id"
+    }
+
+    let otherKey: string = relatedPivotKey
+    if (otherKey.isEmpty()) {
+        otherKey = relatedName + "_id"
+    }
+
+    let many: Many<C> = throughPivot(r.rows, related.constrained(r.constraint), table, ownKey, otherKey, parentKey, relatedKey)
+    let at: int = fieldOf(r.rows[0], name)
+    let keys: string[] = keysOf(r.rows, parentKey)
+    for (let i: int = 0; i < r.rows.len(); i++) {
+        let row: P = r.rows[i]
+        reflect.set(row, at, many.of(str.toLong(keys[i])))
+        let rows: P[] = r.rows
+        rows[i] = row
+    }
+}
+
+// asked says whether this is the relationship the request is for, and marks
+// it found.
+fn asked<P>(r: query.Relations<P>, name: string): bool {
+    if (r.name != name || r.rows.len() == 0) {
+        return r.name == name
+    }
+
+    let found: bool[] = r.found
+    found[0] = true
+    return true
+}
+
+// fieldOf is the model's field a relationship fills: the one of its name.
+fn fieldOf<P>(sample: P, name: string): int throws Exception {
+    let at: int = reflect.indexOf(sample, name)
+    if (at < 0) {
+        throw Exception("The " + modelName(sample) + " model has no field " + name + " for its " + name + " relationship: add " + name + " with db:\"-\"")
+    }
+
+    return at
+}
+
+// modelName is a model's name in snake_case, as keys and pivots use it.
+fn modelName<P>(sample: P): string {
+    let name: string = reflect.typeName(sample)
+    let dot: int = name.indexOf(".")
+    if (dot >= 0) {
+        name = name.substring(dot + 1, name.len())
+    }
+
+    return strings.snake(name)
+}
+
+// modelKey is the foreign key that names a model: user_id.
+fn modelKey<P>(sample: P): string {
+    return modelName(sample) + "_id"
+}
+
+// manyOf loads, for every parent at once, the related rows whose foreign key
+// names one: one query, grouped by a counting sort.
+fn manyOf<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localKey: string): Many<C> throws Exception {
     let keys: string[] = keysOf(parents, localKey)
     let rows: C[] = []
     if (keys.len() > 0) {
@@ -81,9 +232,8 @@ fn hasMany<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, loca
     return grouped(rows, keysOf(rows, foreignKey))
 }
 
-// hasOne is hasMany for a relation with one row per parent; the first row the
-// related query gives for a parent wins.
-fn hasOne<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localKey: string = "id"): One<C> throws Exception {
+// oneOf is manyOf with one row a parent; the first the query gives wins.
+fn oneOf<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localKey: string): One<C> throws Exception {
     let keys: string[] = keysOf(parents, localKey)
     let rows: C[] = []
     if (keys.len() > 0) {
@@ -93,13 +243,8 @@ fn hasOne<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, local
     return indexed(rows, keysOf(rows, foreignKey))
 }
 
-// belongsTo loads the row each child's foreign key names, as Laravel's
-// belongsTo: a post's author.
-//
-//     fn author(posts: Post[]): relation.One<User> throws Exception {
-//         return relation.belongsTo(posts, User.query(), "user_id")
-//     }
-fn belongsTo<P, C>(children: P[], related: query.Query<C>, foreignKey: string, ownerKey: string = "id"): One<C> throws Exception {
+// ownerOf loads the row each child's foreign key names.
+fn ownerOf<P, C>(children: P[], related: query.Query<C>, foreignKey: string, ownerKey: string): One<C> throws Exception {
     let keys: string[] = distinct(keysOf(children, foreignKey))
     let rows: C[] = []
     if (keys.len() > 0) {
@@ -109,13 +254,8 @@ fn belongsTo<P, C>(children: P[], related: query.Query<C>, foreignKey: string, o
     return indexed(rows, keysOf(rows, ownerKey))
 }
 
-// belongsToMany loads the related rows a pivot table links to the parents, as
-// Laravel's belongsToMany: a user's roles through role_user.
-//
-//     fn roles(users: User[]): relation.Many<Role> throws Exception {
-//         return relation.belongsToMany(users, Role.query(), "role_user", "user_id", "role_id")
-//     }
-fn belongsToMany<P, C>(parents: P[], related: query.Query<C>, pivot: string, foreignPivotKey: string, relatedPivotKey: string, parentKey: string = "id", relatedKey: string = "id"): Many<C> throws Exception {
+// throughPivot loads the related rows a pivot table links to the parents.
+fn throughPivot<P, C>(parents: P[], related: query.Query<C>, pivot: string, foreignPivotKey: string, relatedPivotKey: string, parentKey: string, relatedKey: string): Many<C> throws Exception {
     let keys: string[] = keysOf(parents, parentKey)
     let empty: int[] = []
     let none: C[] = []
@@ -166,11 +306,6 @@ fn belongsToMany<P, C>(parents: P[], related: query.Query<C>, pivot: string, for
     return groupedBy(rows, memberOwners, memberRows)
 }
 
-// undefined is the exception for a relationship a model does not define, as
-// Laravel words it: throw relation.undefined(name, "User").
-fn undefined(name: string, model: string): Exception {
-    return Exception("Call to undefined relationship [" + name + "] on model [" + model + "]")
-}
 
 // keysOf reads one column of every row as text, from the field the column
 // maps to: its db tag, or the field whose snake_case is the column.

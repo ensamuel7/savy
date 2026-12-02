@@ -201,7 +201,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.55 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+  <p>Savy needs dex 0.9.56 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
 cd myapp
 cp .env.example .env
@@ -618,7 +618,7 @@ struct User {
 }
 
 fn query(): builder.Query&lt;User&gt; {
-    return DB.table("users", User {}).relations(load)
+    return DB.table("users", User {}).relations(relations)
 }
 
 fn find(id: long): User? throws Exception {
@@ -630,71 +630,72 @@ fn find(id: long): User? throws Exception {
 
 <section id="relationships">
   <h2>Relationships</h2>
-  <p>A relationship is a field on the model, tagged <code>db:"-"</code>, and a case in the model's <code>load</code> function, which loads it by name into a list of rows. <code>query()</code> hands that function to the builder, so <code>with()</code> can name it. Two models may import each other, so <code>User</code> can name its posts while <code>Post</code> names its author.</p>
+  <p>Define a model's relationships in its <code>relations</code> function, one line each, as Laravel's relationship methods. Give each a field of the same name, tagged <code>db:"-"</code>, for Savy to fill.</p>
 <pre><code>// app/models/user.dx
 import "savy/database/relation"
 import "@/app/models/post" as "Post"
 import "@/app/models/role" as "Role"
 
-fn load(users: User[], name: string, c: builder.Constraint = builder.constraint()): void throws Exception {
-    switch (name) {
-        case "posts": {
-            // A user has many posts, newest first.
-            let posts = relation.hasMany(users, Post.query().latest().constrained(c), "user_id")
-            for (let i: int = 0; i &lt; users.len(); i++) {
-                users[i].posts = posts.of(users[i].id)
-            }
-        }
-        case "roles": {
-            // A user belongs to many roles, through role_user.
-            let roles = relation.belongsToMany(users, Role.query().constrained(c), "role_user", "user_id", "role_id")
-            for (let i: int = 0; i &lt; users.len(); i++) {
-                users[i].roles = roles.of(users[i].id)
-            }
-        }
-        default: {
-            throw relation.undefined(name, "User")
-        }
-    }
+struct User {
+    id: long
+    name: string
+    posts: Post[] `db:"-"`
+    roles: Role[] `db:"-"`
+}
+
+fn query(): builder.Query&lt;User&gt; {
+    return DB.table("users", User {}).relations(relations)
+}
+
+fn relations(r: builder.Relations&lt;User&gt;): void throws Exception {
+    relation.hasMany(r, "posts", Post.query().latest())
+    relation.belongsToMany(r, "roles", Role.query())
 }</code></pre>
-  <p>A controller names the relationships it wants with <code>with()</code>. Each costs one more query, however many rows there are, so a page of users with their posts and roles is three queries:</p>
+<pre><code>// app/models/post.dx
+struct Post {
+    id: long
+    userId: long
+    title: string
+    author: User? `db:"-"`
+}
+
+fn relations(r: builder.Relations&lt;Post&gt;): void throws Exception {
+    relation.belongsTo(r, "author", User.query(), "user_id")
+}</code></pre>
+  <p>Two models may import each other, so <code>User</code> can name its posts while <code>Post</code> names its author.</p>
+  <h3>Relationship types</h3>
+  <table>
+    <tr><th>Call</th><th>For</th><th>Keys it assumes</th></tr>
+    <tr><td><code>relation.hasMany(r, "posts", Post.query())</code></td><td>A user's posts</td><td>posts.<code>user_id</code></td></tr>
+    <tr><td><code>relation.hasOne(r, "profile", Profile.query())</code></td><td>A user's profile</td><td>profiles.<code>user_id</code></td></tr>
+    <tr><td><code>relation.belongsTo(r, "author", User.query())</code></td><td>A post's author</td><td>posts.<code>author_id</code></td></tr>
+    <tr><td><code>relation.belongsToMany(r, "roles", Role.query())</code></td><td>A user's roles</td><td>pivot <code>role_user</code>, with <code>user_id</code> and <code>role_id</code></td></tr>
+  </table>
+  <p>The keys follow Laravel's conventions, worked out from the model names. Pass them when yours differ: <code>relation.belongsTo(r, "author", User.query(), "user_id")</code>, or <code>relation.belongsToMany(r, "roles", Role.query(), "user_roles", "member_id", "role_id")</code>. The related query can be narrowed and ordered, as <code>Post.query().latest()</code> is above, and each row's share keeps that order.</p>
+  <h3>Eager loading</h3>
+  <p>Name the relationships to load with <code>with()</code>. Each one costs one more query, however many rows there are, so users with their posts and roles is three queries:</p>
 <pre><code>let users: User[] = User.query().with(["posts", "roles"]).orderBy("name").get()
 users[0].posts</code></pre>
+  <p>For rows you already have, <code>load</code> does the same, as Laravel's <code>$users-&gt;load("posts")</code>:</p>
+<pre><code>User.query().load(users, ["posts", "roles"])</code></pre>
+  <p>A relationship is only ever loaded for a list at once, so there is no N+1 to fall into: one not asked for is empty, never a query per row. One the model does not define throws <code>Call to undefined relationship [comments] on model [User]</code>.</p>
   <h3>Nested relationships</h3>
-  <p>A dotted name loads through a relationship, as Laravel's <code>with("posts.author")</code>: the users' posts, then those posts' authors, each level by its own model's <code>load</code>, one query a level however many rows there are.</p>
+  <p>A dotted name loads through a relationship, as Laravel's <code>with("posts.author")</code>: the users' posts, then those posts' authors, each by its own model, one query a level.</p>
 <pre><code>let users: User[] = User.query().with(["posts.author", "roles"]).get()
 users[0].posts[0].author          // a User?
 
-let posts: Post[] = Post.query().with(["author.posts"]).get()   // as deep as it goes</code></pre>
-  <p>Names that share a start load it once: <code>["posts", "posts.author"]</code> is one query for the posts and one for their authors. A constraint can carry its own <code>with</code>, for the related rows of a narrowed relationship:</p>
-<pre><code>User.query().withConstraint("posts", query.constraint().orderBy("title").with(["author"]))</code></pre>
-  <p>Nesting needs nothing of the model: its <code>load</code> already applies the constraint with <code>constrained(c)</code>, and the constraint carries the rest of the path. A model's <code>load</code> called directly, <code>User.load(users, "posts")</code>, takes one relationship at a time; reach further with <code>with()</code>.</p>
-  <h3>Constraining a relationship</h3>
-  <p><code>withConstraint</code> loads a relationship narrowed for this query, as Laravel's <code>with(["posts" =&gt; fn ($q) =&gt; ...])</code>. A constraint takes <code>select</code>, <code>where</code>, <code>orderBy</code>, <code>latest</code> and <code>oldest</code>; its order replaces the one the model gives the relationship, and its conditions are added to the model's.</p>
+let posts: Post[] = Post.query().with(["author.posts"]).get()   // as deep as you like</code></pre>
+  <p>Names that share a start load it once: <code>["posts", "posts.author"]</code> is one query for the posts and one for their authors.</p>
+  <h3>Constraining eager loads</h3>
+  <p><code>withConstraint</code> narrows a relationship for one query, as Laravel's <code>with(["posts" =&gt; fn ($q) =&gt; ...])</code>. A constraint takes <code>select</code>, <code>where</code>, <code>orderBy</code>, <code>latest</code>, <code>oldest</code> and <code>with</code>. Its order replaces the one the model gives; its conditions are added.</p>
 <pre><code>import "savy/database/query"
 
 let users: User[] = User.query()
     .select(["name", "email"])
     .with(["roles"])
-    .withConstraint("posts", query.constraint().select(["title"]).orderBy("title"))
+    .withConstraint("posts", query.constraint().select(["title"]).orderBy("title").with(["author"]))
     .get()</code></pre>
-  <p>The keys a relationship is matched by are read whatever is selected: the users' <code>id</code> and the posts' <code>user_id</code> above. The model's <code>load</code> takes the constraint as its third parameter and applies it to each related query with <code>constrained(c)</code>:</p>
-<pre><code>fn load(users: User[], name: string, c: builder.Constraint = builder.constraint()): void throws Exception {
-    switch (name) {
-        case "posts": {
-            let posts = relation.hasMany(users, Post.query().latest().constrained(c), "user_id")
-            ...</code></pre>
-  <p>Users already read take one with the model's <code>load</code>, as Laravel's <code>$users-&gt;load("posts")</code>. The array is shared, so the posts land in <code>users</code> itself:</p>
-<pre><code>User.load(users, "posts")</code></pre>
-  <p>A relationship is only ever loaded this way, for a list at once, so there is no N+1 to fall into: one not asked for is empty, never a query per row. One the model does not define throws <code>Call to undefined relationship [comments] on model [User]</code>.</p>
-  <table>
-    <tr><th>Function</th><th>What it loads</th><th><code>of(key)</code> gives</th></tr>
-    <tr><td><code>hasMany(parents, related, foreignKey)</code></td><td>A user's posts</td><td><code>Post[]</code></td></tr>
-    <tr><td><code>hasOne(parents, related, foreignKey)</code></td><td>A user's profile</td><td><code>Profile?</code></td></tr>
-    <tr><td><code>belongsTo(children, related, foreignKey)</code></td><td>A post's author</td><td><code>User?</code></td></tr>
-    <tr><td><code>belongsToMany(parents, related, pivot, foreignPivotKey, relatedPivotKey)</code></td><td>A user's roles, through <code>role_user</code></td><td><code>Role[]</code></td></tr>
-  </table>
-  <p>Each takes the local or owner key last, <code>"id"</code> when left out. The related query is any query, so it can be narrowed and ordered: <code>Post.query().where("published", "=", "1").latest()</code>, and each group keeps that order.</p>
+  <p>The keys a relationship is matched by are always read, whatever is selected: here the users' <code>id</code> and the posts' <code>user_id</code>.</p>
   <div class="note cost"><strong>What it costs.</strong> One query per relationship, whose <code>IN</code> list holds each parent's key once. The rows are grouped in two passes, a counting sort: no sorting, no map of arrays, and one array of positions for the whole result. A <code>belongsToMany</code> adds the pivot query and holds a row shared by two parents once.</div>
 </section>
 

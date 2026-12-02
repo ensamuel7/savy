@@ -6,6 +6,10 @@ struct Post {
     title: string
 }
 
+struct BlogPost {
+    id: long
+}
+
 fn main(): void {
     let posts: Post[] = [
         Post { id: 1, userId: 2, title: "a" },
@@ -27,4 +31,10 @@ fn main(): void {
     assert(byId.of(4) == null)
 
     assert(relation.distinct(["1", "2", "1"]).len() == 2)
+
+    // Laravel's naming, from the model's name.
+    assert(relation.modelName(posts[0]) == "post")
+    assert(relation.modelKey(posts[0]) == "post_id")
+    let bp: BlogPost = BlogPost { id: 1 }
+    assert(relation.modelName(bp) == "blog_post")
 }
