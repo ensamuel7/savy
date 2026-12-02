@@ -1,0 +1,11 @@
+import "http"
+import "github.com/ensamuel7/laravel-dex/route"
+import "github.com/ensamuel7/laravel-dex/response"
+
+fn check(req: http.HttpRequest, next: route.Handler): http.HttpResponse {
+    if (req.headers.get("authorization") != "Bearer secret") {
+        return response.unauthorized()
+    }
+
+    return next(req)
+}

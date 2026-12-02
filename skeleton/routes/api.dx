@@ -1,0 +1,12 @@
+import "github.com/ensamuel7/laravel-dex/route"
+import "@/app/controllers/userController"
+import "@/app/middleware/auth"
+
+fn register(): void {
+    let users: userController.UserController = userController.UserController {}
+
+    route.group("/api", [auth.check], fn(): void {
+        route.get("/users", users.index)
+        route.get("/users/:id", users.show)
+    })
+}

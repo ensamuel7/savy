@@ -1,0 +1,7 @@
+import "github.com/ensamuel7/laravel-dex/route"
+import "@/routes/api"
+
+fn main(): void {
+    api.register()
+    route.serve(8000)
+}

@@ -1,0 +1,38 @@
+import "http"
+import "json"
+
+fn ok(body: json.Value): http.HttpResponse {
+    return send(200, body)
+}
+
+fn created(body: json.Value): http.HttpResponse {
+    return send(201, body)
+}
+
+fn noContent(): http.HttpResponse {
+    return http.response(204, "", "application/json")
+}
+
+fn badRequest(message: string): http.HttpResponse {
+    return send(400, { error: message })
+}
+
+fn unauthorized(): http.HttpResponse {
+    return send(401, { error: "unauthenticated" })
+}
+
+fn forbidden(): http.HttpResponse {
+    return send(403, { error: "forbidden" })
+}
+
+fn notFound(): http.HttpResponse {
+    return send(404, { error: "not found" })
+}
+
+fn redirect(to: string): http.HttpResponse {
+    return http.responseWith(302, "", "text/plain", http.header("", "Location", to))
+}
+
+fn send(status: int, body: json.Value): http.HttpResponse {
+    return http.response(status, json.encode(body), "application/json")
+}

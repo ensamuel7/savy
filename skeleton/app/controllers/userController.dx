@@ -1,0 +1,12 @@
+import "http"
+import "github.com/ensamuel7/laravel-dex/response"
+
+struct UserController {
+    fn index(req: http.HttpRequest): http.HttpResponse {
+        return response.ok([{ id: 1, name: "Ada" }, { id: 2, name: "Grace" }])
+    }
+
+    fn show(req: http.HttpRequest): http.HttpResponse {
+        return response.ok({ id: req.params.get("id") })
+    }
+}

@@ -1,0 +1,80 @@
+import "http"
+
+type Handler = fn(http.HttpRequest): http.HttpResponse
+type Middleware = fn(http.HttpRequest, Handler): http.HttpResponse
+
+struct Route {
+    method: string
+    path: string
+    handler: Handler
+}
+
+struct Group {
+    prefix: string
+    middleware: Middleware[]
+}
+
+let routes: Route[] = []
+let groups: Group[] = []
+
+fn get(path: string, handler: Handler): void {
+    add("GET", path, handler)
+}
+
+fn post(path: string, handler: Handler): void {
+    add("POST", path, handler)
+}
+
+fn put(path: string, handler: Handler): void {
+    add("PUT", path, handler)
+}
+
+fn patch(path: string, handler: Handler): void {
+    add("PATCH", path, handler)
+}
+
+fn delete(path: string, handler: Handler): void {
+    add("DELETE", path, handler)
+}
+
+fn group(prefix: string, middleware: Middleware[], body: fn(): void): void {
+    groups.push(Group { prefix: prefix, middleware: middleware })
+    body()
+    groups.remove(groups.len() - 1)
+}
+
+fn add(method: string, path: string, handler: Handler): void {
+    let full: string = path
+    let wrapped: Handler = handler
+
+    for (let i: int = groups.len() - 1; i >= 0; i--) {
+        full = groups[i].prefix + full
+        wrapped = through(groups[i].middleware, wrapped)
+    }
+
+    routes.push(Route { method: method, path: full, handler: wrapped })
+}
+
+fn through(middleware: Middleware[], next: Handler): Handler {
+    let handler: Handler = next
+
+    for (let i: int = middleware.len() - 1; i >= 0; i--) {
+        handler = wrap(middleware[i], handler)
+    }
+
+    return handler
+}
+
+fn wrap(mw: Middleware, next: Handler): Handler {
+    return fn(req: http.HttpRequest): http.HttpResponse {
+        return mw(req, next)
+    }
+}
+
+fn serve(port: int): void {
+    foreach (routes as r) {
+        http.route(r.method, r.path, r.handler)
+    }
+
+    http.listen(port)
+}
