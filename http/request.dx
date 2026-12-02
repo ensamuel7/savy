@@ -1,0 +1,179 @@
+import "http"
+import "json"
+import "num"
+import "@/support/strings"
+
+// all is the request's input as one object: its JSON body, or its form body,
+// with the query string's values for keys the body does not have.
+fn all(req: http.HttpRequest): json.Value {
+    let out = StringBuilder()
+    out.append("{")
+    let first: bool = true
+    let seen: string[] = []
+
+    let body: json.Value = parsedBody(req)
+    if (body.isObject()) {
+        foreach (body.keys() as k) {
+            if (!first) {
+                out.append(",")
+            }
+
+            out.append(strings.quoted(k) + ":" + json.encode(body[k]))
+            seen.push(k)
+            first = false
+        }
+    }
+
+    let pairs: string[] = pairsOf(req.query)
+    for (let i: int = 0; i + 1 < pairs.len(); i += 2) {
+        if (seen.contains(pairs[i])) {
+            continue
+        }
+
+        if (!first) {
+            out.append(",")
+        }
+
+        out.append(strings.quoted(pairs[i]) + ":" + strings.quoted(pairs[i + 1]))
+        seen.push(pairs[i])
+        first = false
+    }
+
+    out.append("}")
+    return json.decode(out.toString())
+}
+
+// input is one value of the request's input as a string, or the fallback.
+fn input(req: http.HttpRequest, key: string, fallback: string = ""): string {
+    let v: json.Value = all(req)[key]
+    if (v.isNull()) {
+        return fallback
+    }
+
+    return v.asString()
+}
+
+// query is one value of the query string, or the fallback.
+fn query(req: http.HttpRequest, key: string, fallback: string = ""): string {
+    let pairs: string[] = pairsOf(req.query)
+    for (let i: int = 0; i + 1 < pairs.len(); i += 2) {
+        if (pairs[i] == key) {
+            return pairs[i + 1]
+        }
+    }
+
+    return fallback
+}
+
+fn has(req: http.HttpRequest, key: string): bool {
+    // Through a local: has called on a call's result would resolve to this
+    // module's own has.
+    let input: json.Value = all(req)
+    return input.has(key)
+}
+
+// bearerToken is the token an Authorization: Bearer header carries, or "".
+fn bearerToken(req: http.HttpRequest): string {
+    let header: string = req.headers.get("authorization")
+    if (!header.startsWith("Bearer ")) {
+        return ""
+    }
+
+    return header.substring(7, header.len()).trim()
+}
+
+fn isJson(req: http.HttpRequest): bool {
+    return req.headers.get("content-type").contains("json")
+}
+
+// parsedBody reads a form body into an object; anything else is read as JSON.
+fn parsedBody(req: http.HttpRequest): json.Value {
+    if (req.body.isEmpty()) {
+        return json.decode("{}")
+    }
+
+    if (req.headers.get("content-type").contains("x-www-form-urlencoded")) {
+        let out = StringBuilder()
+        out.append("{")
+        let pairs: string[] = pairsOf(req.body)
+        for (let i: int = 0; i + 1 < pairs.len(); i += 2) {
+            if (i > 0) {
+                out.append(",")
+            }
+
+            out.append(strings.quoted(pairs[i]) + ":" + strings.quoted(pairs[i + 1]))
+        }
+
+        out.append("}")
+        return json.decode(out.toString())
+    }
+
+    return json.decode(req.body)
+}
+
+// pairsOf splits a=1&b=2 into its decoded keys and values, flat:
+// key, value, key, value.
+private fn pairsOf(text: string): string[] {
+    let out: string[] = []
+    if (text.isEmpty()) {
+        return out
+    }
+
+    foreach (text.split("&") as part) {
+        if (part.isEmpty()) {
+            continue
+        }
+
+        let eq: int = part.indexOf("=")
+        if (eq < 0) {
+            out.push(decode(part))
+            out.push("")
+        } else {
+            out.push(decode(part.substring(0, eq)))
+            out.push(decode(part.substring(eq + 1, part.len())))
+        }
+    }
+
+    return out
+}
+
+// decode undoes form encoding: + is a space and %XX a byte.
+private fn decode(s: string): string {
+    if (!s.contains("%") && !s.contains("+")) {
+        return s
+    }
+
+    let out = StringBuilder()
+    let i: int = 0
+    while (i < s.len()) {
+        let c: char = s.charAt(i)
+        if (c == '+') {
+            out.append(' ')
+            i++
+        } else if (c == '%' && i + 2 < s.len() && hex(s.charAt(i + 1)) >= 0 && hex(s.charAt(i + 2)) >= 0) {
+            out.append(num.toChar(hex(s.charAt(i + 1)) * 16 + hex(s.charAt(i + 2))))
+            i += 3
+        } else {
+            out.append(c)
+            i++
+        }
+    }
+
+    return out.toString()
+}
+
+private fn hex(c: char): int {
+    if (c >= '0' && c <= '9') {
+        return num.toInt(c) - num.toInt('0')
+    }
+
+    if (c >= 'a' && c <= 'f') {
+        return num.toInt(c) - num.toInt('a') + 10
+    }
+
+    if (c >= 'A' && c <= 'F') {
+        return num.toInt(c) - num.toInt('A') + 10
+    }
+
+    return -1
+}

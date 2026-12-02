@@ -1,0 +1,259 @@
+import "db"
+import "reflect"
+import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/database/connection"
+import "@/database/query"
+import "@/support/strings"
+
+// Related rows grouped by the key of the row they belong to: a user's posts,
+// or a post's tags. It is loaded for many parents with one query, so a list
+// of users and their posts costs two queries, never one per user.
+//
+// items holds the rows; order lists their positions grouped by key, so a
+// group is a run of order, found through starts and counts.
+struct Many<C> {
+    items: C[]
+    order: int[]
+    starts: map[string, int]
+    counts: map[string, int]
+
+    // of is the rows that belong to the parent with this key, in the order
+    // the related query gave them.
+    fn of(key: long): C[] {
+        let out: C[] = []
+        let k: string = "${key}"
+        if (!starts.has(k)) {
+            return out
+        }
+
+        let from: int = starts.get(k)
+        let n: int = counts.get(k)
+        for (let i: int = from; i < from + n; i++) {
+            out.push(items[order[i]])
+        }
+
+        return out
+    }
+
+    fn count(key: long): int {
+        return counts.get("${key}")
+    }
+
+    fn all(): C[] {
+        return items
+    }
+}
+
+// The one related row each key has: a post's author, or a user's profile.
+struct One<C> {
+    items: C[]
+    index: map[string, int]
+
+    fn of(key: long): C? {
+        let k: string = "${key}"
+        if (!index.has(k)) {
+            return null
+        }
+
+        return items[index.get(k)]
+    }
+
+    fn all(): C[] {
+        return items
+    }
+}
+
+// hasMany loads the rows of the related query whose foreign key names one of
+// the parents, as Laravel's hasMany with eager loading:
+//
+//     let users: User[] = user.query().get()
+//     let posts = relation.hasMany(users, post.query(), "user_id")
+//     posts.of(users[0].id)
+fn hasMany<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localKey: string = "id"): Many<C> throws Exception {
+    let keys: string[] = keysOf(parents, localKey)
+    let rows: C[] = []
+    if (keys.len() > 0) {
+        rows = related.whereIn(foreignKey, keys).get()
+    }
+
+    return grouped(rows, keysOf(rows, foreignKey))
+}
+
+// hasOne is hasMany for a relation with one row per parent; the first row the
+// related query gives for a parent wins.
+fn hasOne<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localKey: string = "id"): One<C> throws Exception {
+    let keys: string[] = keysOf(parents, localKey)
+    let rows: C[] = []
+    if (keys.len() > 0) {
+        rows = related.whereIn(foreignKey, keys).get()
+    }
+
+    return indexed(rows, keysOf(rows, foreignKey))
+}
+
+// belongsTo loads the row each child's foreign key names, as Laravel's
+// belongsTo: a post's author.
+//
+//     let authors = relation.belongsTo(posts, user.query(), "user_id")
+//     authors.of(posts[0].userId)
+fn belongsTo<P, C>(children: P[], related: query.Query<C>, foreignKey: string, ownerKey: string = "id"): One<C> throws Exception {
+    let keys: string[] = distinct(keysOf(children, foreignKey))
+    let rows: C[] = []
+    if (keys.len() > 0) {
+        rows = related.whereIn(ownerKey, keys).get()
+    }
+
+    return indexed(rows, keysOf(rows, ownerKey))
+}
+
+// belongsToMany loads the related rows a pivot table links to the parents, as
+// Laravel's belongsToMany: a user's roles through role_user.
+//
+//     let roles = relation.belongsToMany(users, role.query(), "role_user", "user_id", "role_id")
+//     roles.of(users[0].id)
+fn belongsToMany<P, C>(parents: P[], related: query.Query<C>, pivot: string, foreignPivotKey: string, relatedPivotKey: string, parentKey: string = "id", relatedKey: string = "id"): Many<C> throws Exception {
+    let keys: string[] = keysOf(parents, parentKey)
+    let empty: int[] = []
+    let none: C[] = []
+    if (keys.len() == 0) {
+        return grouped(none, keys)
+    }
+
+    let ins: dexqu.Expr[] = []
+    foreach (keys as k) {
+        ins.push(dexqu.text(k))
+    }
+
+    let st: int = connection.prepare(dexqu.from(pivot).columns([foreignPivotKey, relatedPivotKey]).where(dexqu.col(foreignPivotKey).in(ins)).build(connection.grammar()))
+    let owners: string[] = []
+    let targets: string[] = []
+    while (db.next(st)) {
+        let owner: string = db.col(st, 0)
+        let target: string = db.col(st, 1)
+        owners.push(owner)
+        targets.push(target)
+    }
+
+    db.finalize(st)
+
+    let rows: C[] = []
+    let ids: string[] = distinct(targets)
+    if (ids.len() > 0) {
+        rows = related.whereIn(relatedKey, ids).get()
+    }
+
+    // Each pivot row is one membership; a related row shared by two parents
+    // is held once and listed in both groups.
+    let at: map[string, int] = {}
+    let rowKeys: string[] = keysOf(rows, relatedKey)
+    for (let i: int = 0; i < rowKeys.len(); i++) {
+        at.set(rowKeys[i], i)
+    }
+
+    let memberOwners: string[] = []
+    let memberRows: int[] = empty
+    for (let i: int = 0; i < owners.len(); i++) {
+        if (at.has(targets[i])) {
+            memberOwners.push(owners[i])
+            memberRows.push(at.get(targets[i]))
+        }
+    }
+
+    return groupedBy(rows, memberOwners, memberRows)
+}
+
+// keysOf reads one column of every row as text, from the field the column
+// maps to: its db tag, or the field whose snake_case is the column.
+fn keysOf<T>(rows: T[], column: string): string[] {
+    let out: string[] = []
+    if (rows.len() == 0) {
+        return out
+    }
+
+    let at: int = fieldFor(rows[0], column)
+    if (at < 0) {
+        return out
+    }
+
+    foreach (rows as row) {
+        out.push(reflect.toString(row, at))
+    }
+
+    return out
+}
+
+fn fieldFor<T>(sample: T, column: string): int {
+    for (let i: int = 0; i < reflect.fieldCount(sample); i++) {
+        let tagged: string = reflect.fieldTag(sample, i, "db")
+        if (tagged == column || tagged.isEmpty() && strings.snake(reflect.fieldName(sample, i)) == column) {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// grouped groups rows by their keys in two passes, a counting sort: count
+// each key's rows, then place each row at its key's next slot. Linear, and
+// within a group the rows keep the related query's order.
+fn grouped<C>(rows: C[], keys: string[]): Many<C> {
+    let positions: int[] = []
+    for (let i: int = 0; i < rows.len(); i++) {
+        positions.push(i)
+    }
+
+    return groupedBy(rows, keys, positions)
+}
+
+fn groupedBy<C>(rows: C[], keys: string[], positions: int[]): Many<C> {
+    let starts: map[string, int] = {}
+    let counts: map[string, int] = {}
+    foreach (keys as k) {
+        counts.set(k, counts.get(k) + 1)
+    }
+
+    let next: map[string, int] = {}
+    let total: int = 0
+    foreach (counts.keys() as k) {
+        starts.set(k, total)
+        next.set(k, total)
+        total += counts.get(k)
+    }
+
+    let order: int[] = []
+    for (let i: int = 0; i < total; i++) {
+        order.push(0)
+    }
+
+    for (let i: int = 0; i < keys.len(); i++) {
+        let slot: int = next.get(keys[i])
+        order[slot] = positions[i]
+        next.set(keys[i], slot + 1)
+    }
+
+    return Many<C> { items: rows, order: order, starts: starts, counts: counts }
+}
+
+fn indexed<C>(rows: C[], keys: string[]): One<C> {
+    let index: map[string, int] = {}
+    for (let i: int = 0; i < keys.len(); i++) {
+        if (!index.has(keys[i])) {
+            index.set(keys[i], i)
+        }
+    }
+
+    return One<C> { items: rows, index: index }
+}
+
+fn distinct(keys: string[]): string[] {
+    let seen: map[string, int] = {}
+    let out: string[] = []
+    foreach (keys as k) {
+        if (!seen.has(k)) {
+            seen.set(k, 1)
+            out.push(k)
+        }
+    }
+
+    return out
+}

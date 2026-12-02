@@ -84,10 +84,13 @@ th{color:var(--heading);font-weight:600}
     <a href="#guards">Guards</a>
     <a href="#responses">Responses</a>
     <a href="#controllers">Controllers</a>
+    <a href="#requests">Request input</a>
+    <a href="#validation">Validation</a>
     <h4>Database</h4>
     <a href="#database">Connecting</a>
     <a href="#queries">Queries</a>
     <a href="#models">Models</a>
+    <a href="#relationships">Relationships</a>
     <a href="#migrations">Migrations</a>
     <a href="#seeding">Seeding</a>
     <h4>Going further</h4>
@@ -119,7 +122,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.47 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+  <p>Savy needs dex 0.9.48 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
 cd myapp
 cp .env.example .env
@@ -166,9 +169,12 @@ require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect</code></pre>
     <tr><td><code>savy/foundation/app</code></td><td>Foundation\Application</td><td>Boots the app and runs its commands</td></tr>
     <tr><td><code>savy/routing/route</code></td><td>Routing</td><td>Routes, groups, middleware, guards</td></tr>
     <tr><td><code>savy/http/response</code></td><td>Http</td><td>JSON responses</td></tr>
+    <tr><td><code>savy/http/request</code></td><td>Http\Request</td><td>Body, form and query input</td></tr>
+    <tr><td><code>savy/validation/validator</code></td><td>Validation</td><td>Rules in field tags, 422 errors</td></tr>
     <tr><td><code>savy/config/config</code></td><td>Config</td><td>Settings by dotted key</td></tr>
     <tr><td><code>savy/support/env</code></td><td>Support\Env</td><td>Reads <code>.env</code></td></tr>
     <tr><td><code>savy/database/db</code></td><td>DB facade</td><td>Queries on a table</td></tr>
+    <tr><td><code>savy/database/relation</code></td><td>Eloquent relations</td><td>hasMany, hasOne, belongsTo, belongsToMany</td></tr>
     <tr><td><code>savy/database/schema</code></td><td>Schema facade</td><td>Tables, for migrations</td></tr>
     <tr><td><code>savy/database/migration</code></td><td>Migrations</td><td>Registers migrations</td></tr>
   </table>
@@ -335,6 +341,45 @@ struct UserController {
   <p>Build one when the routes are registered and hand over its methods: <code>route.get("/users", users.index)</code>. What the handlers share goes in its fields.</p>
 </section>
 
+<section id="requests">
+  <h2>Request input</h2>
+  <p><code>savy/http/request</code> reads what a request sent, from a JSON body, a form body or the query string:</p>
+<pre><code>import "savy/http/request"
+
+let page: string = request.query(req, "page", "1")
+let name: string = request.input(req, "name")
+let all: json.Value = request.all(req)       // body, then the query string
+let token: string = request.bearerToken(req)</code></pre>
+  <p>A form body is decoded (<code>+</code> and <code>%XX</code>), and a key the body has wins over the same key in the query string, as in Laravel.</p>
+</section>
+
+<section id="validation">
+  <h2>Validation</h2>
+  <p>The input a route accepts is a struct, and its rules are tags on the fields, so what is accepted and how it is checked are written in one place. In Laravel's terms the struct is a form request:</p>
+<pre><code>// app/http/requests/storeUser.dx
+struct StoreUser {
+    name: string `validate:"required|string|max:255"`
+    email: string `validate:"required|email|max:255|unique:users,email"`
+}</code></pre>
+<pre><code>import "savy/validation/validator"
+import "@/app/http/requests/storeUser"
+
+fn store(req: http.HttpRequest): http.HttpResponse throws Exception {
+    let input = validator.validate(req, storeUser.StoreUser {})
+    if (input.failed()) {
+        return input.response()
+    }
+
+    let created: User? = User.query().create({ name: input.data.name, email: input.data.email })
+    return response.created(created)
+}</code></pre>
+  <p><code>input.data</code> is the request's input read into the struct. A failure answers 422 with Laravel's messages and shape:</p>
+<pre class="plain"><code>{"message":"The name field is required. (and 1 more error)",
+ "errors":{"name":["The name field is required."],
+           "email":["The email field must be a valid email address."]}}</code></pre>
+  <p>A field's input key is its <code>json</code> tag, or its name. The rules are <code>required</code>, <code>nullable</code>, <code>string</code>, <code>integer</code>, <code>numeric</code>, <code>boolean</code>, <code>email</code>, <code>url</code>, <code>alpha</code>, <code>alpha_num</code>, <code>min</code>, <code>max</code>, <code>between</code> (a string's length, a number's value, an array's size), <code>in</code>, <code>not_in</code>, <code>confirmed</code>, <code>same</code>, <code>different</code>, and against the database, <code>unique:table,column</code> and <code>exists:table,column</code>. A key that is absent or empty fails only <code>required</code>; the other rules check what was sent. An unknown rule throws, so a typo cannot pass everything silently.</p>
+</section>
+
 <section id="database">
   <h2>Connecting</h2>
   <p><code>config/database.dx</code> describes each connection, and <code>DB_CONNECTION</code> picks one: <code>sqlite</code>, <code>postgres</code> or <code>mysql</code>. The app opens it while it boots. Postgres and MySQL need their client libraries installed when the app is built; SQLite is built in.</p>
@@ -400,6 +445,46 @@ fn find(id: long): User? throws Exception {
     return q.find(id)
 }</code></pre>
   <p>Import it under the model's name and it reads like Eloquent: <code>User.query().where(...)</code>, <code>User.find(1)</code>. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for.</p>
+</section>
+
+<section id="relationships">
+  <h2>Relationships</h2>
+  <p>A relationship is loaded for a list of rows at once, with one more query, so a page of users and their posts is two queries however many users it shows. It is what Laravel's eager loading (<code>with("posts")</code>) does, and it is the only way Savy loads one, so there is no N+1 to fall into.</p>
+<pre><code>import "savy/database/relation"
+
+let users: User[] = User.query().orderBy("name").get()
+
+let posts = relation.hasMany(users, Post.query().latest(), "user_id")
+let roles = relation.belongsToMany(users, Role.query(), "role_user", "user_id", "role_id")
+
+foreach (users as u) {
+    let mine: Post[] = posts.of(u.id)
+    let theirRoles: Role[] = roles.of(u.id)
+}</code></pre>
+  <table>
+    <tr><th>Function</th><th>What it loads</th><th><code>of(key)</code> gives</th></tr>
+    <tr><td><code>hasMany(parents, related, foreignKey)</code></td><td>A user's posts</td><td><code>Post[]</code></td></tr>
+    <tr><td><code>hasOne(parents, related, foreignKey)</code></td><td>A user's profile</td><td><code>Profile?</code></td></tr>
+    <tr><td><code>belongsTo(children, related, foreignKey)</code></td><td>A post's author</td><td><code>User?</code></td></tr>
+    <tr><td><code>belongsToMany(parents, related, pivot, foreignPivotKey, relatedPivotKey)</code></td><td>A user's roles, through <code>role_user</code></td><td><code>Role[]</code></td></tr>
+  </table>
+  <p>Each takes the local or owner key last, <code>"id"</code> when left out. The related query is any query, so it can be narrowed and ordered: <code>Post.query().where("published", "=", "1").latest()</code>, and each group keeps that order.</p>
+  <h3>Shaping the response</h3>
+  <p>The API's shape is a struct, as a Laravel API resource is:</p>
+<pre><code>struct UserResource {
+    id: long
+    name: string
+    posts: Post[]
+    roles: Role[]
+}
+
+let out: UserResource[] = []
+foreach (users as u) {
+    out.push(UserResource { id: u.id, name: u.name, posts: posts.of(u.id), roles: roles.of(u.id) })
+}
+
+return response.ok(out)</code></pre>
+  <div class="note cost"><strong>What it costs.</strong> One query per relationship, whose <code>IN</code> list holds each parent's key once. The rows are grouped in two passes, a counting sort: no sorting, no map of arrays, and one array of positions for the whole result. A <code>belongsToMany</code> adds the pivot query and holds a row shared by two parents once.</div>
 </section>
 
 <section id="migrations">

@@ -26,9 +26,12 @@ fn register(): void {
 | `savy/foundation/app` | Foundation | Boots the app; serves, migrates, seeds, lists routes |
 | `savy/routing/route` | Routing | Routes, groups, middleware, guards |
 | `savy/http/response` | Http | JSON responses |
+| `savy/http/request` | Http\Request | Body, form and query input |
+| `savy/validation/validator` | Validation | Rules in field tags, Laravel's 422 errors |
 | `savy/config/config` | Config | Settings by dotted key |
 | `savy/support/env` | Support\Env | Reads `.env` |
 | `savy/database/db` | DB | Queries on a table, read into structs |
+| `savy/database/relation` | Eloquent relations | hasMany, hasOne, belongsTo, belongsToMany, one query each |
 | `savy/database/schema` | Schema | Tables, for migrations |
 | `savy/database/migration` | Migrations | Registers migrations |
 
@@ -36,7 +39,7 @@ Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/mai
 
 ## Requirements
 
-dex 0.9.47 or later. An app's `dex.mod` requires Savy and, as `// indirect`, dexqu, because a Dex build reads only the program's `dex.mod`:
+dex 0.9.48 or later. An app's `dex.mod` requires Savy and, as `// indirect`, dexqu, because a Dex build reads only the program's `dex.mod`:
 
 ```
 require github.com/ensamuel7/savy v0.1.0 as savy
