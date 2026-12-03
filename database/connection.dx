@@ -59,8 +59,13 @@ fn connect(): void throws Exception {
 }
 
 private fn open(): int {
+    // Each pooled connection has one thread at a time, so Postgres needs one server connection for it.
+    if (driver != "sqlite") {
+        return db.openSingleThreaded(driver, dsn)
+    }
+
     let c: int = db.open(driver, dsn)
-    if (c >= 0 && driver == "sqlite") {
+    if (c >= 0) {
         db.exec(c, "PRAGMA busy_timeout = " + config.integer(base + "busy_timeout", 5000))
         db.exec(c, "PRAGMA synchronous = " + config.get(base + "synchronous", "normal"))
         db.exec(c, "PRAGMA foreign_keys = ON")
