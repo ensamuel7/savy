@@ -170,7 +170,7 @@ Each field reads the column that is the snake_case of its name (`isAdmin` reads 
 **Constraints.** What narrows a query (selected columns, conditions, order, limit, offset, and nested relationship names) lives in a separate `Constraint` value that names no table. That separation is what lets a constraint be built once and carried to a relationship's query:
 
 ```dex
-query.constraint().select(["id", "user_id", "title"]).orderBy("title")
+query.newConstraint().select(["id", "user_id", "title"]).orderBy("title")
 ```
 
 `Constraint.over(base)` applies one constraint on top of another: its conditions are added to the base's, and its columns, order, limit and offset replace the base's when it has them. `Query.constrained(c)` uses it, and also adds the constraint's nested `with` names.
@@ -283,7 +283,7 @@ Warden is API tokens, as Laravel Sanctum's personal access tokens.
 
 **Middleware.** `warden.authenticate` lets through only requests with a valid token and answers 401 otherwise, as `auth:sanctum`. `warden.ability([...])` requires every listed ability: 403 with Sanctum's "Invalid ability provided." if one is missing, 401 without a valid token.
 
-**Revoking.** A token is revoked by deleting it: `revoke(id)` signs out one device, `revokeAll(userId)` signs out everywhere, and `pruneExpired()` deletes expired tokens and is meant to be scheduled daily. `tokens(userId)` lists a user's tokens newest first, for a settings page.
+**Revoking.** A token is revoked by deleting it: `revoke(id)` signs out one device, `revokeAll(userId)` signs out everywhere, and `pruneExpired()` deletes expired tokens and is meant to be scheduled daily. `getTokens(userId)` lists a user's tokens newest first, for a settings page.
 
 The `personal_access_tokens` table comes from the app skeleton's migration.
 
@@ -459,7 +459,7 @@ Laravel's notifications: one message to a user, on the channels it names.
 ```dex
 notify.send(
     notify.to(user.id, user.email),
-    notify.notification("InvoicePaid").via(["mail", "database", "broadcast"])
+    notify.newNotification("InvoicePaid").via(["mail", "database", "broadcast"])
         .mail(mail.to(user.email).subject("Invoice paid").text("Thanks!"))
         .with({ invoiceId: invoice.id })
 )
@@ -471,7 +471,7 @@ notify.send(
 
 `filesystem/storage.dx`, `filesystem/drivers/*`
 
-Laravel's `Storage`: files kept by path on a disk. `filesystems.default` (`FILESYSTEM_DISK`) picks the default disk, and `storage.disk(name)` gives any of them:
+Laravel's `Storage`: files kept by path on a disk. `filesystems.default` (`FILESYSTEM_DISK`) picks the default disk, and `storage.getDisk(name)` gives any of them:
 
 | Disk | Where files live |
 | --- | --- |

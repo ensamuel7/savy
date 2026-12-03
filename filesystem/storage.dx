@@ -65,7 +65,7 @@ struct Disk {
     }
 }
 
-fn disk(name: string): Disk {
+fn getDisk(name: string): Disk {
     let bucket: s3Driver.Bucket = s3Driver.Bucket {
         name: config.get("filesystems.s3.bucket"),
         region: config.get("filesystems.s3.region", "us-east-1"),
@@ -89,7 +89,7 @@ fn disk(name: string): Disk {
 }
 
 fn defaultDisk(): Disk {
-    return disk(config.get("filesystems.default", "local"))
+    return getDisk(config.get("filesystems.default", "local"))
 }
 
 fn put(path: string, contents: string): bool {

@@ -4,7 +4,7 @@ import "@/filesystem/drivers/s3Driver"
 
 fn main(): void {
     config.set("filesystems.local.root", "build/storage-test")
-    let d: storage.Disk = storage.disk("local")
+    let d: storage.Disk = storage.getDisk("local")
     assert(d.put("a/b/hello.txt", "hi there"))
     assert(d.exists("a/b/hello.txt") && !d.missing("a/b/hello.txt"))
     assert(d.get("a/b/hello.txt") == "hi there")

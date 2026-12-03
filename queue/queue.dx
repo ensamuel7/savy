@@ -187,7 +187,7 @@ private fn loop(onQueue: string, stopWhenEmpty: bool): void throws Exception {
                 redisDriver.delete(h, onQueue, raw)
             } else if (attempts >= tries) {
                 redisDriver.delete(h, onQueue, raw)
-                failed(onQueue, raw, error)
+                recordFailure(onQueue, raw, error)
             } else {
                 redisDriver.release(
                     h,
@@ -220,7 +220,7 @@ private fn loop(onQueue: string, stopWhenEmpty: bool): void throws Exception {
                 finished.push(id)
             } else if (row.attempts >= tries) {
                 databaseDriver.delete(id)
-                failed(onQueue, row.payload, error)
+                recordFailure(onQueue, row.payload, error)
             } else {
                 databaseDriver.release(id, backoff)
             }
@@ -255,7 +255,7 @@ private fn run(job: string, data: json.Value, attempt: int): string {
     return ""
 }
 
-private fn failed(onQueue: string, payload: string, error: string): void throws Exception {
+private fn recordFailure(onQueue: string, payload: string, error: string): void throws Exception {
     if (!connection.connected()) {
         fmt.println("  Failed job dropped, no database for failed_jobs: " + payload)
         return

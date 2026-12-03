@@ -108,7 +108,7 @@ struct Constraint {
     }
 }
 
-fn constraint(): Constraint {
+fn newConstraint(): Constraint {
     let noColumns: string[] = []
     let noConds: dexqu.Expr[] = []
     let noOrders: string[] = []
@@ -224,7 +224,7 @@ struct Query<T> {
             let at: int = all.indexOf(head)
             if (at < 0) {
                 all.push(head)
-                by.push(constraint())
+                by.push(newConstraint())
                 at = all.len() - 1
             }
 
@@ -530,7 +530,7 @@ fn table<T>(name: string, sample: T): Query<T> {
         sample: sample,
         fields: names,
         tags: tags,
-        narrow: constraint(),
+        narrow: newConstraint(),
         eager: nothing,
         eagerBy: noConstraints,
         loader: none

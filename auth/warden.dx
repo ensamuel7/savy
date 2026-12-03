@@ -127,7 +127,7 @@ fn getToken(req: http.HttpRequest): Token? throws Exception {
     return find(bearer)
 }
 
-fn tokens(userId: long): Token[] throws Exception {
+fn getTokens(userId: long): Token[] throws Exception {
     let st: int = connection.prepare(
         dexqu.from("personal_access_tokens")
             .columns(["id", "name", "abilities", "last_used_at", "expires_at", "created_at"])

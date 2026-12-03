@@ -46,7 +46,7 @@ fn to(id: long, email: string = ""): Notifiable {
     return Notifiable { id: id, email: email, channel: "private-users." + id }
 }
 
-fn notification(kind: string): Notification {
+fn newNotification(kind: string): Notification {
     let none: string[] = []
     let empty: string[] = []
     let nothing: json.Value = json.decode("{}")
@@ -77,11 +77,11 @@ fn register(): void {
 }
 
 fn unread(userId: long): Stored[] throws Exception {
-    return stored(userId, true)
+    return getStored(userId, true)
 }
 
 fn all(userId: long): Stored[] throws Exception {
-    return stored(userId, false)
+    return getStored(userId, false)
 }
 
 fn markAsRead(id: string): void throws Exception {
@@ -156,7 +156,7 @@ private fn sendQueued(data: json.Value): void throws Exception {
     deliver(n, Notification { kind: data["kind"].asString(), channels: channels, message: m, payload: data["data"] })
 }
 
-private fn stored(userId: long, onlyUnread: bool): Stored[] throws Exception {
+private fn getStored(userId: long, onlyUnread: bool): Stored[] throws Exception {
     let cond: dexqu.Expr = dexqu.col("notifiable_id").eq(dexqu.bigint(userId))
     if (onlyUnread) {
         cond = dexqu.and([cond, dexqu.col("read_at").eq(dexqu.bigint(0))])

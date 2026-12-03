@@ -178,7 +178,7 @@ struct Blueprint {
 }
 
 fn create(table: string, body: fn(&Blueprint): void): void throws Exception {
-    let t: Blueprint = blueprint(table)
+    let t: Blueprint = newBlueprint(table)
     let ref: &Blueprint = t
     body(ref)
     t.flush()
@@ -206,7 +206,7 @@ fn create(table: string, body: fn(&Blueprint): void): void throws Exception {
 }
 
 fn table(table: string, body: fn(&Blueprint): void): void throws Exception {
-    let t: Blueprint = blueprint(table)
+    let t: Blueprint = newBlueprint(table)
     let ref: &Blueprint = t
     body(ref)
     t.flush()
@@ -243,7 +243,7 @@ fn hasTable(table: string): bool throws Exception {
     return connection.scalar(q.build(connection.grammar())) > 0
 }
 
-private fn blueprint(table: string): Blueprint {
+private fn newBlueprint(table: string): Blueprint {
     let none: Column[] = []
     let names: string[] = []
     return Blueprint { table: table, columns: none, pending: Column {}, started: false, drops: names }

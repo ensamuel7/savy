@@ -694,7 +694,7 @@ let posts: Post[] = Post.query().with(["author.posts"]).get()   // as deep as yo
 let users: User[] = User.query()
     .select(["name", "email"])
     .with(["roles"])
-    .withConstraint("posts", query.constraint().select(["title"]).orderBy("title").with(["author"]))
+    .withConstraint("posts", query.newConstraint().select(["title"]).orderBy("title").with(["author"]))
     .get()</code></pre>
   <p>The keys a relationship is matched by are always read, whatever is selected: here the users' <code>id</code> and the posts' <code>user_id</code>.</p>
   <div class="note cost"><strong>What it costs.</strong> One query per relationship, whose <code>IN</code> list holds each parent's key once. The rows are grouped in two passes, a counting sort: no sorting, no map of arrays, and one array of positions for the whole result. A <code>belongsToMany</code> adds the pivot query and holds a row shared by two parents once.</div>
@@ -850,7 +850,7 @@ fn user(req: http.HttpRequest): User? throws Exception {
     <tr><td><code>createToken(userId, name, abilities = ["*"], expiresIn = 0)</code></td><td>Issues a token; <code>expiresIn</code> in seconds, 0 for never</td></tr>
     <tr><td><code>getToken(req)</code>, <code>find(text)</code></td><td>The valid token a request or text names, or null</td></tr>
     <tr><td><code>t.can("orders:write")</code>, <code>t.cant(...)</code></td><td>Whether the token has an ability; <code>"*"</code> has all</td></tr>
-    <tr><td><code>tokens(userId)</code></td><td>A user's tokens, newest first, for a settings page</td></tr>
+    <tr><td><code>getTokens(userId)</code></td><td>A user's tokens, newest first, for a settings page</td></tr>
     <tr><td><code>revoke(id)</code>, <code>revokeAll(userId)</code></td><td>Signs out one device, or every one</td></tr>
     <tr><td><code>pruneExpired()</code></td><td>Deletes expired tokens; schedule it daily</td></tr>
     <tr><td><code>authenticate</code></td><td>Middleware: 401 without a valid token, as <code>auth:sanctum</code></td></tr>
@@ -923,7 +923,7 @@ mail.queue(welcome)    // from a queue worker, so the request does not wait on t
   <p><code>savy/notifications/notify</code> sends one notification to a user on the channels it names, as Laravel's notifications: <code>mail</code>, <code>database</code> (the <code>notifications</code> table, from the skeleton's migration) and <code>broadcast</code> (the user's private channel).</p>
 <pre><code>// app/notifications/invoicePaid.dx
 fn make(invoice: Invoice): notify.Notification {
-    return notify.notification("InvoicePaid")
+    return notify.newNotification("InvoicePaid")
         .via(["mail", "database", "broadcast"])
         .mail(mail.to("").subject("Invoice paid").text("Thanks for your payment."))
         .with({ invoiceId: invoice.id, amount: invoice.amount })
@@ -955,7 +955,7 @@ let text: string = storage.get("reports/today.csv")     // "" when there is none
 storage.exists("reports/today.csv")
 storage.delete("reports/today.csv")
 
-let s3: storage.Disk = storage.disk("s3")
+let s3: storage.Disk = storage.getDisk("s3")
 s3.put("avatars/" + user.id + ".png", image, "image/png")
 let link: string = s3.url("avatars/" + user.id + ".png")</code></pre>
   <p>Contents are binary-safe: an image goes up whole, on either disk. A local write goes through a temporary file renamed into place, so a reader sees the old file or the new one, never part of either.</p>
