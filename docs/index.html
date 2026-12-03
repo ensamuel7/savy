@@ -738,7 +738,7 @@ fn make(u: User): UserResource {
   <p>A migration is a file in <code>database/migrations/</code>, named for when it was written, with an <code>up</code> and a <code>down</code>:</p>
 <pre><code>import "savy/database/schema"
 
-fn up(): void {
+fn up(): void throws Exception {
     schema.create("users", fn(table: &amp;schema.Blueprint): void {
         table.id()
         table.string("name")
@@ -749,7 +749,7 @@ fn up(): void {
     })
 }
 
-fn down(): void {
+fn down(): void throws Exception {
     schema.dropIfExists("users")
 }</code></pre>
   <p><code>database/migrations.dx</code> lists them, oldest first. A file name that starts with a digit is imported under an alias:</p>
