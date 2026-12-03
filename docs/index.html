@@ -838,7 +838,7 @@ return response.created({ token: issued.plainText })</code></pre>
   <p>The client sends it as <code>Authorization: Bearer &lt;token&gt;</code>. The app's guard turns it into its user, and every route behind the guard gets that user:</p>
 <pre><code>// app/guards/token.dx
 fn user(req: http.HttpRequest): User? throws Exception {
-    let t: warden.Token? = warden.token(req)
+    let t: warden.Token? = warden.getToken(req)
     if (t == null) {
         return null
     }
@@ -848,7 +848,7 @@ fn user(req: http.HttpRequest): User? throws Exception {
   <table>
     <tr><th>Call</th><th>Does</th></tr>
     <tr><td><code>createToken(userId, name, abilities = ["*"], expiresIn = 0)</code></td><td>Issues a token; <code>expiresIn</code> in seconds, 0 for never</td></tr>
-    <tr><td><code>token(req)</code>, <code>find(text)</code></td><td>The valid token a request or text names, or null</td></tr>
+    <tr><td><code>getToken(req)</code>, <code>find(text)</code></td><td>The valid token a request or text names, or null</td></tr>
     <tr><td><code>t.can("orders:write")</code>, <code>t.cant(...)</code></td><td>Whether the token has an ability; <code>"*"</code> has all</td></tr>
     <tr><td><code>tokens(userId)</code></td><td>A user's tokens, newest first, for a settings page</td></tr>
     <tr><td><code>revoke(id)</code>, <code>revokeAll(userId)</code></td><td>Signs out one device, or every one</td></tr>

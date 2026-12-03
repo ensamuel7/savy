@@ -277,7 +277,7 @@ Warden is API tokens, as Laravel Sanctum's personal access tokens.
 
 **Issuing.** `createToken(userId, name, abilities, expiresIn)` makes a 20-byte random secret and stores only its SHA-256 in `personal_access_tokens`, so a leaked table leaks no working token. The client gets the token once, as `<id>|<secret>`, in `NewToken.plainText`; it is never seen again. Abilities default to `["*"]`, meaning every ability, and `expiresIn` is in seconds, 0 for never.
 
-**Checking.** `find(plainText)` splits the text at `|`, loads the row by id, compares the hash with a constant-time comparison, and rejects expired tokens. It records `last_used_at`, but at most once a minute, to avoid a write on every request. `token(req)` does this for the request's bearer token. The app's guard turns a token into its user, typically with `User.find(t.userId)`.
+**Checking.** `find(plainText)` splits the text at `|`, loads the row by id, compares the hash with a constant-time comparison, and rejects expired tokens. It records `last_used_at`, but at most once a minute, to avoid a write on every request. `getToken(req)` does this for the request's bearer token. The app's guard turns a token into its user, typically with `User.find(t.userId)`.
 
 `Token.can(ability)` is true if the token was given that ability or `*`.
 

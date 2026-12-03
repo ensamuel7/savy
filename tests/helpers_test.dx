@@ -33,6 +33,7 @@ fn main(): void {
         } catch (e: Exception) {
             thrown = e.message == "The payload is invalid"
         }
+
         assert(thrown)
     } catch (e: Exception) {
         assert(false)

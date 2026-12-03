@@ -118,7 +118,7 @@ fn find(plainText: string): Token? throws Exception {
     return Token { id: id, userId: userId, name: name, abilities: list, lastUsedAt: lastUsed, expiresAt: expires, createdAt: created }
 }
 
-fn token(req: http.HttpRequest): Token? throws Exception {
+fn getToken(req: http.HttpRequest): Token? throws Exception {
     let bearer: string = request.bearerToken(req)
     if (bearer.isEmpty()) {
         return null
@@ -174,7 +174,7 @@ fn pruneExpired(): int throws Exception {
 }
 
 fn authenticate(req: http.HttpRequest, next: Handler): http.HttpResponse throws Exception {
-    if (token(req) == null) {
+    if (getToken(req) == null) {
         return response.unauthorized()
     }
 
@@ -185,7 +185,7 @@ fn ability(abilities: string[]): Middleware {
     return fn(req: http.HttpRequest, next: Handler): http.HttpResponse {
         let t: Token? = null
         try {
-            t = token(req)
+            t = getToken(req)
         } catch (e: Exception) {
             return response.send(500, { error: "Server error" })
         }

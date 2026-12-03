@@ -11,10 +11,12 @@ struct Signup {
 }
 
 fn run(): void throws Exception {
-    let good: json.Value = { name: "Ada", email: "ada@example.com", age: 36, password: "x", password_confirmation: "x", plan: "pro" }
+    let good: json.Value =
+        { name: "Ada", email: "ada@example.com", age: 36, password: "x", password_confirmation: "x", plan: "pro" }
     assert(!validator.check(good, Signup {}).failed())
 
-    let bad: json.Value = { name: "Adelaide", email: "nope", age: 12, password: "x", password_confirmation: "y", plan: "gold" }
+    let bad: json.Value =
+        { name: "Adelaide", email: "nope", age: 12, password: "x", password_confirmation: "y", plan: "gold" }
     let errs: validator.Errors = validator.check(bad, Signup {})
     assert(errs.first("name") == "The name field must not be greater than 5 characters.")
     assert(errs.first("email") == "The email field must be a valid email address.")

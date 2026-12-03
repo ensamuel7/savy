@@ -121,6 +121,7 @@ fn run(): int {
                 fmt.println("  " + label + " failed: " + e.message)
             }
         }
+
         ran++
     }
 

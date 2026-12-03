@@ -155,7 +155,15 @@ fn field(errs: &Errors, input: json.Value, key: string, rules: string): void thr
     }
 }
 
-private fn failure(rule: string, arg: string, value: json.Value, input: json.Value, key: string, name: string, numeric: bool): string throws Exception {
+private fn failure(
+    rule: string,
+    arg: string,
+    value: json.Value,
+    input: json.Value,
+    key: string,
+    name: string,
+    numeric: bool
+): string throws Exception {
     let text: string = value.asString()
     switch (rule) {
         case "required", "nullable", "sometimes": {
@@ -215,7 +223,14 @@ private fn failure(rule: string, arg: string, value: json.Value, input: json.Val
             let bounds: string[] = arg.split(",")
             let n: double = size(value, numeric)
             if (bounds.len() == 2 && (n < str.toDouble(bounds[0]) || n > str.toDouble(bounds[1]))) {
-                return "The " + name + " field must be between " + bounds[0] + " and " + bounds[1] + unit(value, numeric) + "."
+                return "The " +
+                    name +
+                    " field must be between " +
+                    bounds[0] +
+                    " and " +
+                    bounds[1] +
+                    unit(value, numeric) +
+                    "."
             }
         }
         case "in": {

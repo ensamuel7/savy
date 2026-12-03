@@ -67,7 +67,13 @@ struct PendingRequest {
     }
 
     fn timeout(seconds: int): PendingRequest {
-        return PendingRequest { headers: headers, timeoutMs: seconds * 1000, tries: tries, sleepMs: sleepMs, form: form }
+        return PendingRequest {
+            headers: headers,
+            timeoutMs: seconds * 1000,
+            tries: tries,
+            sleepMs: sleepMs,
+            form: form
+        }
     }
 
     fn retry(times: int, sleepMs: int = 0): PendingRequest {
@@ -159,7 +165,15 @@ fn escape(s: string): string {
     for (let i: int = 0; i < s.len(); i++) {
         let c: char = s.charAt(i)
         let n: int = num.toInt(c)
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+        if (
+            (c >= 'a' && c <= 'z') ||
+            (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') ||
+            c == '-' ||
+            c == '_' ||
+            c == '.' ||
+            c == '~'
+        ) {
             out.append("" + c)
         } else {
             out.append("%" + hex.charAt(n / 16) + hex.charAt(n % 16))

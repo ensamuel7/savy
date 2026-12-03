@@ -55,7 +55,13 @@ struct One<C> {
     }
 }
 
-fn hasMany<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, foreignKey: string = "", localKey: string = "id"): void throws Exception {
+fn hasMany<P, C>(
+    r: query.Relations<P>,
+    name: string,
+    related: query.Query<C>,
+    foreignKey: string = "",
+    localKey: string = "id"
+): void throws Exception {
     if (!asked(r, name)) {
         return
     }
@@ -76,7 +82,13 @@ fn hasMany<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, f
     }
 }
 
-fn hasOne<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, foreignKey: string = "", localKey: string = "id"): void throws Exception {
+fn hasOne<P, C>(
+    r: query.Relations<P>,
+    name: string,
+    related: query.Query<C>,
+    foreignKey: string = "",
+    localKey: string = "id"
+): void throws Exception {
     if (!asked(r, name)) {
         return
     }
@@ -97,7 +109,13 @@ fn hasOne<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, fo
     }
 }
 
-fn belongsTo<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, foreignKey: string = "", ownerKey: string = "id"): void throws Exception {
+fn belongsTo<P, C>(
+    r: query.Relations<P>,
+    name: string,
+    related: query.Query<C>,
+    foreignKey: string = "",
+    ownerKey: string = "id"
+): void throws Exception {
     if (!asked(r, name)) {
         return
     }
@@ -118,7 +136,16 @@ fn belongsTo<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>,
     }
 }
 
-fn belongsToMany<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, pivot: string = "", foreignPivotKey: string = "", relatedPivotKey: string = "", parentKey: string = "id", relatedKey: string = "id"): void throws Exception {
+fn belongsToMany<P, C>(
+    r: query.Relations<P>,
+    name: string,
+    related: query.Query<C>,
+    pivot: string = "",
+    foreignPivotKey: string = "",
+    relatedPivotKey: string = "",
+    parentKey: string = "id",
+    relatedKey: string = "id"
+): void throws Exception {
     if (!asked(r, name)) {
         return
     }
@@ -143,7 +170,8 @@ fn belongsToMany<P, C>(r: query.Relations<P>, name: string, related: query.Query
         otherKey = relatedName + "_id"
     }
 
-    let many: Many<C> = throughPivot(r.rows, related.constrained(r.constraint), table, ownKey, otherKey, parentKey, relatedKey)
+    let many: Many<C> =
+        throughPivot(r.rows, related.constrained(r.constraint), table, ownKey, otherKey, parentKey, relatedKey)
     let at: int = fieldOf(r.rows[0], name)
     let keys: string[] = keysOf(r.rows, parentKey)
     for (let i: int = 0; i < r.rows.len(); i++) {
@@ -167,7 +195,17 @@ fn asked<P>(r: query.Relations<P>, name: string): bool {
 fn fieldOf<P>(sample: P, name: string): int throws Exception {
     let at: int = reflect.indexOf(sample, name)
     if (at < 0) {
-        throw Exception("The " + modelName(sample) + " model has no field " + name + " for its " + name + " relationship: add " + name + " with db:\"-\"")
+        throw Exception(
+            "The " +
+            modelName(sample) +
+            " model has no field " +
+            name +
+            " for its " +
+            name +
+            " relationship: add " +
+            name +
+            " with db:\"-\""
+        )
     }
 
     return at
@@ -207,7 +245,12 @@ fn oneOf<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localK
     return indexed(rows, keysOf(rows, foreignKey))
 }
 
-fn ownerOf<P, C>(children: P[], related: query.Query<C>, foreignKey: string, ownerKey: string): One<C> throws Exception {
+fn ownerOf<P, C>(
+    children: P[],
+    related: query.Query<C>,
+    foreignKey: string,
+    ownerKey: string
+): One<C> throws Exception {
     let keys: string[] = distinct(keysOf(children, foreignKey))
     let rows: C[] = []
     if (keys.len() > 0) {
@@ -217,7 +260,15 @@ fn ownerOf<P, C>(children: P[], related: query.Query<C>, foreignKey: string, own
     return indexed(rows, keysOf(rows, ownerKey))
 }
 
-fn throughPivot<P, C>(parents: P[], related: query.Query<C>, pivot: string, foreignPivotKey: string, relatedPivotKey: string, parentKey: string, relatedKey: string): Many<C> throws Exception {
+fn throughPivot<P, C>(
+    parents: P[],
+    related: query.Query<C>,
+    pivot: string,
+    foreignPivotKey: string,
+    relatedPivotKey: string,
+    parentKey: string,
+    relatedKey: string
+): Many<C> throws Exception {
     let keys: string[] = keysOf(parents, parentKey)
     let empty: int[] = []
     let none: C[] = []
@@ -230,7 +281,12 @@ fn throughPivot<P, C>(parents: P[], related: query.Query<C>, pivot: string, fore
         ins.push(dexqu.text(k))
     }
 
-    let st: int = connection.prepare(dexqu.from(pivot).columns([foreignPivotKey, relatedPivotKey]).where(dexqu.col(foreignPivotKey).in(ins)).build(connection.grammar()))
+    let st: int = connection.prepare(
+        dexqu.from(pivot)
+            .columns([foreignPivotKey, relatedPivotKey])
+            .where(dexqu.col(foreignPivotKey).in(ins))
+            .build(connection.grammar())
+    )
     let owners: string[] = []
     let targets: string[] = []
     while (db.next(st)) {

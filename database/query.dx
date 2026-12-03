@@ -197,7 +197,16 @@ struct Query<T> {
     }
 
     fn relations(load: fn(Relations<T>): void): Query<T> {
-        return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: narrow, eager: eager, eagerBy: eagerBy, loader: load }
+        return Query<T> {
+            from: from,
+            sample: sample,
+            fields: fields,
+            tags: tags,
+            narrow: narrow,
+            eager: eager,
+            eagerBy: eagerBy,
+            loader: load
+        }
     }
 
     fn with(names: string[]): Query<T> {
@@ -225,7 +234,16 @@ struct Query<T> {
             }
         }
 
-        return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: narrow, eager: all, eagerBy: by, loader: loader }
+        return Query<T> {
+            from: from,
+            sample: sample,
+            fields: fields,
+            tags: tags,
+            narrow: narrow,
+            eager: all,
+            eagerBy: by,
+            loader: loader
+        }
     }
 
     fn withConstraint(name: string, c: Constraint): Query<T> {
@@ -239,7 +257,16 @@ struct Query<T> {
             by[at] = c.with(by[at].nested)
         }
 
-        return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: narrow, eager: names, eagerBy: by, loader: loader }
+        return Query<T> {
+            from: from,
+            sample: sample,
+            fields: fields,
+            tags: tags,
+            narrow: narrow,
+            eager: names,
+            eagerBy: by,
+            loader: loader
+        }
     }
 
     fn get(): T[] throws Exception {
@@ -408,7 +435,16 @@ struct Query<T> {
     }
 
     private fn narrowed(c: Constraint): Query<T> {
-        return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: c, eager: eager, eagerBy: eagerBy, loader: loader }
+        return Query<T> {
+            from: from,
+            sample: sample,
+            fields: fields,
+            tags: tags,
+            narrow: c,
+            eager: eager,
+            eagerBy: eagerBy,
+            loader: loader
+        }
     }
 
     private fn filtered(): dexqu.Select {
@@ -488,7 +524,17 @@ fn table<T>(name: string, sample: T): Query<T> {
     let nothing: string[] = []
     let noConstraints: Constraint[] = []
     let none: fn(Relations<T>): void = fn(r: Relations<T>): void {}
-    return Query<T> { from: name, sample: sample, fields: names, tags: tags, narrow: constraint(), eager: nothing, eagerBy: noConstraints, loader: none }
+
+    return Query<T> {
+        from: name,
+        sample: sample,
+        fields: names,
+        tags: tags,
+        narrow: constraint(),
+        eager: nothing,
+        eagerBy: noConstraints,
+        loader: none
+    }
 }
 
 fn stamped<T>(values: json.Value, sample: T, creating: bool): json.Value {

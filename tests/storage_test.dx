@@ -15,6 +15,7 @@ fn main(): void {
 
     let b: s3Driver.Bucket = s3Driver.Bucket { name: "media", region: "eu-west-2", key: "k", secret: "s", endpoint: "" }
     assert(s3Driver.url(b, "avatars/a b+c.png") == "https://media.s3.eu-west-2.amazonaws.com/avatars/a%20b%2Bc.png")
-    let m: s3Driver.Bucket = s3Driver.Bucket { name: "media", region: "auto", key: "k", secret: "s", endpoint: "http://127.0.0.1:9000/" }
+    let m: s3Driver.Bucket =
+        s3Driver.Bucket { name: "media", region: "auto", key: "k", secret: "s", endpoint: "http://127.0.0.1:9000/" }
     assert(s3Driver.url(m, "x.txt") == "http://127.0.0.1:9000/media/x.txt")
 }
