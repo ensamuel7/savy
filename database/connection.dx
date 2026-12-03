@@ -191,7 +191,7 @@ fn prepare(q: dexqu.Query): int throws Exception {
 }
 
 fn finalize(st: int): void {
-    db.finalize(st)
+    // Forget the owner before freeing the slot, which another thread may reuse at once.
     lock.lock()
     let c: int = -1
     if (owners.has(st)) {
@@ -200,6 +200,7 @@ fn finalize(st: int): void {
     }
 
     lock.unlock()
+    db.finalize(st)
     if (c >= 0) {
         release(c)
     }

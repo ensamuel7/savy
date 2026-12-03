@@ -128,7 +128,7 @@ Bodies are sent as JSON unless `asForm()` was called, in which case they are for
 
 Queries run on a pool of connections, opened as they are needed, up to the connection's `pool` setting (10 by default). The pool is capped at 15, because Dex keeps at most 16 connections open in a process.
 
-Each statement takes a free connection when it is prepared and gives it back when it is finalized. So requests on different threads query at once instead of queueing behind one connection. A connection is only ever used by one thread at a time.
+Each statement takes a free connection when it is prepared and gives it back when it is finalized. So requests on different threads query at once instead of queueing behind one connection. A connection is only ever used by one thread at a time. The pool records which connection each statement handle belongs to. `finalize` removes that record before it frees the handle, because Dex hands a freed handle to the next `prepare` straight away; done the other way round, a thread could read the record of another thread's new statement, give back the wrong connection and lose its own.
 
 `acquire` picks a connection in this order:
 
