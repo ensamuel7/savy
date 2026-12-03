@@ -10,7 +10,7 @@ let base: string = ""
 let poolSize: int = 10
 let opened: int = 0
 let lock: mutex = mutex
-let free: chan int = channel(int)
+let idle: chan int = channel(int)
 let owners: map[int, int] = {}
 let pinned: int = -1
 
@@ -55,7 +55,7 @@ fn connect(): void throws Exception {
     }
 
     opened = 1
-    send(free, conn)
+    send(idle, conn)
 }
 
 private fn open(): int {
@@ -83,7 +83,7 @@ private fn acquire(): int throws Exception {
     }
 
     if (!grow) {
-        return receive(free)
+        return receive(idle)
     }
 
     c = open()
@@ -102,7 +102,7 @@ private fn release(c: int): void {
     let held: bool = c == pinned
     lock.unlock()
     if (!held) {
-        send(free, c)
+        send(idle, c)
     }
 }
 

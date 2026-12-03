@@ -5,7 +5,7 @@ fn connect(): void throws Exception {
     connection.connect()
 }
 
-fn statement(sql: string): int {
+fn statement(sql: string): int throws Exception {
     return connection.statement(sql)
 }
 
