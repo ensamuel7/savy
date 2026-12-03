@@ -2,9 +2,7 @@ import "str"
 
 let values: map[string, string] = {}
 
-// set stores one setting under its dotted key, "app.name" or
-// "database.connections.sqlite.database". The files in an app's config/ call
-// it while the app boots; nothing should call it once requests are served.
+// Only while the app boots, never once requests are served.
 fn set(key: string, value: string): void {
     values.set(key, value)
 }

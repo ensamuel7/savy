@@ -2,18 +2,6 @@ import "@/config/config"
 import "@/filesystem/drivers/localDriver"
 import "@/filesystem/drivers/s3Driver"
 
-// File storage, as Laravel's Storage: files kept by path on a disk.
-// FILESYSTEM_DISK picks the default disk:
-//
-//     local   under storage/app on this machine
-//     s3      an S3 bucket: AWS_BUCKET, AWS_DEFAULT_REGION,
-//             AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and AWS_ENDPOINT for
-//             MinIO, R2 or Spaces
-//
-//     storage.put("avatars/" + user.id + ".png", image)
-//     let text: string = storage.get("reports/today.csv")
-//     storage.disk("s3").put("backups/db.sql", dump)
-
 struct Disk {
     driver: string
     root: string
@@ -27,7 +15,6 @@ struct Disk {
         return localDriver.put(root + "/" + path, contents)
     }
 
-    // get is a file's contents, or "" when there is none.
     fn get(path: string): string {
         if (driver == "s3") {
             let r: s3Driver.Reply = s3Driver.get(bucket, path)
@@ -65,8 +52,6 @@ struct Disk {
         return localDriver.delete(root + "/" + path)
     }
 
-    // url is where the file is served: under APP_URL/storage for the local
-    // disk, as php artisan storage:link arranges, or the object's address.
     fn url(path: string): string {
         if (driver == "s3") {
             return s3Driver.url(bucket, path)
@@ -75,13 +60,11 @@ struct Disk {
         return config.get("app.url", "") + "/storage/" + path
     }
 
-    // path is where a local file is on this machine.
     fn path(file: string): string {
         return root + "/" + file
     }
 }
 
-// disk is a disk by name: "local", "public" or "s3".
 fn disk(name: string): Disk {
     let bucket: s3Driver.Bucket = s3Driver.Bucket {
         name: config.get("filesystems.s3.bucket"),

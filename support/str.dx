@@ -2,10 +2,6 @@ import "crypto"
 import "num"
 import "@/support/strings"
 
-// String helpers, as Laravel's Str.
-
-// slug makes a URL part: lowercase words joined by a separator.
-//     str.slug("Hello World, Again!") is "hello-world-again"
 fn slug(s: string, separator: string = "-"): string {
     let out: StringBuilder = StringBuilder()
     let pending: bool = false
@@ -35,7 +31,6 @@ fn snake(s: string): string {
     return strings.snake(s)
 }
 
-// camel is "user_name" or "user-name" as "userName".
 fn camel(s: string): string {
     let st: string = studly(s)
     if (st.isEmpty()) {
@@ -45,7 +40,6 @@ fn camel(s: string): string {
     return st.substring(0, 1).toLower() + st.substring(1, st.len())
 }
 
-// studly is "user_name" as "UserName".
 fn studly(s: string): string {
     let out: StringBuilder = StringBuilder()
     let upper: bool = true
@@ -64,7 +58,6 @@ fn studly(s: string): string {
     return out.toString()
 }
 
-// title capitalizes each word.
 fn title(s: string): string {
     let words: string[] = []
     foreach (s.split(" ") as w) {
@@ -78,7 +71,6 @@ fn title(s: string): string {
     return strings.join(words, " ")
 }
 
-// limit cuts a string to n characters, ending it with end when it was cut.
 fn limit(s: string, n: int, end: string = "..."): string {
     if (s.len() <= n) {
         return s
@@ -87,7 +79,6 @@ fn limit(s: string, n: int, end: string = "..."): string {
     return s.substring(0, n) + end
 }
 
-// after is what follows the first search, or s when there is none.
 fn after(s: string, search: string): string {
     let at: int = s.indexOf(search)
     if (at < 0 || search.isEmpty()) {
@@ -97,7 +88,6 @@ fn after(s: string, search: string): string {
     return s.substring(at + search.len(), s.len())
 }
 
-// before is what comes before the first search, or s when there is none.
 fn before(s: string, search: string): string {
     let at: int = s.indexOf(search)
     if (at < 0 || search.isEmpty()) {
@@ -111,7 +101,6 @@ fn between(s: string, from: string, to: string): string {
     return before(after(s, from), to)
 }
 
-// mask hides all but the first keep characters: str.mask("4242424242", "*", 4).
 fn mask(s: string, with: string, keep: int): string {
     if (keep >= s.len()) {
         return s
@@ -125,7 +114,6 @@ fn mask(s: string, with: string, keep: int): string {
     return out
 }
 
-// random is n letters and digits from a secure source.
 fn random(n: int = 16): string {
     let alphabet: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
     let bytes: string = crypto.randomHex(n)

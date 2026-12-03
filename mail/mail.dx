@@ -4,20 +4,6 @@ import "@/config/config"
 import "@/queue/queue"
 import "@/mail/drivers/smtpDriver"
 
-// Mail, as Laravel's Mail: a message is built, then sent now or queued.
-// MAIL_MAILER picks how it leaves:
-//
-//     smtp    an SMTP server: MAIL_HOST, MAIL_PORT, MAIL_USERNAME, MAIL_PASSWORD
-//     log     printed, for development
-//     array   kept in memory, for tests to look at with sent()
-//
-//     mail.send(
-//         mail.to(user.email)
-//             .subject("Welcome to Savy")
-//             .text("Hello " + user.name)
-//             .html("<p>Hello <b>" + user.name + "</b></p>")
-//     )
-
 struct Message {
     recipients: string[]
     title: string
@@ -25,7 +11,6 @@ struct Message {
     rich: string
     sender: string
 
-    // Each method returns a new message, so one can be the base of several.
     fn to(address: string): Message {
         let all: string[] = recipients[:]
         all.push(address)
@@ -36,17 +21,14 @@ struct Message {
         return Message { recipients: recipients, title: text, plain: plain, rich: rich, sender: sender }
     }
 
-    // text is the plain-text body, which every mail client can show.
     fn text(body: string): Message {
         return Message { recipients: recipients, title: title, plain: body, rich: rich, sender: sender }
     }
 
-    // html is the body a client that renders HTML shows in place of text.
     fn html(body: string): Message {
         return Message { recipients: recipients, title: title, plain: plain, rich: body, sender: sender }
     }
 
-    // from overrides MAIL_FROM_ADDRESS for this message.
     fn from(address: string): Message {
         return Message { recipients: recipients, title: title, plain: plain, rich: rich, sender: address }
     }
@@ -55,8 +37,6 @@ struct Message {
 let mailer: string = "log"
 let sentMessages: Message[] = []
 
-// connect reads mail.default. The app calls it once while it boots, and it
-// registers the job mail.queue dispatches.
 fn connect(): void throws Exception {
     mailer = config.get("mail.default", "log")
     if (mailer != "smtp" && mailer != "log" && mailer != "array") {
@@ -66,18 +46,15 @@ fn connect(): void throws Exception {
     queue.register("savy:send-mail", sendQueued)
 }
 
-// to starts a message to an address.
 fn to(address: string): Message {
     return Message { recipients: [address], title: "", plain: "", rich: "", sender: "" }
 }
 
-// send delivers a message to each of its recipients.
 fn send(m: Message): void throws Exception {
     deliver(m)
 }
 
-// deliver is send, under a name a statement can begin with inside this
-// module, where a bare send(...) is a channel send.
+// Inside this module a statement starting with send(...) is a channel send.
 private fn deliver(m: Message): void throws Exception {
     if (m.recipients.len() == 0) {
         throw Exception("A message needs a recipient")
@@ -118,8 +95,6 @@ private fn deliver(m: Message): void throws Exception {
     }
 }
 
-// queue sends a message from a queue worker, so a request does not wait on
-// the mail server.
 fn queue(m: Message): void throws Exception {
     queue.dispatch(
         "savy:send-mail",
@@ -127,7 +102,6 @@ fn queue(m: Message): void throws Exception {
     )
 }
 
-// sent is what the array mailer kept, for a test to check.
 fn sent(): Message[] {
     return sentMessages
 }

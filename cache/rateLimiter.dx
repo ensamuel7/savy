@@ -8,16 +8,6 @@ import "@/cache/cache"
 type Handler = fn(http.HttpRequest): http.HttpResponse
 type Middleware = fn(http.HttpRequest, Handler): http.HttpResponse
 
-// Rate limiting, as Laravel's RateLimiter: attempts counted by key in the
-// cache, for a window that starts with the first one. It counts in whichever
-// store CACHE_STORE names, so on the database or Redis every process and
-// server shares the count.
-//
-//     if (!rateLimiter.attempt("send-code:" + user.id, 3, 60)) {
-//         return response.send(429, { message: "Too Many Attempts." })
-//     }
-
-// hit counts an attempt and is how many there have been in the window.
 fn hit(key: string, decaySeconds: int = 60): long throws Exception {
     let expires: long = time.unixNow() + num.toLong(decaySeconds)
     cache.add("limiter:" + key + ":timer", "" + expires, decaySeconds)
@@ -42,8 +32,6 @@ fn remaining(key: string, maxAttempts: int): long throws Exception {
     return left
 }
 
-// attempt counts an attempt unless the key has had maxAttempts already, and
-// says whether it was allowed.
 fn attempt(key: string, maxAttempts: int, decaySeconds: int = 60): bool throws Exception {
     if (tooManyAttempts(key, maxAttempts)) {
         return false
@@ -53,7 +41,6 @@ fn attempt(key: string, maxAttempts: int, decaySeconds: int = 60): bool throws E
     return true
 }
 
-// availableIn is how many seconds until the key's window ends.
 fn availableIn(key: string): long throws Exception {
     let at: long = str.toLong(cache.get("limiter:" + key + ":timer", "0"))
     let left: long = at - time.unixNow()
@@ -69,14 +56,6 @@ fn clear(key: string): void throws Exception {
     cache.forget("limiter:" + key + ":timer")
 }
 
-// throttle is middleware allowing maxAttempts requests per decaySeconds from
-// each caller, as Laravel's throttle:60,1, answering 429 with Retry-After
-// beyond that:
-//
-//     route.group("/api", [rateLimiter.throttle(60, 60)], fn(): void { ... })
-//
-// A caller is its bearer token when it sends one, otherwise its address as
-// the proxy in front reports it in X-Forwarded-For or X-Real-IP.
 fn throttle(maxAttempts: int, decaySeconds: int = 60): Middleware {
     return fn(req: http.HttpRequest, next: Handler): http.HttpResponse {
         let key: string = "throttle:" + caller(req)
@@ -113,7 +92,6 @@ fn throttle(maxAttempts: int, decaySeconds: int = 60): Middleware {
     }
 }
 
-// caller names who a request comes from, for counting.
 fn caller(req: http.HttpRequest): string {
     if (req.headers.has("authorization")) {
         return crypto.sha256Hex(req.headers.get("authorization"))

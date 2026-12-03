@@ -4,18 +4,6 @@ import "num"
 import "time"
 import "@/support/strings"
 
-// An HTTP client, as Laravel's Http facade: a request is built up, then sent.
-//
-//     let res: client.Response = client.request()
-//         .withToken(apiKey)
-//         .timeout(5)
-//         .retry(3, 200)
-//         .post("https://api.example.com/orders", { item: "book" })
-//
-//     if (res.successful()) {
-//         let id: long = res.json()["id"].asLong()
-//     }
-
 struct Response {
     status: int
     body: string
@@ -45,7 +33,6 @@ struct Response {
         return json.decode(body)
     }
 
-    // header is a response header, matched case-insensitively, or "".
     fn header(name: string): string {
         let want: string = name.toLower() + ":"
         foreach (headers.split("\n") as line) {
@@ -79,19 +66,14 @@ struct PendingRequest {
         return withHeader("Accept", contentType)
     }
 
-    // timeout is the most a request may take, in seconds.
     fn timeout(seconds: int): PendingRequest {
         return PendingRequest { headers: headers, timeoutMs: seconds * 1000, tries: tries, sleepMs: sleepMs, form: form }
     }
 
-    // retry sends a request again, up to times in all, when it could not
-    // connect or the server answered 5xx, waiting sleepMs between tries.
     fn retry(times: int, sleepMs: int = 0): PendingRequest {
         return PendingRequest { headers: headers, timeoutMs: timeoutMs, tries: times, sleepMs: sleepMs, form: form }
     }
 
-    // asForm sends a body as a form, application/x-www-form-urlencoded,
-    // rather than JSON.
     fn asForm(): PendingRequest {
         return PendingRequest { headers: headers, timeoutMs: timeoutMs, tries: tries, sleepMs: sleepMs, form: true }
     }
@@ -158,7 +140,6 @@ struct PendingRequest {
     }
 }
 
-// request starts a request with no headers, the default timeout and one try.
 fn request(): PendingRequest {
     let none: string[] = []
     return PendingRequest { headers: none, timeoutMs: 0, tries: 1, sleepMs: 0, form: false }
@@ -172,7 +153,6 @@ fn post(url: string, data: json.Value): Response {
     return request().post(url, data)
 }
 
-// escape percent-encodes a form value.
 fn escape(s: string): string {
     let out: StringBuilder = StringBuilder()
     let hex: string = "0123456789ABCDEF"

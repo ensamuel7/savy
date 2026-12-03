@@ -80,15 +80,12 @@ fn serve(port: int): void {
     http.listen(port)
 }
 
-// list prints every route, as route:list does.
 fn list(): void {
     foreach (routes as r) {
         fmt.println("  " + r.method + "\t" + r.path)
     }
 }
 
-// rescued answers 500 for an exception a handler lets escape, such as a
-// database error, rather than letting it end the server.
 private fn rescued(handler: Handler): Handler {
     return fn(req: http.HttpRequest): http.HttpResponse {
         try {

@@ -9,23 +9,6 @@ import "@/mail/mail"
 import "@/queue/queue"
 import "@/support/strings"
 
-// Notifications, as Laravel's: one message to a user on the channels it names.
-//
-//     mail       an email, the notification's message, to the user's address
-//     database   a row in the notifications table, read back for a bell icon
-//     broadcast  an event on the user's private channel, which Laravel Echo's
-//                .notification() hears as it hears Laravel's own
-//
-//     notify.send(
-//         notify.to(user.id, user.email),
-//         notify.notification("InvoicePaid")
-//             .via(["mail", "database", "broadcast"])
-//             .mail(mail.to(user.email).subject("Invoice paid").text("Thanks!"))
-//             .with({ invoiceId: invoice.id, amount: invoice.amount })
-//     )
-
-// Who a notification goes to: an id for the database and broadcast channels,
-// an address for mail, and the private channel it is broadcast on.
 struct Notifiable {
     id: long
     email: string
@@ -42,19 +25,15 @@ struct Notification {
         return Notification { kind: kind, channels: names, message: message, payload: payload }
     }
 
-    // mail is the email the mail channel sends; with no recipient, it goes to
-    // the notifiable's address.
     fn mail(m: mail.Message): Notification {
         return Notification { kind: kind, channels: channels, message: m, payload: payload }
     }
 
-    // with is the data the database row keeps and the broadcast carries.
     fn with(data: json.Value): Notification {
         return Notification { kind: kind, channels: channels, message: message, payload: data }
     }
 }
 
-// A notification as the database keeps it.
 struct Stored {
     id: string
     kind: string
@@ -63,7 +42,6 @@ struct Stored {
     createdAt: long
 }
 
-// to names a user: by id and address, broadcast on private-users.<id>.
 fn to(id: long, email: string = ""): Notifiable {
     return Notifiable { id: id, email: email, channel: "private-users." + id }
 }
@@ -75,12 +53,10 @@ fn notification(kind: string): Notification {
     return Notification { kind: kind, channels: none, message: mail.Message { recipients: empty, title: "", plain: "", rich: "", sender: "" }, payload: nothing }
 }
 
-// send delivers a notification on each of its channels, now.
 fn send(n: Notifiable, note: Notification): void throws Exception {
     deliver(n, note)
 }
 
-// queue delivers a notification from a queue worker.
 fn queue(n: Notifiable, note: Notification): void throws Exception {
     queue.dispatch("savy:send-notification", {
         id: n.id,
@@ -96,12 +72,10 @@ fn queue(n: Notifiable, note: Notification): void throws Exception {
     })
 }
 
-// register adds the job queue() dispatches. The app calls it while it boots.
 fn register(): void {
     queue.register("savy:send-notification", sendQueued)
 }
 
-// unread is a user's unread notifications, newest first.
 fn unread(userId: long): Stored[] throws Exception {
     return stored(userId, true)
 }

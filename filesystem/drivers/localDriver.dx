@@ -1,7 +1,5 @@
 import "file"
 
-// Files on this machine, under the disk's root.
-
 fn put(path: string, contents: string): bool {
     let dir: string = directoryOf(path)
     if (!dir.isEmpty()) {

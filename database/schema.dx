@@ -1,8 +1,6 @@
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 
-// One column a Blueprint will write. type is written per dialect when the
-// table is created, so "id" and "boolean" mean the right thing on each.
 struct Column {
     name: string
     type: string
@@ -17,11 +15,6 @@ struct Column {
     hasFallback: bool
 }
 
-// A table's columns, as Laravel's Blueprint describes them. A column method
-// starts a column and the modifiers after it change that one:
-//
-//     table.string("email").unique()
-//     table.foreignId("user_id").constrained().cascadeOnDelete()
 struct Blueprint {
     table: string
     columns: Column[]
@@ -82,7 +75,6 @@ struct Blueprint {
         return add(name, "timestamp")
     }
 
-    // timestamps adds created_at and updated_at, both nullable.
     fn timestamps(): &Blueprint {
         add("created_at", "timestamp")
         nullable()
@@ -110,8 +102,6 @@ struct Blueprint {
         return add(name, "bigInteger")
     }
 
-    // constrained makes a foreignId reference a table's id: user_id references
-    // users unless another table is named.
     fn constrained(table: string = ""): &Blueprint {
         let target: string = table
         if (target.isEmpty()) {
@@ -159,8 +149,6 @@ struct Blueprint {
         return self
     }
 
-    // default's value is written as a quoted literal, which every database
-    // reads as the column's type.
     fn default(value: string): &Blueprint {
         let c: Column = self.pending
         c.fallback = value
@@ -181,7 +169,6 @@ struct Blueprint {
         return self
     }
 
-    // flush moves the column being described into the list.
     fn flush(): void {
         if (self.started) {
             self.columns.push(self.pending)
@@ -190,13 +177,6 @@ struct Blueprint {
     }
 }
 
-// create makes a table from what the body adds to its blueprint:
-//
-//     schema.create("users", fn(table: &schema.Blueprint): void {
-//         table.id()
-//         table.string("email").unique()
-//         table.timestamps()
-//     })
 fn create(table: string, body: fn(&Blueprint): void): void throws Exception {
     let t: Blueprint = blueprint(table)
     let ref: &Blueprint = t
@@ -225,8 +205,6 @@ fn create(table: string, body: fn(&Blueprint): void): void throws Exception {
     indexes(t)
 }
 
-// table changes an existing table: the columns the body adds are added, and
-// those it drops with dropColumn are dropped.
 fn table(table: string, body: fn(&Blueprint): void): void throws Exception {
     let t: Blueprint = blueprint(table)
     let ref: &Blueprint = t

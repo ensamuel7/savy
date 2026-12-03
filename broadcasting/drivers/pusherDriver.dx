@@ -4,28 +4,12 @@ import "str"
 import "ws"
 import "@/support/strings"
 
-// A WebSocket server speaking the Pusher protocol, version 7, as Laravel
-// Reverb does, so a browser connects with the stock Laravel Echo and pusher-js:
-//
-//     new Echo({ broadcaster: "reverb", key: "<BROADCAST_KEY>", wsHost: "localhost", wsPort: 8080, forceTLS: false })
-//
-// A public channel is joined freely. A private- or presence- channel needs
-// the signature the app's /broadcasting/auth endpoint gave the browser: an
-// HMAC-SHA256 of the socket id and channel, under the app's secret. Events a
-// client sends on a private or presence channel, named client-*, go to the
-// other members, which is how Echo's whisper works.
-//
-// The state is a few maps under one lock: request threads publish while the
-// server's thread reads and writes them.
-
 let mu: mutex = mutex
 let appKey: string = ""
 let appSecret: string = ""
 let nextId: int = 0
 
-// socket id by fd, the channels each fd is in, the fds in each channel, and
-// a presence member's channel_data by channel and fd. A list is held as text,
-// one entry per line.
+// Lists are held as text, one entry per line.
 let socketIds: map[string, string] = {}
 let channelsOf: map[string, string] = {}
 let membersOf: map[string, string] = {}
@@ -42,15 +26,11 @@ fn serve(key: string, secret: string, port: int): void {
     ws.listen(port)
 }
 
-// publish sends an event to everyone in a channel and says how many it
-// reached. The payload goes as the JSON text Pusher's data field carries.
 fn publish(channel: string, event: string, payload: json.Value): int {
     let frame: string = "{\"event\":" + strings.quoted(event) + ",\"channel\":" + strings.quoted(channel) + ",\"data\":" + strings.quoted(json.encode(payload)) + "}"
     return sendTo(channel, frame, -1)
 }
 
-// signature is what /broadcasting/auth answers for a private channel, or a
-// presence one with its channel_data.
 fn signature(socketId: string, channel: string, channelData: string, key: string, secret: string): string {
     let message: string = socketId + ":" + channel
     if (!channelData.isEmpty()) {
@@ -59,8 +39,6 @@ fn signature(socketId: string, channel: string, channelData: string, key: string
 
     return key + ":" + crypto.hmacSha256Hex(secret, message)
 }
-
-// ---- The connection ----
 
 fn opened(sock: ws.Conn, path: string): void {
     let route: string = path
@@ -107,8 +85,6 @@ fn received(sock: ws.Conn, msg: string): void {
         return
     }
 
-    // A client event goes to the channel's other members, on a channel that
-    // needed authorizing and that the sender is in.
     let channel: string = m["channel"].asString()
     if (event.startsWith("client-") && authorized(channel) && isMember(sock.fd, channel)) {
         let frame: string = "{\"event\":" + strings.quoted(event) + ",\"channel\":" + strings.quoted(channel) + ",\"data\":" + json.encode(m["data"]) + "}"
@@ -134,8 +110,6 @@ fn gone(sock: ws.Conn): void {
     channelsOf.remove(fd)
     mu.unlock()
 }
-
-// ---- Channels ----
 
 fn subscribe(sock: ws.Conn, data: json.Value): void {
     let channel: string = data["channel"].asString()
@@ -172,8 +146,6 @@ fn subscribe(sock: ws.Conn, data: json.Value): void {
     }
 }
 
-// join adds fd to a channel, and says whether it is the first connection of
-// its presence member there, whose arrival the others are told of.
 fn join(fd: int, channel: string, channelData: string): bool {
     let key: string = "" + fd
     let user: string = userOf(channelData)
@@ -194,8 +166,6 @@ fn join(fd: int, channel: string, channelData: string): bool {
     return first && !already
 }
 
-// leave takes fd out of a channel; the others in a presence channel are told
-// when its member's last connection there goes.
 fn leave(fd: int, channel: string, unlist: bool): void {
     let key: string = "" + fd
     mu.lock()
@@ -227,8 +197,6 @@ fn leave(fd: int, channel: string, unlist: bool): void {
     }
 }
 
-// presenceData is the members a presence channel's new subscriber is told
-// of: each user once, with the info its channel_data gave.
 fn presenceData(channel: string): string {
     mu.lock()
     let members: string = textAt(membersOf, channel)
@@ -255,8 +223,6 @@ fn presenceData(channel: string): string {
     return "{\"presence\":{\"ids\":[" + strings.join(idList, ",") + "],\"hash\":{" + strings.join(hash, ",") + "},\"count\":" + ids.len() + "}}"
 }
 
-// sendTo writes a frame to every connection in a channel but one, -1 for
-// none, and says how many it reached.
 fn sendTo(channel: string, frame: string, except: int): int {
     mu.lock()
     let members: string = textAt(membersOf, channel)
@@ -280,13 +246,11 @@ fn isMember(fd: int, channel: string): bool {
     return found
 }
 
-// authorized says whether a channel needs the auth endpoint's signature.
 fn authorized(channel: string): bool {
     return channel.startsWith("private-") || channel.startsWith("presence-")
 }
 
-// hasUser says whether a presence member has a connection in a channel other
-// than skip. The caller holds the lock.
+// The caller holds the lock.
 private fn hasUser(channel: string, user: string, skip: string): bool {
     foreach (lines(textAt(membersOf, channel)) as key) {
         if (key != skip && userOf(textAt(presence, channel + "\n" + key)) == user) {

@@ -1,8 +1,5 @@
 import "str"
 
-// The cache in this process's memory. Request handlers run on several
-// threads, so every read and write holds the lock.
-
 let mu: mutex = mutex
 let values: map[string, string] = {}
 let expires: map[string, long] = {}
@@ -73,7 +70,7 @@ fn flush(): void {
     mu.unlock()
 }
 
-// live says whether key holds an unexpired value. The caller holds the lock.
+// The caller holds the lock.
 private fn live(key: string, now: long): bool {
     if (!values.has(key)) {
         return false

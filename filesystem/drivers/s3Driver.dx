@@ -4,10 +4,6 @@ import "num"
 import "time"
 import "@/support/strings"
 
-// Files in Amazon S3, or a service that speaks its API (MinIO, Cloudflare R2,
-// DigitalOcean Spaces) at an endpoint of its own. Every request is signed with
-// AWS Signature Version 4.
-
 struct Bucket {
     name: string
     region: string
@@ -39,12 +35,10 @@ fn delete(b: Bucket, path: string): bool {
     return status == 204 || status == 200
 }
 
-// url is the object's address: public when the bucket allows it.
 fn url(b: Bucket, path: string): string {
     return base(b) + "/" + encodePath(path)
 }
 
-// request sends one signed request.
 fn request(b: Bucket, method: string, path: string, body: string, contentType: string): Reply {
     let now: long = time.unixNow()
     let amzDate: string = time.format(now, "%Y%m%dT%H%M%SZ")
@@ -95,8 +89,6 @@ fn request(b: Bucket, method: string, path: string, body: string, contentType: s
     return Reply { status: res.statusCode, body: res.body, headers: res.headers }
 }
 
-// base is the bucket's address: virtual-hosted on AWS, path-style at an
-// endpoint of the bucket's own.
 fn base(b: Bucket): string {
     if (!b.endpoint.isEmpty()) {
         let e: string = b.endpoint
@@ -110,8 +102,6 @@ fn base(b: Bucket): string {
     return "https://" + b.name + ".s3." + b.region + ".amazonaws.com"
 }
 
-// encodePath percent-encodes each part of a key, as SigV4's canonical URI
-// needs, leaving the slashes between them.
 fn encodePath(path: string): string {
     let parts: string[] = []
     foreach (path.split("/") as part) {

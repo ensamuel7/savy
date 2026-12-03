@@ -1,9 +1,5 @@
 import "github.com/ensamuel7/dex-modules/redis"
 
-// The cache in Redis: a string key per value, expired by Redis itself. The
-// client keeps a pool of connections, so requests on different threads reach
-// Redis at once.
-
 let client: redis.Client? = null
 
 fn connect(host: string, port: int, password: string): void throws Exception {
@@ -18,7 +14,6 @@ fn has(key: string): bool throws Exception {
     return call(["EXISTS", key]).number == 1
 }
 
-// get is the value, or "" when there is none.
 fn get(key: string): string throws Exception {
     return call(["GET", key]).text
 }
@@ -32,7 +27,6 @@ fn put(key: string, value: string, seconds: int): void throws Exception {
     call(["SET", key, value])
 }
 
-// add is SET NX, which answers OK only when it set the key.
 fn add(key: string, value: string, seconds: int): bool throws Exception {
     if (seconds > 0) {
         return call(["SET", key, value, "NX", "EX", "" + seconds]).text == "OK"
@@ -49,9 +43,6 @@ fn increment(key: string, by: long): long throws Exception {
     return call(["INCRBY", key, "" + by]).number
 }
 
-// flush removes the keys under the cache's prefix, and only those, so a
-// Redis shared with queues or other apps keeps their keys. With no prefix it
-// is every key in the database.
 fn flush(prefix: string): void throws Exception {
     let script: string = "local keys = redis.call('KEYS', ARGV[1]) for i = 1, #keys, 5000 do redis.call('DEL', unpack(keys, i, math.min(i + 4999, #keys))) end return #keys"
     call(["EVAL", script, "0", prefix + "*"])

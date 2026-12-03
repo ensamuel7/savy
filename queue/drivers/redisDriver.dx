@@ -2,11 +2,6 @@ import "time"
 import "num"
 import "github.com/ensamuel7/dex-modules/redis"
 
-// A queue in Redis, as Laravel's Redis queue keeps one: a list of payloads,
-// a sorted set of delayed ones scored by when they are due, and a list of the
-// ones a worker has taken. A worker waits on BLMOVE, so an idle queue costs
-// no polling and a pushed job starts at once.
-
 let shared: int = -1
 let lock: mutex = mutex
 let clients: redis.Client[] = []
@@ -15,9 +10,6 @@ fn connect(host: string, port: int, password: string): void throws Exception {
     shared = open(host, port, password, 8)
 }
 
-// open gives a worker a client of its own, one connection, as a blocking
-// BLMOVE holds its socket for as long as it waits. The handle it answers is
-// what the worker passes back.
 fn open(host: string, port: int, password: string, size: int = 1): int throws Exception {
     let c: redis.Client? = null
     try {
@@ -47,16 +39,12 @@ fn push(queue: string, payload: string, delay: int): void throws Exception {
     call(shared, ["ZADD", key(queue) + ":delayed", "" + due, payload])
 }
 
-// migrate moves the delayed jobs that are due onto the queue. A worker calls
-// it about once a second rather than before every job.
 fn migrate(h: int, queue: string): void throws Exception {
     let script: string =
         "local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1]) for _, p in ipairs(due) do redis.call('ZREM', KEYS[1], p) redis.call('LPUSH', KEYS[2], p) end return #due"
     call(h, ["EVAL", script, "2", key(queue) + ":delayed", key(queue), "" + time.unixNow()])
 }
 
-// pop waits up to a second for a job, moving it to the reserved list as it
-// is taken. "" when none came.
 fn pop(h: int, queue: string): string throws Exception {
     return call(h, ["BLMOVE", key(queue), key(queue) + ":reserved", "RIGHT", "LEFT", "1"]).text
 }
@@ -65,8 +53,6 @@ fn delete(h: int, queue: string, payload: string): void throws Exception {
     call(h, ["LREM", key(queue) + ":reserved", "1", payload])
 }
 
-// release takes a job off the reserved list and queues it again, as the new
-// payload that counts the attempt.
 fn release(h: int, queue: string, payload: string, again: string, delay: int): void throws Exception {
     delete(h, queue, payload)
     let due: long = time.unixNow() + num.toLong(delay)

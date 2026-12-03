@@ -6,20 +6,12 @@ import "@/database/connection"
 import "@/database/query"
 import "@/support/strings"
 
-// Related rows grouped by the key of the row they belong to: a user's posts,
-// or a post's tags. It is loaded for many parents with one query, so a list
-// of users and their posts costs two queries, never one per user.
-//
-// items holds the rows; order lists their positions grouped by key, so a
-// group is a run of order, found through starts and counts.
 struct Many<C> {
     items: C[]
     order: int[]
     starts: map[string, int]
     counts: map[string, int]
 
-    // of is the rows that belong to the parent with this key, in the order
-    // the related query gave them.
     fn of(key: long): C[] {
         let out: C[] = []
         let k: string = "${key}"
@@ -45,7 +37,6 @@ struct Many<C> {
     }
 }
 
-// The one related row each key has: a post's author, or a user's profile.
 struct One<C> {
     items: C[]
     index: map[string, int]
@@ -64,20 +55,6 @@ struct One<C> {
     }
 }
 
-// The relationship functions a model's relations function calls, one line
-// each, as Laravel's relationship methods:
-//
-//     fn relations(r: builder.Relations<User>): void throws Exception {
-//         relation.hasMany(r, "posts", Post.query().latest())
-//         relation.belongsToMany(r, "roles", Role.query())
-//     }
-//
-// Each loads its relationship only when it is the one asked for, for all the
-// rows at once with one query, and puts each row's share in the model's field
-// of the same name. Keys left out follow Laravel's conventions, from the
-// model names: a user's posts by user_id, its roles through role_user.
-
-// hasMany: a user has many posts, found by their user_id.
 fn hasMany<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, foreignKey: string = "", localKey: string = "id"): void throws Exception {
     if (!asked(r, name)) {
         return
@@ -99,7 +76,6 @@ fn hasMany<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, f
     }
 }
 
-// hasOne: a user has one profile, found by its user_id.
 fn hasOne<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, foreignKey: string = "", localKey: string = "id"): void throws Exception {
     if (!asked(r, name)) {
         return
@@ -121,8 +97,6 @@ fn hasOne<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, fo
     }
 }
 
-// belongsTo: a post belongs to its author, by the post's foreign key, which is
-// the relationship's name and _id unless given: author_id.
 fn belongsTo<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, foreignKey: string = "", ownerKey: string = "id"): void throws Exception {
     if (!asked(r, name)) {
         return
@@ -144,8 +118,6 @@ fn belongsTo<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>,
     }
 }
 
-// belongsToMany: a user belongs to many roles, through a pivot table named
-// for both models in alphabetical order, role_user, with a key for each.
 fn belongsToMany<P, C>(r: query.Relations<P>, name: string, related: query.Query<C>, pivot: string = "", foreignPivotKey: string = "", relatedPivotKey: string = "", parentKey: string = "id", relatedKey: string = "id"): void throws Exception {
     if (!asked(r, name)) {
         return
@@ -182,8 +154,6 @@ fn belongsToMany<P, C>(r: query.Relations<P>, name: string, related: query.Query
     }
 }
 
-// asked says whether this is the relationship the request is for, and marks
-// it found.
 fn asked<P>(r: query.Relations<P>, name: string): bool {
     if (r.name != name || r.rows.len() == 0) {
         return r.name == name
@@ -194,7 +164,6 @@ fn asked<P>(r: query.Relations<P>, name: string): bool {
     return true
 }
 
-// fieldOf is the model's field a relationship fills: the one of its name.
 fn fieldOf<P>(sample: P, name: string): int throws Exception {
     let at: int = reflect.indexOf(sample, name)
     if (at < 0) {
@@ -204,7 +173,6 @@ fn fieldOf<P>(sample: P, name: string): int throws Exception {
     return at
 }
 
-// modelName is a model's name in snake_case, as keys and pivots use it.
 fn modelName<P>(sample: P): string {
     let name: string = reflect.typeName(sample)
     let dot: int = name.indexOf(".")
@@ -215,13 +183,10 @@ fn modelName<P>(sample: P): string {
     return strings.snake(name)
 }
 
-// modelKey is the foreign key that names a model: user_id.
 fn modelKey<P>(sample: P): string {
     return modelName(sample) + "_id"
 }
 
-// manyOf loads, for every parent at once, the related rows whose foreign key
-// names one: one query, grouped by a counting sort.
 fn manyOf<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localKey: string): Many<C> throws Exception {
     let keys: string[] = keysOf(parents, localKey)
     let rows: C[] = []
@@ -232,7 +197,6 @@ fn manyOf<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, local
     return grouped(rows, keysOf(rows, foreignKey))
 }
 
-// oneOf is manyOf with one row a parent; the first the query gives wins.
 fn oneOf<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localKey: string): One<C> throws Exception {
     let keys: string[] = keysOf(parents, localKey)
     let rows: C[] = []
@@ -243,7 +207,6 @@ fn oneOf<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localK
     return indexed(rows, keysOf(rows, foreignKey))
 }
 
-// ownerOf loads the row each child's foreign key names.
 fn ownerOf<P, C>(children: P[], related: query.Query<C>, foreignKey: string, ownerKey: string): One<C> throws Exception {
     let keys: string[] = distinct(keysOf(children, foreignKey))
     let rows: C[] = []
@@ -254,7 +217,6 @@ fn ownerOf<P, C>(children: P[], related: query.Query<C>, foreignKey: string, own
     return indexed(rows, keysOf(rows, ownerKey))
 }
 
-// throughPivot loads the related rows a pivot table links to the parents.
 fn throughPivot<P, C>(parents: P[], related: query.Query<C>, pivot: string, foreignPivotKey: string, relatedPivotKey: string, parentKey: string, relatedKey: string): Many<C> throws Exception {
     let keys: string[] = keysOf(parents, parentKey)
     let empty: int[] = []
@@ -286,8 +248,6 @@ fn throughPivot<P, C>(parents: P[], related: query.Query<C>, pivot: string, fore
         rows = related.keeping(relatedKey).whereIn(relatedKey, ids).get()
     }
 
-    // Each pivot row is one membership; a related row shared by two parents
-    // is held once and listed in both groups.
     let at: map[string, int] = {}
     let rowKeys: string[] = keysOf(rows, relatedKey)
     for (let i: int = 0; i < rowKeys.len(); i++) {
@@ -306,9 +266,6 @@ fn throughPivot<P, C>(parents: P[], related: query.Query<C>, pivot: string, fore
     return groupedBy(rows, memberOwners, memberRows)
 }
 
-
-// keysOf reads one column of every row as text, from the field the column
-// maps to: its db tag, or the field whose snake_case is the column.
 fn keysOf<T>(rows: T[], column: string): string[] {
     let out: string[] = []
     if (rows.len() == 0) {
@@ -338,9 +295,6 @@ fn fieldFor<T>(sample: T, column: string): int {
     return -1
 }
 
-// grouped groups rows by their keys in two passes, a counting sort: count
-// each key's rows, then place each row at its key's next slot. Linear, and
-// within a group the rows keep the related query's order.
 fn grouped<C>(rows: C[], keys: string[]): Many<C> {
     let positions: int[] = []
     for (let i: int = 0; i < rows.len(); i++) {

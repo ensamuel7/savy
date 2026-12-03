@@ -1,22 +1,14 @@
 import "@/database/connection"
 import "@/database/query"
 
-// connect opens the connection config names as database.default. The app
-// calls it while it boots; a handler never needs to.
 fn connect(): void throws Exception {
     connection.connect()
 }
 
-// statement runs SQL that returns no rows, such as a CREATE INDEX.
 fn statement(sql: string): int {
     return connection.statement(sql)
 }
 
-// table starts a query on one table. The sample is an empty struct whose
-// fields are the columns to read, each the snake_case of its field name, or
-// the field's db tag when it has one:
-//
-//     db.table("users", User {}).where("email", "=", email).first()
 fn table<T>(name: string, sample: T): query.Query<T> {
     return query.table(name, sample)
 }

@@ -22,8 +22,6 @@ struct Application {
     name: string
     seeders: Step[]
 
-    // run does what the command line asks, as artisan would: serve with no
-    // arguments, or one of the commands below.
     fn run(): void throws Exception {
         let args: string[] = os.args()
         let command: string = "serve"
@@ -95,8 +93,7 @@ struct Application {
             }
             case "schedule:run": {
                 schedule.run()
-                // The tasks run on their own threads; this waits for them
-                // to have started before the process exits.
+                // Lets the task threads start before the process exits.
                 time.sleep(100)
             }
             case "schedule:work": {
@@ -114,9 +111,6 @@ struct Application {
     }
 }
 
-// What bootstrap/app.dx describes: the config files to load, the routes,
-// migrations, seeders, jobs and schedule. configure() starts one, as
-// Laravel's Application::configure() does, and create() boots it.
 struct Builder {
     configs: Step[]
     routes: Step[]
@@ -151,19 +145,14 @@ struct Builder {
         return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: files, channels: channels, events: events }
     }
 
-    // withBroadcasting registers who may join which channels: routes/channels.dx.
     fn withBroadcasting(files: Step[]): Builder {
         return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: files, events: events }
     }
 
-    // withEvents registers the app's listeners: app/events.dx.
     fn withEvents(files: Step[]): Builder {
         return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: files }
     }
 
-    // create loads .env, then the config files, opens the database, the queue,
-    // the cache and broadcasting when they are configured, and registers the
-    // rest.
     fn create(): Application throws Exception {
         env.load(".env")
         foreach (configs as step) {
@@ -213,9 +202,7 @@ fn configure(): Builder {
     return Builder { configs: none, routes: none, migrations: none, seeders: none, jobs: none, schedules: none, channels: none, events: none }
 }
 
-// generateKey sets APP_KEY in .env to a new key when it is empty, as
-// key:generate does, and otherwise prints one: a key already in use is never
-// replaced, since what it encrypted could not be read again.
+// A key in use is never replaced: what it encrypted could not be read again.
 private fn generateKey(): void {
     let key: string = crypt.generateKey()
     let text: string = file.read(".env")
@@ -235,7 +222,6 @@ private fn generateKey(): void {
     fmt.println("  " + key)
 }
 
-// option reads --name=value from the arguments, or the fallback.
 private fn option(args: string[], name: string, fallback: string): string {
     foreach (args as a) {
         if (a.startsWith("--" + name + "=")) {

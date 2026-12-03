@@ -1,13 +1,11 @@
 import "json"
 
-// quoted writes a string as a JSON string literal.
 fn quoted(s: string): string {
     let one: string[] = [s]
     let text: string = json.encode(one)
     return text.substring(1, text.len() - 1)
 }
 
-// snake turns a field name into its column: createdAt is created_at.
 fn snake(name: string): string {
     let out = StringBuilder()
     for (let i: int = 0; i < name.len(); i++) {
@@ -23,8 +21,6 @@ fn snake(name: string): string {
     return out.toString()
 }
 
-// words turns a key into what a message calls it: first_name and firstName
-// are both "first name".
 fn words(key: string): string {
     return snake(key).replace("_", " ")
 }

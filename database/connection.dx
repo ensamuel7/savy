@@ -2,13 +2,6 @@ import "db"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/config/config"
 
-// The connections queries run on: a pool of up to poolSize, opened as they
-// are needed. Each statement takes a free connection and gives it back when
-// it is finalized, so requests on different threads query at once rather than
-// queueing behind one connection, and SQLite in WAL mode lets any number of
-// readers run beside a writer. A connection is only ever used by one thread at
-// a time. When all are busy, a statement waits for one to come back; no query
-// in Savy is prepared while another is still open, so the wait always ends.
 let conn: int = -1
 let dialect: dexqu.Dialect = dexqu.Dialect.SQLite
 let driver: string = "sqlite"
@@ -21,8 +14,6 @@ let free: chan int = channel(int)
 let owners: map[int, int] = {}
 let pinned: int = -1
 
-// connect opens the connection config names as database.default. The app
-// calls it once while it boots, after the config files have loaded.
 fn connect(): void throws Exception {
     let name: string = config.get("database.default", "sqlite")
     base = "database.connections." + name + "."
@@ -59,8 +50,7 @@ fn connect(): void throws Exception {
     }
 
     if (driver == "sqlite") {
-        // WAL lets reads go on beside a write, and is kept by the database
-        // file, so the connections opened later find it already set.
+        // The database file keeps WAL, so later connections find it set.
         db.exec(conn, "PRAGMA journal_mode = " + config.get(base + "journal_mode", "wal"))
     }
 
@@ -68,14 +58,9 @@ fn connect(): void throws Exception {
     send(free, conn)
 }
 
-// open opens one more connection to the configured database.
 private fn open(): int {
     let c: int = db.open(driver, dsn)
     if (c >= 0 && driver == "sqlite") {
-        // A write waits up to busy_timeout for another writer rather than
-        // failing at once, and NORMAL syncs at checkpoints rather than on
-        // every commit, which WAL keeps safe against a crash of the app (not
-        // of the machine).
         db.exec(c, "PRAGMA busy_timeout = " + config.integer(base + "busy_timeout", 5000))
         db.exec(c, "PRAGMA synchronous = " + config.get(base + "synchronous", "normal"))
         db.exec(c, "PRAGMA foreign_keys = ON")
@@ -84,9 +69,6 @@ private fn open(): int {
     return c
 }
 
-// acquire takes a connection to run a statement on: the pinned one inside a
-// transaction, a new one while the pool has room, or else the next one given
-// back.
 private fn acquire(): int throws Exception {
     lock.lock()
     let c: int = pinned
@@ -115,7 +97,6 @@ private fn acquire(): int throws Exception {
     return c
 }
 
-// release gives a connection back to the pool.
 private fn release(c: int): void {
     lock.lock()
     let held: bool = c == pinned
@@ -125,9 +106,6 @@ private fn release(c: int): void {
     }
 }
 
-// transaction runs step on one connection, between BEGIN and COMMIT, and
-// rolls it back if step throws. Every statement runs on that connection
-// until it ends, so it is for commands, such as migrate, not for requests.
 fn transaction(step: fn(): void): void throws Exception {
     let c: int = acquire()
     lock.lock()
@@ -172,9 +150,6 @@ fn statement(sql: string): int throws Exception {
     return n
 }
 
-// prepare compiles a built query and binds its arguments. Step it with
-// db.next, read with db.fill, and release it with finalize, which gives its
-// connection back.
 fn prepare(q: dexqu.Query): int throws Exception {
     let c: int = acquire()
     let st: int = db.prepare(c, q.sql)
@@ -215,7 +190,6 @@ fn prepare(q: dexqu.Query): int throws Exception {
     return st
 }
 
-// finalize releases a statement prepare made, and gives back its connection.
 fn finalize(st: int): void {
     db.finalize(st)
     lock.lock()
@@ -231,8 +205,6 @@ fn finalize(st: int): void {
     }
 }
 
-// scalar runs a query and answers its first column of its first row as a
-// number: a COUNT(*), or an id.
 fn scalar(q: dexqu.Query): long throws Exception {
     let st: int = prepare(q)
     let n: long = 0
@@ -244,7 +216,6 @@ fn scalar(q: dexqu.Query): long throws Exception {
     return n
 }
 
-// run executes a query that returns no rows and answers how many it changed.
 fn run(q: dexqu.Query): int throws Exception {
     let st: int = prepare(q)
     db.step(st)

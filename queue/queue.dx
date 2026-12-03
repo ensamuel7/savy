@@ -9,24 +9,16 @@ import "@/queue/drivers/databaseDriver"
 import "@/queue/drivers/redisDriver"
 import "@/support/strings"
 
-// A job's handler: it gets the data the job was dispatched with, and fails
-// by throwing.
 type Handler = fn(json.Value): void
 
 let names: string[] = []
 let handlers: Handler[] = []
 
-// register names a job, as a Laravel job class is named. app/jobs.dx calls it
-// for each job while the app boots:
-//
-//     queue.register("send-welcome-email", sendWelcomeEmail.handle)
 fn register(name: string, handler: Handler): void {
     names.push(name)
     handlers.push(handler)
 }
 
-// connect opens the queue's store when it is Redis. The app calls it while it
-// boots; the database queue uses the app's database connection.
 fn connect(): void throws Exception {
     if (driver() == "redis") {
         redisDriver.connect(
@@ -37,11 +29,6 @@ fn connect(): void throws Exception {
     }
 }
 
-// dispatch queues a job to be run by a worker, after delay seconds:
-//
-//     queue.dispatch("send-welcome-email", { userId: user.id })
-//
-// With the sync driver it runs at once, in the caller, as Laravel's does.
 fn dispatch(job: string, data: json.Value, delay: int = 0, onQueue: string = "default"): void throws Exception {
     if (find(job) < 0) {
         throw Exception("No job is registered as '" + job + "'")
@@ -66,10 +53,6 @@ fn dispatch(job: string, data: json.Value, delay: int = 0, onQueue: string = "de
     }
 }
 
-// afterResponse runs work on another thread, now, without storing it, so the
-// response does not wait for it: Laravel's defer(), which Dex keeps as a
-// keyword. For what can be lost if the process stops, such as warming a
-// cache; dispatch what must happen.
 fn afterResponse(task: fn(): void): void {
     spawn {
         try {
@@ -80,9 +63,6 @@ fn afterResponse(task: fn(): void): void {
     }
 }
 
-// work runs jobs from a queue until the process is stopped, on
-// queue.workers threads. With stopWhenEmpty it runs on this thread until the
-// queue has nothing due, then returns.
 fn work(onQueue: string, stopWhenEmpty: bool): void throws Exception {
     let workers: int = config.integer("queue.workers", 1)
     fmt.println("  Processing jobs from the [" + onQueue + "] queue on the " + driver() + " driver.")
@@ -120,7 +100,6 @@ fn clear(onQueue: string = "default"): void throws Exception {
     }
 }
 
-// A job that ran out of tries.
 struct Failed {
     id: long
     queue: string
@@ -147,8 +126,6 @@ fn failedJobs(): Failed[] throws Exception {
     return out
 }
 
-// retry queues failed jobs again with their attempts reset, and removes them
-// from failed_jobs: all of them, or the one with this id.
 fn retry(id: string = "all"): int throws Exception {
     let n: int = 0
     foreach (failedJobs() as f) {
@@ -234,8 +211,6 @@ private fn loop(onQueue: string, stopWhenEmpty: bool): void throws Exception {
             continue
         }
 
-        // Finished jobs are removed together once the batch is done: one
-        // write for the batch rather than one per job.
         let finished: string[] = []
         foreach (rows as row) {
             let env: json.Value = json.decode(row.payload)
@@ -259,8 +234,6 @@ private fn loop(onQueue: string, stopWhenEmpty: bool): void throws Exception {
     }
 }
 
-// run calls a job's handler and reports how it went, as Laravel's worker
-// does. It answers the error the job failed with, or "".
 private fn run(job: string, data: json.Value, attempt: int): string {
     let started: long = time.nowNs()
     let at: int = find(job)
@@ -282,7 +255,6 @@ private fn run(job: string, data: json.Value, attempt: int): string {
     return ""
 }
 
-// failed keeps a job that ran out of tries in failed_jobs, as Laravel does.
 private fn failed(onQueue: string, payload: string, error: string): void throws Exception {
     if (!connection.connected()) {
         fmt.println("  Failed job dropped, no database for failed_jobs: " + payload)
@@ -309,8 +281,6 @@ private fn report(job: string, started: long, status: string, detail: string): v
     fmt.println(line)
 }
 
-// envelope is a job's stored payload: its name, its data, and the attempts
-// so far, which the Redis queue keeps in the payload.
 private fn envelope(job: string, data: string, attempts: int): string {
     return "{\"job\":" + strings.quoted(job) + ",\"data\":" + data + ",\"attempts\":" + attempts + "}"
 }

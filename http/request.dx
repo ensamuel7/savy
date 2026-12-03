@@ -3,8 +3,6 @@ import "json"
 import "num"
 import "@/support/strings"
 
-// all is the request's input as one object: its JSON body, or its form body,
-// with the query string's values for keys the body does not have.
 fn all(req: http.HttpRequest): json.Value {
     let out = StringBuilder()
     out.append("{")
@@ -43,7 +41,6 @@ fn all(req: http.HttpRequest): json.Value {
     return json.decode(out.toString())
 }
 
-// input is one value of the request's input as a string, or the fallback.
 fn input(req: http.HttpRequest, key: string, fallback: string = ""): string {
     let v: json.Value = all(req)[key]
     if (v.isNull()) {
@@ -53,7 +50,6 @@ fn input(req: http.HttpRequest, key: string, fallback: string = ""): string {
     return v.asString()
 }
 
-// query is one value of the query string, or the fallback.
 fn query(req: http.HttpRequest, key: string, fallback: string = ""): string {
     let pairs: string[] = pairsOf(req.query)
     for (let i: int = 0; i + 1 < pairs.len(); i += 2) {
@@ -69,7 +65,6 @@ fn has(req: http.HttpRequest, key: string): bool {
     return all(req).has(key)
 }
 
-// bearerToken is the token an Authorization: Bearer header carries, or "".
 fn bearerToken(req: http.HttpRequest): string {
     let header: string = req.headers.get("authorization")
     if (!header.startsWith("Bearer ")) {
@@ -83,7 +78,6 @@ fn isJson(req: http.HttpRequest): bool {
     return req.headers.get("content-type").contains("json")
 }
 
-// parsedBody reads a form body into an object; anything else is read as JSON.
 fn parsedBody(req: http.HttpRequest): json.Value {
     if (req.body.isEmpty()) {
         return json.decode("{}")
@@ -108,8 +102,6 @@ fn parsedBody(req: http.HttpRequest): json.Value {
     return json.decode(req.body)
 }
 
-// pairsOf splits a=1&b=2 into its decoded keys and values, flat:
-// key, value, key, value.
 private fn pairsOf(text: string): string[] {
     let out: string[] = []
     if (text.isEmpty()) {
@@ -134,7 +126,6 @@ private fn pairsOf(text: string): string[] {
     return out
 }
 
-// decode undoes form encoding: + is a space and %XX a byte.
 private fn decode(s: string): string {
     if (!s.contains("%") && !s.contains("+")) {
         return s

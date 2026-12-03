@@ -4,8 +4,6 @@ import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 import "@/database/schema"
 
-// One migration: its name, conventionally its file's, and what applying and
-// reverting it do.
 struct Migration {
     name: string
     up: fn(): void
@@ -23,7 +21,6 @@ fn add(name: string, up: fn(): void, down: fn(): void): void {
     migrations.push(Migration { name: name, up: up, down: down })
 }
 
-// migrate applies every migration that has not run yet, as one new batch.
 fn migrate(): void throws Exception {
     ensureTable()
     let ran: Ran[] = history()
@@ -46,7 +43,6 @@ fn migrate(): void throws Exception {
     }
 }
 
-// rollback reverts the last batch, newest migration first.
 fn rollback(): void throws Exception {
     ensureTable()
     let ran: Ran[] = history()
@@ -59,7 +55,6 @@ fn rollback(): void throws Exception {
     revert(ran, batch)
 }
 
-// reset reverts every batch, newest first.
 fn reset(): void throws Exception {
     ensureTable()
     let ran: Ran[] = history()
@@ -68,7 +63,6 @@ fn reset(): void throws Exception {
     }
 }
 
-// fresh reverts everything, then applies everything again.
 fn fresh(): void throws Exception {
     reset()
     migrate()

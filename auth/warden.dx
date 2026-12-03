@@ -10,27 +10,6 @@ import "@/http/request"
 import "@/http/response"
 import "@/support/strings"
 
-// Warden: API tokens, as Laravel Sanctum's personal access tokens. A token
-// is given once, as "<id>|<secret>"; the database keeps only the SHA-256 of
-// the secret, so the table leaking leaks no token that works. A token may be
-// limited to abilities, may expire, and is revoked by deleting it.
-//
-//     let issued: warden.NewToken = warden.createToken(user.id, "iphone", ["orders:read"])
-//     return response.created({ token: issued.plainText })
-//
-// A request carries it as Authorization: Bearer <token>. The app's guard
-// turns it into its user:
-//
-//     fn user(req: http.HttpRequest): User? throws Exception {
-//         let t: warden.Token? = warden.token(req)
-//         if (t == null) {
-//             return null
-//         }
-//         return User.find(t.userId)
-//     }
-//
-// The personal_access_tokens table comes from the skeleton's migration.
-
 type Handler = fn(http.HttpRequest): http.HttpResponse
 type Middleware = fn(http.HttpRequest, Handler): http.HttpResponse
 
@@ -43,8 +22,6 @@ struct Token {
     expiresAt: long
     createdAt: long
 
-    // can says whether the token may do something: it was given the ability,
-    // or "*", every ability.
     fn can(ability: string): bool {
         return abilities.contains("*") || abilities.contains(ability)
     }
@@ -54,15 +31,11 @@ struct Token {
     }
 }
 
-// What createToken gives: the token, and the text to hand the client, which
-// is never seen again.
 struct NewToken {
     token: Token
     plainText: string
 }
 
-// createToken issues a token for a user, with abilities, "*" for all, and an
-// expiry in seconds, 0 for none.
 fn createToken(userId: long, name: string, abilities: string[] = ["*"], expiresIn: int = 0): NewToken throws Exception {
     let secret: string = crypto.randomHex(20)
     let now: long = time.unixNow()
@@ -94,9 +67,6 @@ fn createToken(userId: long, name: string, abilities: string[] = ["*"], expiresI
     return NewToken { token: t, plainText: "" + id + "|" + secret }
 }
 
-// find is the token a client's text names, or null when there is none, it
-// does not match, or it has expired. It notes when it was last used, at most
-// once a minute.
 fn find(plainText: string): Token? throws Exception {
     let bar: int = plainText.indexOf("|")
     if (bar <= 0) {
@@ -148,7 +118,6 @@ fn find(plainText: string): Token? throws Exception {
     return Token { id: id, userId: userId, name: name, abilities: list, lastUsedAt: lastUsed, expiresAt: expires, createdAt: created }
 }
 
-// token is the token a request carries as a bearer token, or null.
 fn token(req: http.HttpRequest): Token? throws Exception {
     let bearer: string = request.bearerToken(req)
     if (bearer.isEmpty()) {
@@ -158,7 +127,6 @@ fn token(req: http.HttpRequest): Token? throws Exception {
     return find(bearer)
 }
 
-// tokens lists a user's tokens, newest first, as a settings page shows them.
 fn tokens(userId: long): Token[] throws Exception {
     let st: int = connection.prepare(
         dexqu.from("personal_access_tokens")
@@ -188,17 +156,14 @@ fn tokens(userId: long): Token[] throws Exception {
     return out
 }
 
-// revoke deletes one token: signing out of one device.
 fn revoke(tokenId: long): void throws Exception {
     connection.run(dexqu.deleteFrom("personal_access_tokens").where(dexqu.col("id").eq(dexqu.bigint(tokenId))).build(connection.grammar()))
 }
 
-// revokeAll deletes every token a user has: signing out everywhere.
 fn revokeAll(userId: long): int throws Exception {
     return connection.run(dexqu.deleteFrom("personal_access_tokens").where(dexqu.col("tokenable_id").eq(dexqu.bigint(userId))).build(connection.grammar()))
 }
 
-// pruneExpired deletes expired tokens; schedule it daily.
 fn pruneExpired(): int throws Exception {
     let now: long = time.unixNow()
     return connection.run(
@@ -208,8 +173,6 @@ fn pruneExpired(): int throws Exception {
     )
 }
 
-// authenticate is middleware letting through only requests with a valid
-// token, as auth:sanctum: 401 otherwise.
 fn authenticate(req: http.HttpRequest, next: Handler): http.HttpResponse throws Exception {
     if (token(req) == null) {
         return response.unauthorized()
@@ -218,10 +181,6 @@ fn authenticate(req: http.HttpRequest, next: Handler): http.HttpResponse throws 
     return next(req)
 }
 
-// ability is middleware letting through only a token with every one of
-// these abilities: 403 otherwise, 401 without a valid token.
-//
-//     route.group("/admin", [warden.ability(["users:manage"])], fn(): void { ... })
 fn ability(abilities: string[]): Middleware {
     return fn(req: http.HttpRequest, next: Handler): http.HttpResponse {
         let t: Token? = null
@@ -245,7 +204,6 @@ fn ability(abilities: string[]): Middleware {
     }
 }
 
-// abilitiesText is a token's abilities as JSON, for a listing.
 fn abilitiesText(t: Token): string {
     let quoted: string[] = []
     foreach (t.abilities as a) {

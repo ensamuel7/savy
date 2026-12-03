@@ -8,8 +8,6 @@ import "@/database/connection"
 import "@/http/request"
 import "@/support/strings"
 
-// The messages validation failed with, by input key, in the order the rules
-// ran. A key can have several.
 struct Errors {
     keys: string[]
     messages: string[]
@@ -28,7 +26,6 @@ struct Errors {
         return keys.contains(key)
     }
 
-    // first is the first message for a key, or "".
     fn first(key: string): string {
         for (let i: int = 0; i < keys.len(); i++) {
             if (keys[i] == key) {
@@ -39,10 +36,6 @@ struct Errors {
         return ""
     }
 
-    // toJson is Laravel's shape: the first message, and every message by key.
-    //
-    //     {"message":"The email field is required. (and 1 more error)",
-    //      "errors":{"email":["The email field is required."],"age":[...]}}
     fn toJson(): string {
         let out = StringBuilder()
         let summary: string = ""
@@ -89,13 +82,11 @@ struct Errors {
         return out.toString()
     }
 
-    // response answers 422 with the messages, as Laravel does.
     fn response(): http.HttpResponse {
         return http.response(422, toJson(), "application/json")
     }
 }
 
-// The request's input read into T, and what was wrong with it.
 struct Validated<T> {
     data: T
     errors: Errors
@@ -109,27 +100,12 @@ struct Validated<T> {
     }
 }
 
-// validate reads the request's input into a T and checks it against the
-// rules in T's validate tags:
-//
-//     struct StoreUser {
-//         name: string `validate:"required|max:255"`
-//         email: string `validate:"required|email|unique:users,email"`
-//     }
-//
-//     let input = validator.validate(req, StoreUser {})
-//     if (input.failed()) {
-//         return input.response()
-//     }
-//
-// A field's input key is its json tag, or its name.
 fn validate<T>(req: http.HttpRequest, sample: T): Validated<T> throws Exception {
     let raw: json.Value = request.all(req)
     let data: T = json.decode(raw)
     return Validated<T> { data: data, errors: check(raw, sample) }
 }
 
-// check runs the rules in T's validate tags against the input.
 fn check<T>(input: json.Value, sample: T): Errors throws Exception {
     let errs: Errors = none()
     for (let i: int = 0; i < reflect.fieldCount(sample); i++) {
@@ -149,7 +125,6 @@ fn check<T>(input: json.Value, sample: T): Errors throws Exception {
     return errs
 }
 
-// field runs one key's rules, as "required|email|max:255", and adds what fails.
 fn field(errs: &Errors, input: json.Value, key: string, rules: string): void throws Exception {
     let value: json.Value = input[key]
     let list: string[] = rules.split("|")
@@ -180,7 +155,6 @@ fn field(errs: &Errors, input: json.Value, key: string, rules: string): void thr
     }
 }
 
-// failure is the message a rule fails with, or "" when the value passes.
 private fn failure(rule: string, arg: string, value: json.Value, input: json.Value, key: string, name: string, numeric: bool): string throws Exception {
     let text: string = value.asString()
     switch (rule) {
@@ -287,8 +261,6 @@ private fn failure(rule: string, arg: string, value: json.Value, input: json.Val
     return ""
 }
 
-// matches counts the rows of "table,column" whose column holds the value; the
-// column defaults to the input key.
 private fn matches(arg: string, key: string, value: string): long throws Exception {
     let parts: string[] = arg.split(",")
     let column: string = key
@@ -316,8 +288,6 @@ private fn present(value: json.Value): bool {
     return true
 }
 
-// size is what min, max and between compare: a number's value when the rules
-// say it is one, an array's length, or a string's length.
 private fn size(value: json.Value, numeric: bool): double {
     if (numeric || value.isNumber()) {
         return value.asDouble()

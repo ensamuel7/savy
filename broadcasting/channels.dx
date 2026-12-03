@@ -1,13 +1,6 @@
 import "http"
 import "json"
 
-// The channels a browser may join only when the app says so, registered by
-// routes/channels.dx through broadcast.channel and broadcast.presence, and
-// asked by whichever driver serves the sockets.
-
-// private and presence authorizers: given the request that asked to join and
-// the values the channel's {placeholders} matched. A presence one answers the
-// member, { id, info }, or refuse().
 type Authorize = fn(http.HttpRequest, string[]): bool
 type Member = fn(http.HttpRequest, string[]): json.Value
 
@@ -26,8 +19,6 @@ fn addPresence(pattern: string, member: Member): void {
     presenceChecks.push(member)
 }
 
-// authorize says whether a request may join a channel: "" when it may not,
-// otherwise the channel_data a presence channel carries, or "{}".
 fn authorize(req: http.HttpRequest, channel: string): string {
     if (channel.startsWith("private-")) {
         let name: string = channel.substring(8, channel.len())
@@ -67,8 +58,6 @@ fn authorize(req: http.HttpRequest, channel: string): string {
     return "{}"
 }
 
-// matched is the values a pattern's {placeholders} take in a channel name,
-// or none when it does not match.
 fn matched(pattern: string, name: string): string[] {
     let none: string[] = []
     let want: string[] = pattern.split(".")
@@ -88,4 +77,3 @@ fn matched(pattern: string, name: string): string[] {
 
     return params
 }
-

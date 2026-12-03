@@ -10,9 +10,6 @@ import "@/database/connection"
 import "@/http/request"
 import "@/support/strings"
 
-// One page of a query's rows, as Laravel's paginator gives it: the rows, where
-// they sit among the rest, and the links to the pages around them. A page past
-// the last has no rows; next and previous are null where there is none.
 struct Page<T> {
     data: T[]
     currentPage: int
@@ -28,11 +25,6 @@ struct Page<T> {
     prevPageUrl: string?
 }
 
-// What a query is narrowed by: the columns it selects, its conditions, its
-// order, and how many rows it skips and takes. It names no table, so it can be
-// carried to a relationship's query and applied there:
-//
-//     query.constraint().select(["id", "user_id", "title"]).orderBy("title")
 struct Constraint {
     columns: string[]
     conds: dexqu.Expr[]
@@ -41,8 +33,6 @@ struct Constraint {
     off: int
     nested: string[]
 
-    // select limits the columns read, as Laravel's select(). A field whose
-    // column is not named is read as empty.
     fn select(names: string[]): Constraint {
         return Constraint { columns: names[:], conds: conds, orders: orders, lim: lim, off: off, nested: nested }
     }
@@ -79,10 +69,6 @@ struct Constraint {
         return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: n, nested: nested }
     }
 
-    // with names relationships of the related rows to load in turn, as
-    // Laravel's with("posts.author") reaches the posts' authors:
-    //
-    //     query.constraint().orderBy("title").with(["author"])
     fn with(names: string[]): Constraint {
         let all: string[] = nested[:]
         foreach (names as n) {
@@ -92,8 +78,6 @@ struct Constraint {
         return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: off, nested: all }
     }
 
-    // over applies this on top of a query's own: its conditions are added, and
-    // its columns and its order, when it has them, replace the query's.
     fn over(base: Constraint): Constraint {
         let all: dexqu.Expr[] = base.conds[:]
         foreach (conds as c) {
@@ -124,7 +108,6 @@ struct Constraint {
     }
 }
 
-// constraint starts an empty one: nothing selected, filtered or ordered.
 fn constraint(): Constraint {
     let noColumns: string[] = []
     let noConds: dexqu.Expr[] = []
@@ -133,10 +116,6 @@ fn constraint(): Constraint {
     return Constraint { columns: noColumns, conds: noConds, orders: noOrders, lim: -1, off: -1, nested: noNested }
 }
 
-// What a model's relations function is asked for: one relationship, by name,
-// for these rows, narrowed by the constraint with() gave it. The relation
-// functions, relation.hasMany and the others, each load theirs only when it
-// is the one asked for, and say so in found, which is shared.
 struct Relations<T> {
     rows: T[]
     name: string
@@ -144,14 +123,6 @@ struct Relations<T> {
     found: bool[]
 }
 
-// A query on one table, read into T: Laravel's query builder over dexqu. Each
-// method returns a new query and leaves its receiver alone, so a base query
-// can be kept and narrowed two ways. The SQL is built when the query runs,
-// from the fields, the table and its constraint.
-//
-// eager is the relationships with() named, each with the constraint it was
-// given, loaded after the rows are read by the model's relations function,
-// which its query() gave relations().
 struct Query<T> {
     from: string
     sample: T
@@ -162,15 +133,10 @@ struct Query<T> {
     eagerBy: Constraint[]
     loader: fn(Relations<T>): void
 
-    // where adds a condition. The value is bound, never written into the SQL.
-    // It is a string, as request input is, and the database reads it as the
-    // column's type. The operator is one of = != <> < <= > >= like.
     fn where(column: string, op: string, value: string): Query<T> throws Exception {
         return narrowed(narrow.where(column, op, value))
     }
 
-    // whereExpr adds a condition written with dexqu, for anything where
-    // cannot say: q.whereExpr(dexqu.or([...])).
     fn whereExpr(cond: dexqu.Expr): Query<T> {
         return narrowed(narrow.whereExpr(cond))
     }
@@ -192,15 +158,10 @@ struct Query<T> {
         return whereExpr(dexqu.col(column).isNotNull())
     }
 
-    // select limits the columns read, as Laravel's select(["id", "name"]).
-    // The other fields are read as empty. Keep the keys a relationship loads
-    // by, such as id, when it is loaded too.
     fn select(names: string[]): Query<T> {
         return narrowed(narrow.select(names))
     }
 
-    // keeping adds a column to those select() named, if it named any: a
-    // relationship keeps the key it groups its rows by.
     fn keeping(column: string): Query<T> {
         if (narrow.columns.len() == 0 || narrow.columns.contains(column)) {
             return narrowed(narrow)
@@ -231,27 +192,14 @@ struct Query<T> {
         return narrowed(narrow.offset(n))
     }
 
-    // constrained applies a constraint on top of this query's own: its
-    // conditions are added, and its columns and order replace these. A model's
-    // load applies the one with() was given to the related query.
     fn constrained(c: Constraint): Query<T> {
         return narrowed(c.over(narrow)).with(c.nested)
     }
 
-    // relations gives the query the model's relations function, which
-    // defines its relationships, so with() can name them. A model's query()
-    // sets it.
     fn relations(load: fn(Relations<T>): void): Query<T> {
         return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: narrow, eager: eager, eagerBy: eagerBy, loader: load }
     }
 
-    // with names relationships to load with the rows, as Laravel's with():
-    // one more query each, however many rows there are.
-    //
-    //     User.query().with(["posts", "roles"]).get()
-    //
-    // A dotted name reaches through: "posts.author" loads the posts, then the
-    // posts' authors, by the Post model's own load, one query a level.
     fn with(names: string[]): Query<T> {
         let all: string[] = eager[:]
         let by: Constraint[] = eagerBy[:]
@@ -280,11 +228,6 @@ struct Query<T> {
         return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: narrow, eager: all, eagerBy: by, loader: loader }
     }
 
-    // withConstraint loads a relationship narrowed for this query, as
-    // Laravel's with(["posts" => fn ($q) => ...]): its columns, conditions and
-    // order, which replace the order the model gives it.
-    //
-    //     User.query().withConstraint("posts", query.constraint().orderBy("title"))
     fn withConstraint(name: string, c: Constraint): Query<T> {
         let names: string[] = eager[:]
         let by: Constraint[] = eagerBy[:]
@@ -293,7 +236,6 @@ struct Query<T> {
             names.push(name)
             by.push(c)
         } else {
-            // A nested name with() already gave this relationship is kept.
             by[at] = c.with(by[at].nested)
         }
 
@@ -314,16 +256,10 @@ struct Query<T> {
         return out
     }
 
-    // load loads relationships into rows already read, as Laravel's
-    // $users->load("posts.author"):
-    //
-    //     User.query().load(users, ["posts.author"])
     fn load(rows: T[], names: string[]): void throws Exception {
         with(names).fill(rows)
     }
 
-    // fill loads the relationships with() named into rows, in place: the rows
-    // are shared. One no relation function answered is undefined.
     private fn fill(rows: T[]): void throws Exception {
         if (rows.len() == 0) {
             return
@@ -346,11 +282,6 @@ struct Query<T> {
         }
     }
 
-    // paginate reads one page of rows, the page the request's ?page= names,
-    // as Laravel's paginate(): two queries, the count and the page, with the
-    // relationships with() named loaded for that page's rows only.
-    //
-    //     return response.ok(User.query().orderBy("name").paginate(req, 15))
     fn paginate(req: http.HttpRequest, perPage: int = 15): Page<T> throws Exception {
         let size: int = perPage
         if (size < 1) {
@@ -425,17 +356,13 @@ struct Query<T> {
         return count() > 0
     }
 
-    // insert adds one row from an object of column values and returns its id:
-    //
-    //     users.insert({ name: "Ada", email: "ada@example.com" })
     fn insert(values: json.Value): long throws Exception {
         let ins: dexqu.Insert = dexqu.insertInto(from)
         foreach (values.keys() as c) {
             ins = ins.set(c, literal(values[c]))
         }
 
-        // RETURNING always answers a row when the insert succeeds, so no row
-        // is a failure, such as a unique violation, on every driver.
+        // No row back means the insert failed, e.g. on a unique violation.
         let st: int = connection.prepare(ins.returning(["id"]).build(connection.grammar()))
         if (!db.next(st)) {
             connection.finalize(st)
@@ -447,17 +374,14 @@ struct Query<T> {
         return id
     }
 
-    // create inserts a row and reads it back. When the model has createdAt
-    // and updatedAt fields, they are set to now, as Eloquent sets them.
     fn create(values: json.Value): T? throws Exception {
         let id: long = insert(stamped(values, sample, true))
         return table(from, sample).find(id)
     }
 
-    // update changes the rows the query's conditions match. A query with no
-    // condition is refused, so a forgotten where cannot rewrite the table.
     fn update(values: json.Value): int throws Exception {
         let changes: json.Value = stamped(values, sample, false)
+        // dexqu refuses an UPDATE or DELETE with no where(), so a forgotten where cannot rewrite the table.
         let up: dexqu.Update = dexqu.update(from)
         if (narrow.conds.len() > 0) {
             up = up.where(dexqu.and(narrow.conds))
@@ -470,8 +394,6 @@ struct Query<T> {
         return connection.run(up.build(connection.grammar()))
     }
 
-    // delete removes the rows the query's conditions match, and like update
-    // refuses a query with none.
     fn delete(): int throws Exception {
         let del: dexqu.Delete = dexqu.deleteFrom(from)
         if (narrow.conds.len() > 0) {
@@ -489,8 +411,6 @@ struct Query<T> {
         return Query<T> { from: from, sample: sample, fields: fields, tags: tags, narrow: c, eager: eager, eagerBy: eagerBy, loader: loader }
     }
 
-    // filtered is the table and its conditions, with no columns or order: what
-    // count() counts.
     private fn filtered(): dexqu.Select {
         let sel: dexqu.Select = dexqu.from(from)
         if (narrow.conds.len() > 0) {
@@ -500,9 +420,6 @@ struct Query<T> {
         return sel
     }
 
-    // built is the select the query runs. Every field keeps its place in the
-    // projection, so db.fill reads them in order; one whose column select()
-    // did not name is selected as NULL and reads as empty.
     private fn built(): dexqu.Select throws Exception {
         let picked: string[] = tags
         if (narrow.columns.len() > 0) {
@@ -511,7 +428,7 @@ struct Query<T> {
                 columns.push(c)
             }
 
-            // A relationship is loaded by the rows' ids.
+            // Relationships are loaded by the rows' ids.
             if (eager.len() > 0 && !columns.contains("id")) {
                 columns.push("id")
             }
@@ -556,8 +473,6 @@ struct Query<T> {
     }
 }
 
-// table starts a query on a table read into the sample's type. A field tagged
-// db:"-", such as a relationship's, is not selected.
 fn table<T>(name: string, sample: T): Query<T> {
     let all: string[] = reflect.fields(sample)
     let allTags: string[] = reflect.fieldTags(sample, "db")
@@ -576,8 +491,6 @@ fn table<T>(name: string, sample: T): Query<T> {
     return Query<T> { from: name, sample: sample, fields: names, tags: tags, narrow: constraint(), eager: nothing, eagerBy: noConstraints, loader: none }
 }
 
-// stamped adds updated_at, and on a create created_at, when the model has the
-// fields for them and the values do not set them already.
 fn stamped<T>(values: json.Value, sample: T, creating: bool): json.Value {
     let now: string = time.format(time.unixNow(), "%Y-%m-%d %H:%M:%S")
     let wantCreated: bool = creating && reflect.has(sample, "createdAt") && !values.has("created_at")
@@ -619,19 +532,16 @@ fn stamped<T>(values: json.Value, sample: T, creating: bool): json.Value {
     return json.decode(out.toString())
 }
 
-// pageUrl is the link to one page of a paginated path.
 fn pageUrl(path: string, page: int): string {
     return path + "?page=" + page
 }
 
-// quoted writes a string as a JSON string literal.
 fn quoted(s: string): string {
     let one: string[] = [s]
     let text: string = json.encode(one)
     return text.substring(1, text.len() - 1)
 }
 
-// literal turns one value of an object literal into a dexqu value.
 fn literal(v: json.Value): dexqu.Expr {
     if (v.isNull()) {
         return dexqu.sqlNull()

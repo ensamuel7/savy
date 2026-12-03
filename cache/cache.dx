@@ -5,22 +5,9 @@ import "@/cache/drivers/arrayDriver"
 import "@/cache/drivers/databaseDriver"
 import "@/cache/drivers/redisDriver"
 
-// The cache, as Laravel's Cache facade: values kept by key for a number of
-// seconds, in the store CACHE_STORE names.
-//
-//     array      in this process's memory, gone when it stops: development
-//                and tests
-//     database   the cache table, from a migration: what Laravel 11 uses
-//     redis      a Redis server, shared by every process and machine
-//
-// A value is a string. A struct goes in as json.encode(it) and comes out
-// through json.decode.
-
 let store: string = "array"
 let prefix: string = ""
 
-// connect opens the store config names as cache.default. The app calls it
-// once while it boots.
 fn connect(): void throws Exception {
     store = config.get("cache.default", "array")
     prefix = config.get("cache.prefix", "savy_cache_")
@@ -31,8 +18,6 @@ fn connect(): void throws Exception {
     }
 }
 
-// get is the value kept for key, or fallback when there is none or it has
-// expired.
 fn get(key: string, fallback: string = ""): string throws Exception {
     let found: string = ""
     let hit: bool = false
@@ -76,7 +61,6 @@ fn has(key: string): bool throws Exception {
     return arrayDriver.has(prefix + key, now())
 }
 
-// put keeps a value for this many seconds; 0 keeps it until it is forgotten.
 fn put(key: string, value: string, seconds: int = 0): void throws Exception {
     switch (store) {
         case "database": {
@@ -95,8 +79,6 @@ fn forever(key: string, value: string): void throws Exception {
     put(key, value, 0)
 }
 
-// add keeps a value only if the key has none, and says whether it did: a
-// lock, or work done once.
 fn add(key: string, value: string, seconds: int = 0): bool throws Exception {
     switch (store) {
         case "database": {
@@ -110,12 +92,6 @@ fn add(key: string, value: string, seconds: int = 0): bool throws Exception {
     return arrayDriver.add(prefix + key, value, expiry(seconds), now())
 }
 
-// remember is the value kept for key, or what compute gives, kept for this
-// many seconds, when there is none:
-//
-//     let stats: string = cache.remember("stats", 60, fn(): string {
-//         return json.encode(Stats.compute())
-//     })
 fn remember(key: string, seconds: int, compute: fn(): string): string throws Exception {
     if (has(key)) {
         return get(key)
@@ -130,7 +106,6 @@ fn rememberForever(key: string, compute: fn(): string): string throws Exception 
     return remember(key, 0, compute)
 }
 
-// pull is the value kept for key, which is then forgotten.
 fn pull(key: string, fallback: string = ""): string throws Exception {
     let value: string = get(key, fallback)
     forget(key)
@@ -151,8 +126,6 @@ fn forget(key: string): void throws Exception {
     }
 }
 
-// increment adds to a number kept for key, from 0 when there is none, and is
-// the new number. Redis and the array store do it atomically.
 fn increment(key: string, by: long = 1): long throws Exception {
     switch (store) {
         case "database": {
@@ -170,8 +143,6 @@ fn decrement(key: string, by: long = 1): long throws Exception {
     return increment(key, 0 - by)
 }
 
-// flush forgets everything in the cache. On Redis that is the keys under the
-// cache's prefix, so the queue's keys and other apps' are left alone.
 fn flush(): void throws Exception {
     switch (store) {
         case "database": {
@@ -190,7 +161,6 @@ fn now(): long {
     return time.unixNow()
 }
 
-// expiry is when a value kept for this many seconds expires, 0 for never.
 fn expiry(seconds: int): long {
     if (seconds <= 0) {
         return 0

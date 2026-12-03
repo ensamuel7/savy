@@ -3,9 +3,6 @@ import "str"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 
-// The cache in the cache table: key, value, and expiration as a unix time, 0
-// for never. An expired row reads as missing and is removed when next read.
-
 struct Entry {
     found: bool
     value: string
@@ -44,9 +41,6 @@ fn put(key: string, value: string, expiry: long): void throws Exception {
     )
 }
 
-// add inserts only where no live row holds the key: an expired one is
-// removed first, and the insert skips a conflict, so of two callers racing
-// for the key one inserts.
 fn add(key: string, value: string, expiry: long, now: long): bool throws Exception {
     connection.run(
         dexqu.deleteFrom("cache")
@@ -69,10 +63,6 @@ fn forget(key: string): void throws Exception {
     connection.run(dexqu.deleteFrom("cache").where(dexqu.col("key").eq(dexqu.text(key))).build(connection.grammar()))
 }
 
-// increment is one upsert, so increments from any number of threads or
-// processes are never lost: a new key starts at by, an existing one adds by
-// to its number and keeps its expiration. An expired key is removed first,
-// so it starts again from by.
 fn increment(key: string, by: long, now: long): long throws Exception {
     get(key, now)
     let number: string = "INTEGER"
