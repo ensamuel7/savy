@@ -125,7 +125,12 @@ fn transaction(step: fn(): void): void throws Exception {
         throw e
     }
 
-    db.exec(c, "COMMIT")
+    if (db.exec(c, "COMMIT") < 0) {
+        db.exec(c, "ROLLBACK")
+        unpin(c)
+        throw Exception("Could not commit the transaction")
+    }
+
     unpin(c)
 }
 
@@ -152,7 +157,33 @@ fn statement(sql: string): int throws Exception {
     let c: int = acquire()
     let n: int = db.exec(c, sql)
     release(c)
+    if (n < 0) {
+        throw Exception("Could not run: " + sql)
+    }
+
     return n
+}
+
+// Each row's first width columns as text, row after row.
+fn texts(sql: string, width: int): string[] throws Exception {
+    let c: int = acquire()
+    let rows: int = db.query(c, sql)
+    if (rows < 0) {
+        release(c)
+        throw Exception("Could not run: " + sql)
+    }
+
+    let out: string[] = []
+    while (db.next(rows)) {
+        for (let i: int = 0; i < width; i++) {
+            let v: string = db.col(rows, i)
+            out.push(v)
+        }
+    }
+
+    db.free(rows)
+    release(c)
+    return out
 }
 
 fn prepare(q: dexqu.Query): int throws Exception {

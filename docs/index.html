@@ -545,7 +545,7 @@ fn store(req: http.HttpRequest): http.HttpResponse throws Exception {
 
 <section id="database">
   <h2>Connecting</h2>
-  <p><code>config/database.dx</code> describes each connection, and <code>DB_CONNECTION</code> picks one: <code>sqlite</code>, <code>postgres</code> or <code>mysql</code>. The app opens it while it boots. Postgres and MySQL need their client libraries installed when the app is built; SQLite is built in.</p>
+  <p><code>config/database.dx</code> describes each connection, and <code>DB_CONNECTION</code> picks one: <code>sqlite</code> or <code>postgres</code>. The app opens it while it boots. Postgres needs its client library installed when the app is built; SQLite is built in. MySQL is not supported yet: Dex's MySQL driver cannot run prepared statements, which every query uses.</p>
 <pre class="plain"><code>DB_CONNECTION=postgres
 DB_HOST=127.0.0.1
 DB_PORT=5432
@@ -558,17 +558,23 @@ DB_PASSWORD=secret</code></pre>
 
 <section id="queries">
   <h2>Queries</h2>
-  <p><code>db.table</code> starts a query, given the table and the struct to read its rows into. The struct's fields are the columns, each the snake_case of its name (<code>createdAt</code> is <code>created_at</code>), or its <code>db</code> tag:</p>
+  <p>There are two ways to start a query. <code>DB.table</code> takes a table name, as Laravel's <code>DB::table</code> does, and reads plain rows: JSON objects with every column. They can be returned from a controller as they are:</p>
 <pre><code>import "savy/database/db" as "DB"
 
-struct User {
+let rows: json.Value = DB.table("users").where("is_admin", "=", "1").orderBy("name").get()
+let ada: json.Value = DB.table("users").where("email", "=", "ada@example.com").first()
+let name: string = ada["name"].asString()</code></pre>
+  <p><code>first</code> and <code>find</code> give JSON <code>null</code> when no row matches (<code>ada.isNull()</code>). Integer, decimal and boolean columns arrive as numbers and booleans, everything else as strings. The table's columns are read from the database the first time it is named; a table that does not exist throws.</p>
+  <p><code>DB.model</code> takes a struct instead and reads each row into it, as Eloquent does. The table is the struct's name in snake_case and plural, as Eloquent works it out: <code>User</code> is <code>users</code>, <code>BlogPost</code> is <code>blog_posts</code>, <code>Category</code> is <code>categories</code>. A second argument names any other table, as <code>$table</code> does. The struct's fields are the columns, each the snake_case of its name (<code>createdAt</code> is <code>created_at</code>), or its <code>db</code> tag:</p>
+<pre><code>struct User {
     id: long
     name: string
     email: string
     createdAt: string
 }
 
-let users = DB.table("users", User {})
+let users = DB.model(User {})
+let people = DB.model(User {}, "people")
 
 let all: User[] = users.orderBy("name").get()
 let ada: User? = users.where("email", "=", "ada@example.com").first()
@@ -576,7 +582,7 @@ let one: User? = users.find(1)
 let admins: long = users.where("is_admin", "=", "1").count()
 let page: User[] = users.latest().limit(20).offset(40).get()</code></pre>
   <p><code>where</code> takes the column, an operator (<code>= != &lt;&gt; &lt; &lt;= &gt; &gt;= like</code>) and the value as a string, as request input arrives. The value is bound, never written into the SQL, and the database reads it as the column's type. There are also <code>whereIn</code>, <code>whereNull</code>, <code>whereNotNull</code>, <code>orderBy</code>, <code>latest</code>, <code>oldest</code>, <code>limit</code>, <code>offset</code> and <code>exists</code>. Anything else can be written with dexqu and passed to <code>whereExpr</code>.</p>
-  <p>Each method returns a new query, so a base query can be kept and narrowed two ways without the two interfering.</p>
+  <p>Both kinds of query take the same methods, and each returns a new query, so a base query can be kept and narrowed two ways without the two interfering.</p>
   <h3>Pagination</h3>
   <p><code>paginate</code> reads one page in place of <code>get</code>, the page the request's <code>?page=</code> names, as Laravel's <code>paginate()</code>. It runs two queries, the count and the page, and loads the relationships <code>with()</code> named for that page's rows only:</p>
 <pre><code>fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
@@ -619,7 +625,7 @@ struct User {
 }
 
 fn query(): builder.Query&lt;User&gt; {
-    return DB.table("users", User {}).relations(relations)
+    return DB.model(User {}).relations(relations)
 }
 
 fn find(id: long): User? throws Exception {
@@ -645,7 +651,7 @@ struct User {
 }
 
 fn query(): builder.Query&lt;User&gt; {
-    return DB.table("users", User {}).relations(relations)
+    return DB.model(User {}).relations(relations)
 }
 
 fn relations(r: builder.Relations&lt;User&gt;): void throws Exception {
@@ -828,7 +834,7 @@ let form: Http.Response = Http.request().asForm().post(url, { name: "Ada" })</co
 import "savy/hashing/hash"
 
 // POST /api/login { email, password, deviceName }
-let found: Credentials? = DB.table("users", Credentials {}).where("email", "=", input.data.email).first()
+let found: Credentials? = DB.model(Credentials {}, "users").where("email", "=", input.data.email).first()
 if (found == null || !hash.check(input.data.password, found.password)) {
     return response.send(422, { message: "These credentials do not match our records." })
 }

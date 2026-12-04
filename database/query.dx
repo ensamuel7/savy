@@ -123,6 +123,14 @@ struct Relations<T> {
     found: bool[]
 }
 
+// How a query's rows become its row type, and what that type has.
+struct Reader<T> {
+    model: string
+    created: bool
+    updated: bool
+    read: fn(int, string[]): T
+}
+
 struct Query<T> {
     from: string
     sample: T
@@ -132,6 +140,7 @@ struct Query<T> {
     eager: string[]
     eagerBy: Constraint[]
     loader: fn(Relations<T>): void
+    reader: Reader < T >
 
     fn where(column: string, op: string, value: string): Query<T> throws Exception {
         return narrowed(narrow.where(column, op, value))
@@ -205,7 +214,8 @@ struct Query<T> {
             narrow: narrow,
             eager: eager,
             eagerBy: eagerBy,
-            loader: load
+            loader: load,
+            reader: reader
         }
     }
 
@@ -242,7 +252,8 @@ struct Query<T> {
             narrow: narrow,
             eager: all,
             eagerBy: by,
-            loader: loader
+            loader: loader,
+            reader: reader
         }
     }
 
@@ -265,17 +276,18 @@ struct Query<T> {
             narrow: narrow,
             eager: names,
             eagerBy: by,
-            loader: loader
+            loader: loader,
+            reader: reader
         }
     }
 
     fn get(): T[] throws Exception {
-        let st: int = connection.prepare(built().build(connection.grammar()))
+        let picked: string[] = projection()
+        let st: int = connection.prepare(built(picked).build(connection.grammar()))
         let out: T[] = []
+        let read: fn(int, string[]): T = reader.read
         while (db.next(st)) {
-            let row: T = sample
-            db.fill(row, st)
-            out.push(row)
+            out.push(read(st, picked))
         }
 
         connection.finalize(st)
@@ -297,14 +309,7 @@ struct Query<T> {
             let found: bool[] = [false]
             define(Relations<T> { rows: rows, name: eager[i], constraint: eagerBy[i], found: found })
             if (!found[0]) {
-                let s: T = sample
-                let model: string = reflect.typeName(s)
-                let dot: int = model.indexOf(".")
-                if (dot >= 0) {
-                    model = model.substring(dot + 1, model.len())
-                }
-
-                throw Exception("Call to undefined relationship [" + eager[i] + "] on model [" + model + "]")
+                throw Exception("Call to undefined relationship [" + eager[i] + "] on model [" + reader.model + "]")
             }
         }
     }
@@ -402,12 +407,12 @@ struct Query<T> {
     }
 
     fn create(values: json.Value): T? throws Exception {
-        let id: long = insert(stamped(values, sample, true))
-        return table(from, sample).find(id)
+        let id: long = insert(stamped(values, reader.created, reader.updated))
+        return narrowed(newConstraint()).find(id)
     }
 
     fn update(values: json.Value): int throws Exception {
-        let changes: json.Value = stamped(values, sample, false)
+        let changes: json.Value = stamped(values, false, reader.updated)
         // dexqu refuses an UPDATE or DELETE with no where(), so a forgotten where cannot rewrite the table.
         let up: dexqu.Update = dexqu.update(from)
         if (narrow.conds.len() > 0) {
@@ -431,7 +436,7 @@ struct Query<T> {
     }
 
     fn toSql(): string throws Exception {
-        return built().build(connection.grammar()).sql
+        return built(projection()).build(connection.grammar()).sql
     }
 
     private fn narrowed(c: Constraint): Query<T> {
@@ -443,7 +448,8 @@ struct Query<T> {
             narrow: c,
             eager: eager,
             eagerBy: eagerBy,
-            loader: loader
+            loader: loader,
+            reader: reader
         }
     }
 
@@ -456,7 +462,8 @@ struct Query<T> {
         return sel
     }
 
-    private fn built(): dexqu.Select throws Exception {
+    // The expression each field reads: its tag, "" for its snake_case column, or NULL when select() left it out.
+    private fn projection(): string[] throws Exception {
         let picked: string[] = tags
         if (narrow.columns.len() > 0) {
             let columns: string[] = []
@@ -492,6 +499,10 @@ struct Query<T> {
             }
         }
 
+        return picked
+    }
+
+    private fn built(picked: string[]): dexqu.Select {
         let sel: dexqu.Select = filtered().fields(fields, picked)
         foreach (narrow.orders as o) {
             sel = sel.orderBy(o)
@@ -509,7 +520,16 @@ struct Query<T> {
     }
 }
 
-fn table<T>(name: string, sample: T): Query<T> {
+let shapes: map[string, string] = {}
+let shapesLock: mutex = mutex
+
+fn model<T>(sample: T, name: string = ""): Query<T> {
+    let model: string = reflect.typeName(sample)
+    let dot: int = model.indexOf(".")
+    if (dot >= 0) {
+        model = model.substring(dot + 1, model.len())
+    }
+
     let all: string[] = reflect.fields(sample)
     let allTags: string[] = reflect.fieldTags(sample, "db")
     let names: string[] = []
@@ -521,26 +541,309 @@ fn table<T>(name: string, sample: T): Query<T> {
         }
     }
 
-    let nothing: string[] = []
-    let noConstraints: Constraint[] = []
+    let from: string = name
+    if (from.isEmpty()) {
+        from = strings.table(model)
+    }
+
+    let read: fn(int, string[]): T = fn(st: int, picked: string[]): T {
+        let row: T = sample
+        db.fill(row, st)
+        return row
+    }
+
     let none: fn(Relations<T>): void = fn(r: Relations<T>): void {}
 
     return Query<T> {
-        from: name,
+        from: from,
         sample: sample,
         fields: names,
         tags: tags,
         narrow: newConstraint(),
-        eager: nothing,
-        eagerBy: noConstraints,
-        loader: none
+        eager: [],
+        eagerBy: [],
+        loader: none,
+        reader: Reader<T> {
+            model: model,
+            created: reflect.has(sample, "createdAt"),
+            updated: reflect.has(sample, "updatedAt"),
+            read: read
+        }
     }
 }
 
-fn stamped<T>(values: json.Value, sample: T, creating: bool): json.Value {
+struct Row {
+    raw: string
+}
+
+// A query whose rows are JSON objects of every column, as Laravel's DB::table gives stdClass rows.
+struct Table {
+    q: Query < Row >
+
+    fn where(column: string, op: string, value: string): Table throws Exception {
+        return Table { q: q.where(column, op, value) }
+    }
+
+    fn whereExpr(cond: dexqu.Expr): Table {
+        return Table { q: q.whereExpr(cond) }
+    }
+
+    fn whereIn(column: string, values: string[]): Table {
+        return Table { q: q.whereIn(column, values) }
+    }
+
+    fn whereNull(column: string): Table {
+        return Table { q: q.whereNull(column) }
+    }
+
+    fn whereNotNull(column: string): Table {
+        return Table { q: q.whereNotNull(column) }
+    }
+
+    fn select(names: string[]): Table {
+        return Table { q: q.select(names) }
+    }
+
+    fn orderBy(column: string, direction: string = "asc"): Table {
+        return Table { q: q.orderBy(column, direction) }
+    }
+
+    fn latest(column: string = "created_at"): Table {
+        return Table { q: q.latest(column) }
+    }
+
+    fn oldest(column: string = "created_at"): Table {
+        return Table { q: q.oldest(column) }
+    }
+
+    fn limit(n: int): Table {
+        return Table { q: q.limit(n) }
+    }
+
+    fn offset(n: int): Table {
+        return Table { q: q.offset(n) }
+    }
+
+    fn get(): json.Value throws Exception {
+        return json.decode(joined(q.get()))
+    }
+
+    fn first(): json.Value throws Exception {
+        let rows: Row[] = q.limit(1).get()
+        if (rows.len() == 0) {
+            return json.decode("null")
+        }
+
+        return json.decode(rows[0].raw)
+    }
+
+    fn find(id: long): json.Value throws Exception {
+        return whereExpr(dexqu.col("id").eq(dexqu.bigint(id))).first()
+    }
+
+    fn paginate(req: http.HttpRequest, perPage: int = 15): json.Value throws Exception {
+        let page: Page<Row> = q.paginate(req, perPage)
+        let rows: string = joined(page.data)
+        page.data = []
+        // The page encodes data first, so the empty list is swapped for the rows.
+        let meta: string = json.encode(page)
+        return json.decode("{\"data\":" + rows + meta.substring(10, meta.len()))
+    }
+
+    fn count(): long throws Exception {
+        return q.count()
+    }
+
+    fn exists(): bool throws Exception {
+        return q.exists()
+    }
+
+    fn insert(values: json.Value): long throws Exception {
+        return q.insert(values)
+    }
+
+    fn create(values: json.Value): json.Value throws Exception {
+        return find(q.insert(stamped(values, q.reader.created, q.reader.updated)))
+    }
+
+    fn update(values: json.Value): int throws Exception {
+        return q.update(values)
+    }
+
+    fn delete(): int throws Exception {
+        return q.delete()
+    }
+
+    fn toSql(): string throws Exception {
+        return q.toSql()
+    }
+}
+
+fn table(name: string): Table throws Exception {
+    let shape: string[] = shapeOf(name)
+    let names: string[] = []
+    let kinds: string[] = []
+    let blank: string[] = []
+    for (let i: int = 0; i < shape.len(); i += 2) {
+        names.push(shape[i])
+        kinds.push(shape[i + 1])
+        blank.push("")
+    }
+
+    let read: fn(int, string[]): Row = fn(st: int, picked: string[]): Row {
+        let out = StringBuilder()
+        out.append("{")
+        for (let i: int = 0; i < names.len(); i++) {
+            if (picked[i] == "NULL") {
+                continue
+            }
+
+            if (out.len() > 1) {
+                out.append(",")
+            }
+
+            out.append(strings.quoted(names[i]) + ":")
+            if (db.isNull(st, i)) {
+                out.append("null")
+            } else if (kinds[i] == "int") {
+                let n: long = db.col(st, i)
+                out.append("" + n)
+            } else if (kinds[i] == "real") {
+                let d: double = db.col(st, i)
+                out.append("" + d)
+            } else if (kinds[i] == "bool") {
+                let v: string = db.col(st, i)
+                if (v == "t" || v == "1" || v == "true") {
+                    out.append("true")
+                } else {
+                    out.append("false")
+                }
+            } else {
+                let v: string = db.col(st, i)
+                out.append(strings.quoted(v))
+            }
+        }
+
+        out.append("}")
+        return Row { raw: out.toString() }
+    }
+
+    let none: fn(Relations<Row>): void = fn(r: Relations<Row>): void {}
+
+    return Table {
+        q: Query<Row> {
+            from: name,
+            sample: Row { raw: "" },
+            fields: names,
+            tags: blank,
+            narrow: newConstraint(),
+            eager: [],
+            eagerBy: [],
+            loader: none,
+            reader: Reader<Row> {
+                model: name,
+                created: names.contains("created_at"),
+                updated: names.contains("updated_at"),
+                read: read
+            }
+        }
+    }
+}
+
+private fn joined(rows: Row[]): string {
+    let out = StringBuilder()
+    out.append("[")
+    for (let i: int = 0; i < rows.len(); i++) {
+        if (i > 0) {
+            out.append(",")
+        }
+
+        out.append(rows[i].raw)
+    }
+
+    out.append("]")
+    return out.toString()
+}
+
+// A table's columns and their kinds (int, real, bool or text), name after kind, read from the database once.
+private fn shapeOf(name: string): string[] throws Exception {
+    shapesLock.lock()
+    let known: bool = shapes.has(name)
+    let shape: string = ""
+    if (known) {
+        shape = shapes.get(name)
+    }
+
+    shapesLock.unlock()
+    if (known) {
+        return shape.split("\t")
+    }
+
+    for (let i: int = 0; i < name.len(); i++) {
+        let c: string = name.substring(i, i + 1)
+        if (!c.isAlphanumeric() && c != "_") {
+            throw Exception("Invalid table name '" + name + "'")
+        }
+    }
+
+    let sql: string =
+        "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '" +
+        name +
+        "' ORDER BY ordinal_position"
+    if (connection.grammar() == dexqu.Dialect.SQLite) {
+        sql = "SELECT name, type FROM pragma_table_info('" + name + "')"
+    } else if (connection.grammar() == dexqu.Dialect.MySQL) {
+        sql =
+            "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = '" +
+            name +
+            "' ORDER BY ordinal_position"
+    }
+
+    let found: string[] = connection.texts(sql, 2)
+    if (found.len() == 0) {
+        throw Exception("Table '" + name + "' does not exist")
+    }
+
+    for (let i: int = 1; i < found.len(); i += 2) {
+        found[i] = kindOf(found[i])
+    }
+
+    shapesLock.lock()
+    shapes.set(name, strings.join(found, "\t"))
+    shapesLock.unlock()
+    return found
+}
+
+private fn kindOf(declared: string): string {
+    let t: string = declared.toLower()
+    let paren: int = t.indexOf("(")
+    if (paren >= 0) {
+        t = t.substring(0, paren)
+    }
+
+    t = t.replace(" unsigned", "").trim()
+    let ints: string[] =
+        ["integer", "int", "bigint", "smallint", "tinyint", "mediumint", "int2", "int4", "int8", "serial", "bigserial"]
+    let reals: string[] = ["real", "double", "double precision", "float", "float4", "float8", "numeric", "decimal"]
+    if (ints.contains(t)) {
+        return "int"
+    }
+
+    if (reals.contains(t)) {
+        return "real"
+    }
+
+    if (t == "boolean" || t == "bool") {
+        return "bool"
+    }
+
+    return "text"
+}
+
+fn stamped(values: json.Value, created: bool, updated: bool): json.Value {
     let now: string = time.format(time.unixNow(), "%Y-%m-%d %H:%M:%S")
-    let wantCreated: bool = creating && reflect.has(sample, "createdAt") && !values.has("created_at")
-    let wantUpdated: bool = reflect.has(sample, "updatedAt") && !values.has("updated_at")
+    let wantCreated: bool = created && !values.has("created_at")
+    let wantUpdated: bool = updated && !values.has("updated_at")
     if (!wantCreated && !wantUpdated) {
         return values
     }

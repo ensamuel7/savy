@@ -147,21 +147,31 @@ On SQLite, Savy sets:
 - `synchronous = NORMAL`, which syncs at checkpoints rather than on every commit. Under WAL this is safe against a crash of the app, though not of the machine.
 - `foreign_keys = ON`.
 
-For Postgres and MySQL the DSN is built from the connection's `host`, `port`, `database`, `username` and `password` settings.
+For Postgres the DSN is built from the connection's `host`, `port`, `database`, `username` and `password` settings.
 
 `prepare` compiles a dexqu query and binds its arguments by type (integers, reals, text, booleans as 0/1, null). A caller steps it with `db.next`, reads rows with `db.fill`, and must release it with `connection.finalize`, which also returns its connection. `scalar` reads the first column of the first row as a number (a `COUNT(*)` or an id); `run` executes a statement and returns how many rows it changed.
 
-`db.dx` is the facade apps use: `db.connect`, `db.statement` for SQL that returns no rows, and `db.table(name, sample)` to start a query.
+`db.dx` is the facade apps use: `db.connect`, `db.statement` for SQL that returns no rows (it throws when the database rejects it, as Laravel's `DB::statement` does), `db.model(sample, table)` to start a typed query and `db.table(name)` to start one over plain rows.
+
+`texts(sql, width)` runs raw SQL and returns each row's first `width` columns as text, row after row; the plain-row query reads a table's columns with it. A transaction whose `COMMIT` fails is rolled back and throws.
+
+MySQL is configured like Postgres, but Dex's MySQL driver has no prepared statements yet (`db.step` has no MySQL branch, and binding is a stub), so every query returns nothing and every insert fails. Migrations, which run through `db.exec`, do work. Until Dex supports prepared statements on MySQL, the docs list only SQLite and Postgres.
 
 ### The query builder
 
 `database/query.dx`
 
-`Query<T>` is Laravel's query builder over [dexqu](https://github.com/ensamuel7/dex-modules), reading rows into the struct type `T`. A query is started from a sample, an empty struct whose fields are the columns:
+`Query<T>` is Laravel's query builder over [dexqu](https://github.com/ensamuel7/dex-modules), reading rows into the type `T`. `model` starts one from a sample, an empty struct whose fields are the columns:
 
 ```dex
-db.table("users", User {}).where("email", "=", email).first()
+db.model(User {}).where("email", "=", email).first()
 ```
+
+The table is Eloquent's default, the struct's name in snake_case with the last word made plural (`strings.table`: `BlogPost` is `blog_posts`, `Person` is `people`), unless `model`'s second argument names one. The plural rules are Laravel's common cases: a short list of words that stay the same (`data`, `news`) and irregulars (`person`, `child`), then `-ies` after a consonant and `y`, `-es` after `s`, `x`, `z`, `ch` or `sh`, otherwise `-s`.
+
+**Readers.** A query holds a `Reader<T>`: how a result row becomes a `T`, the model's name for error messages, and whether `T` has `createdAt` and `updatedAt` for `create` and `update` to fill. The query's methods use only the reader, never `reflect` on `T`, so the same `Query<T>` serves plain rows too.
+
+**Plain rows.** `table(name)` is Laravel's `DB::table`: a `Table` over a `Query<Row>`, whose rows are JSON objects of every column. Dex has no array of `json.Value`, so each row is read as its JSON text into a `Row`, and `get` joins them and decodes the array once. The columns and their kinds (int, real, bool or text) come from `pragma_table_info` on SQLite and `information_schema.columns` in the current schema on Postgres, the first time a table is named, and are cached for the life of the process. A table name may hold only letters, digits and underscores, as it is written into that lookup. A column `select` left out is omitted from the row, rather than given as null. `paginate` encodes the page with no rows and puts the joined rows in front of the rest, as a page encodes `data` first.
 
 Each field reads the column that is the snake_case of its name (`isAdmin` reads `is_admin`), or the column its `db` tag names. A field tagged `db:"-"`, such as a relationship's, is not selected.
 
@@ -243,7 +253,7 @@ schema.create("users", fn(table: &schema.Blueprint): void {
 
 A column's type is stored abstractly and written per dialect when the table is created, so `id` is `INTEGER PRIMARY KEY AUTOINCREMENT` on SQLite, `BIGSERIAL PRIMARY KEY` on Postgres and `BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY` on MySQL; `json` is `JSONB`, `JSON` or `TEXT`; and so on. `timestamps()` adds nullable `created_at` and `updated_at`. `constrained()` makes a `foreignId` reference a table's `id`, `users` for `user_id` unless another table is named; foreign keys are written as table constraints after the columns. A `default` value is written as a quoted literal, which every database reads as the column's type. Indexes are created after the table. Names are quoted with backticks on MySQL and double quotes elsewhere.
 
-`schema.table` alters an existing table, adding the new columns and dropping those named by `dropColumn`. `hasTable` asks `sqlite_master` on SQLite and `information_schema.tables` elsewhere.
+`schema.table` alters an existing table, adding the new columns and dropping those named by `dropColumn`. `hasTable` asks `sqlite_master` on SQLite and `information_schema.tables` elsewhere, in the current schema only: Postgres lists every schema there, information_schema's own views among them, so `hasTable("columns")` was true on any database.
 
 An app's `database/migrations.dx` registers each migration, oldest first, with `migration.add(name, up, down)`. The migrator keeps a `migrations` table (created on first use) of names and batch numbers:
 

@@ -37,3 +37,50 @@ fn join(parts: string[], sep: string): string {
 
     return out.toString()
 }
+
+// Laravel's table name for a model: BlogPost is blog_posts, Category is categories.
+fn table(model: string): string {
+    let parts: string[] = snake(model).split("_")
+    let last: int = parts.len() - 1
+    parts[last] = plural(parts[last])
+    return join(parts, "_")
+}
+
+fn plural(word: string): string {
+    let same: string[] = [
+        "data",
+        "equipment",
+        "feedback",
+        "fish",
+        "information",
+        "media",
+        "metadata",
+        "money",
+        "news",
+        "series",
+        "sheep",
+        "species",
+        "staff"
+    ]
+    if (same.contains(word)) {
+        return word
+    }
+
+    let singular: string[] = ["person", "man", "woman", "child", "foot", "tooth", "mouse", "goose", "ox"]
+    let plurals: string[] = ["people", "men", "women", "children", "feet", "teeth", "mice", "geese", "oxen"]
+    let at: int = singular.indexOf(word)
+    if (at >= 0) {
+        return plurals[at]
+    }
+
+    let n: int = word.len()
+    if (n > 1 && word.endsWith("y") && !"aeiou".contains(word.substring(n - 2, n - 1))) {
+        return word.substring(0, n - 1) + "ies"
+    }
+
+    if (word.endsWith("s") || word.endsWith("x") || word.endsWith("z") || word.endsWith("ch") || word.endsWith("sh")) {
+        return word + "es"
+    }
+
+    return word + "s"
+}

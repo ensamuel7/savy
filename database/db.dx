@@ -9,6 +9,10 @@ fn statement(sql: string): int throws Exception {
     return connection.statement(sql)
 }
 
-fn table<T>(name: string, sample: T): query.Query<T> {
-    return query.table(name, sample)
+fn table(name: string): query.Table throws Exception {
+    return query.table(name)
+}
+
+fn model<T>(sample: T, name: string = ""): query.Query<T> {
+    return query.model(sample, name)
 }

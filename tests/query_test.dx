@@ -1,0 +1,131 @@
+import "fmt"
+import "json"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/database/schema"
+import "@/support/env"
+import "@/support/strings"
+
+struct BlogPost {
+    id: long
+    title: string
+    views: long
+    published: bool
+    createdAt: string
+}
+
+struct Person {
+    id: long
+    name: string
+}
+
+// DB_CONNECTION=postgres or mysql, with DB_DATABASE, DB_USERNAME and DB_PASSWORD, runs it on that database.
+fn connect(): void throws Exception {
+    let name: string = env.get("DB_CONNECTION", "sqlite")
+    let base: string = "database.connections." + name + "."
+    config.set("database.default", name)
+    config.set(base + "driver", name)
+    config.set(base + "database", env.get("DB_DATABASE", "build/query-test.sqlite"))
+    config.set(base + "host", env.get("DB_HOST", "127.0.0.1"))
+    config.set(base + "port", env.get("DB_PORT", "5432"))
+    config.set(base + "username", env.get("DB_USERNAME", ""))
+    config.set(base + "password", env.get("DB_PASSWORD", ""))
+    DB.connect()
+}
+
+fn run(): void throws Exception {
+    assert(strings.table("BlogPost") == "blog_posts")
+    assert(strings.table("Category") == "categories")
+    assert(strings.table("Day") == "days")
+    assert(strings.table("Status") == "statuses")
+    assert(strings.table("Person") == "people")
+    assert(strings.table("NewsItem") == "news_items")
+
+    connect()
+    schema.dropIfExists("blog_posts")
+    schema.create("blog_posts", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("title")
+        t.integer("views").default("0")
+        t.boolean("published").default("0")
+        t.timestamps()
+    })
+
+    // Postgres lists information_schema's own views, columns among them, in information_schema.tables.
+    assert(schema.hasTable("blog_posts"))
+    assert(!schema.hasTable("columns"))
+
+    // A model works out its table from the struct's name.
+    let posts = DB.model(BlogPost {})
+    let made: BlogPost? = posts.create({ title: "First", views: 3, published: true })
+    if (made == null) {
+        throw Exception("Create returned nothing")
+    }
+
+    assert(made.title == "First" && made.views == 3 && made.published)
+    assert(!made.createdAt.isEmpty())
+    posts.create({ title: "Second", views: 10, published: false })
+    assert(posts.count() == 2)
+    let second: BlogPost? = posts.where("views", ">", "5").first()
+    if (second == null) {
+        throw Exception("No post has more than five views")
+    }
+
+    assert(second.title == "Second")
+
+    // A table given by name reads plain rows, every column.
+    let rows: json.Value = DB.table("blog_posts").orderBy("id").get()
+    assert(rows.len() == 2)
+    assert(rows[0]["title"].asString() == "First")
+    assert(rows[0]["views"].asLong() == 3)
+    assert(rows[0]["published"].asBool())
+    assert(rows[1]["published"].isBool() && !rows[1]["published"].asBool())
+    assert(rows[0]["created_at"].isString() && rows[0]["updated_at"].isNull())
+
+    let one: json.Value = DB.table("blog_posts").where("title", "=", "Second").first()
+    assert(one["views"].asLong() == 10)
+    assert(DB.table("blog_posts").where("title", "=", "Nope").first().isNull())
+    assert(DB.table("blog_posts").find(1)["title"].asString() == "First")
+
+    let picked: json.Value = DB.table("blog_posts").select(["id", "title"]).orderBy("id").get()
+    assert(!picked[0].has("views") && picked[0].has("title"))
+
+    let added: json.Value = DB.table("blog_posts").create({ title: "Third" })
+    assert(added["title"].asString() == "Third" && added["created_at"].isString())
+    assert(DB.table("blog_posts").where("title", "=", "Third").update({ views: 7 }) == 1)
+    assert(DB.table("blog_posts").where("views", "=", "7").count() == 1)
+    assert(DB.table("blog_posts").where("title", "=", "Third").delete() == 1)
+
+    // A model can still name its table.
+    let named = DB.model(Person {}, "blog_posts")
+    assert(named.select(["id"]).count() == 2)
+
+    let missing: bool = false
+    try {
+        DB.table("no_such_table")
+    } catch (e: Exception) {
+        missing = true
+    }
+
+    assert(missing)
+
+    let failed: bool = false
+    try {
+        DB.statement("THIS IS NOT SQL")
+    } catch (e: Exception) {
+        failed = true
+    }
+
+    assert(failed)
+
+    schema.drop("blog_posts")
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+}

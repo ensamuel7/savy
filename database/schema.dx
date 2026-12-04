@@ -188,7 +188,8 @@ fn create(table: string, body: fn(&Blueprint): void): void throws Exception {
     foreach (t.columns as c) {
         defs.push(definition(c))
         if (!c.references.isEmpty()) {
-            let fk: string = "FOREIGN KEY (" + quote(c.name) + ") REFERENCES " + quote(c.references) + " (" + quote("id") + ")"
+            let fk: string =
+                "FOREIGN KEY (" + quote(c.name) + ") REFERENCES " + quote(c.references) + " (" + quote("id") + ")"
             if (!c.onDelete.isEmpty()) {
                 fk = fk + " ON DELETE " + c.onDelete
             }
@@ -235,9 +236,21 @@ fn rename(from: string, to: string): void throws Exception {
 }
 
 fn hasTable(table: string): bool throws Exception {
-    let q: dexqu.Select = dexqu.from("information_schema.tables").select([dexqu.countAll()]).where(dexqu.col("table_name").eq(dexqu.text(table)))
+    // Only this database's own schema: another schema, or another database on a MySQL server, may have the same table.
+    let schema: string = "current_schema()"
+    if (connection.grammar() == dexqu.Dialect.MySQL) {
+        schema = "DATABASE()"
+    }
+
+    let q: dexqu.Select = dexqu.from("information_schema.tables")
+        .select([dexqu.countAll()])
+        .where(
+            dexqu.and([dexqu.col("table_name").eq(dexqu.text(table)), dexqu.col("table_schema").eq(dexqu.raw(schema))])
+        )
     if (connection.grammar() == dexqu.Dialect.SQLite) {
-        q = dexqu.from("sqlite_master").select([dexqu.countAll()]).where(dexqu.and([dexqu.col("type").eq(dexqu.text("table")), dexqu.col("name").eq(dexqu.text(table))]))
+        q = dexqu.from("sqlite_master")
+            .select([dexqu.countAll()])
+            .where(dexqu.and([dexqu.col("type").eq(dexqu.text("table")), dexqu.col("name").eq(dexqu.text(table))]))
     }
 
     return connection.scalar(q.build(connection.grammar())) > 0
@@ -252,7 +265,15 @@ private fn newBlueprint(table: string): Blueprint {
 private fn indexes(t: Blueprint): void throws Exception {
     foreach (t.columns as c) {
         if (c.isIndexed) {
-            exec("CREATE INDEX " + quote(t.table + "_" + c.name + "_index") + " ON " + quote(t.table) + " (" + quote(c.name) + ")")
+            exec(
+                "CREATE INDEX " +
+                quote(t.table + "_" + c.name + "_index") +
+                " ON " +
+                quote(t.table) +
+                " (" +
+                quote(c.name) +
+                ")"
+            )
         }
     }
 }
@@ -356,9 +377,7 @@ private fn quote(name: string): string {
 }
 
 private fn exec(sql: string): void throws Exception {
-    if (connection.statement(sql) < 0) {
-        throw Exception("Schema statement failed: " + sql)
-    }
+    connection.statement(sql)
 }
 
 private fn join(parts: string[], sep: string): string {
