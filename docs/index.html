@@ -478,7 +478,7 @@ fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
 }
 
 fn show(req: http.HttpRequest): http.HttpResponse throws Exception {
-    let found: User? = User.find(str.toLong(req.params.get("id")))
+    let found: User? = User.query().find(str.toLong(req.params.get("id")))
     if (found == null) {
         return response.notFound()
     }
@@ -626,12 +626,8 @@ struct User {
 
 fn query(): builder.Query&lt;User&gt; {
     return DB.model(User {}).relations(relations)
-}
-
-fn find(id: long): User? throws Exception {
-    return query().find(id)
 }</code></pre>
-  <p>Import it under the model's name and it reads like Eloquent: <code>User.query().where(...)</code>, <code>User.find(1)</code>. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for. A field tagged <code>db:"-"</code> is not a column: it holds a relationship.</p>
+  <p>Import it under the model's name and it reads like Eloquent: <code>User.query().where(...)</code>, <code>User.query().find(1)</code>, <code>User.query().create({ ... })</code>. The model declares only its struct, its <code>query()</code> and its relationships: <code>find</code>, <code>first</code>, <code>get</code>, <code>paginate</code>, <code>count</code>, <code>create</code>, <code>update</code> and <code>delete</code> all come from the query. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for. A field tagged <code>db:"-"</code> is not a column: it holds a relationship.</p>
   <p>Each field reads the column named in snake_case: <code>isAdmin</code> is <code>is_admin</code>, <code>createdAt</code> is <code>created_at</code>. For any other name, tag the field: <code>isAdmin: bool `db:"admin_flag"`</code>. JSON responses use the field name, so the API returns <code>isAdmin</code>.</p>
 </section>
 
@@ -849,7 +845,7 @@ fn user(req: http.HttpRequest): User? throws Exception {
         return null
     }
 
-    return User.find(t.userId)
+    return User.query().find(t.userId)
 }</code></pre>
   <table>
     <tr><th>Call</th><th>Does</th></tr>
@@ -1073,7 +1069,7 @@ import "json"
 import "@/app/models/user" as "User"
 
 fn handle(data: json.Value): void {
-    let found: User? = User.find(data["userId"].asLong())
+    let found: User? = User.query().find(data["userId"].asLong())
     if (found == null) {
         throw Exception("No user " + data["userId"].asLong())
     }
