@@ -44,25 +44,23 @@ fn createToken(userId: long, name: string, abilities: string[] = ["*"], expiresI
         expires = now + str.toLong("" + expiresIn)
     }
 
-    let st: int = connection.prepare(
-        dexqu.insertInto("personal_access_tokens")
-            .set("tokenable_id", dexqu.bigint(userId))
-            .set("name", dexqu.text(name))
-            .set("token", dexqu.text(crypto.sha256Hex(secret)))
-            .set("abilities", dexqu.text(json.encode(abilities)))
-            .set("expires_at", dexqu.bigint(expires))
-            .set("last_used_at", dexqu.bigint(0))
-            .set("created_at", dexqu.bigint(now))
-            .returning(["id"])
-            .build(connection.grammar())
-    )
-    if (!db.next(st)) {
-        connection.finalize(st)
+    let ins: dexqu.Insert = dexqu.insertInto("personal_access_tokens")
+        .set("tokenable_id", dexqu.bigint(userId))
+        .set("name", dexqu.text(name))
+        .set("token", dexqu.text(crypto.sha256Hex(secret)))
+        .set("abilities", dexqu.text(json.encode(abilities)))
+        .set("expires_at", dexqu.bigint(expires))
+        .set("last_used_at", dexqu.bigint(0))
+        .set("created_at", dexqu.bigint(now))
+    if (connection.grammar() != dexqu.Dialect.MySQL) {
+        ins = ins.returning(["id"])
+    }
+
+    let id: long = connection.insert(ins.build(connection.grammar()))
+    if (id < 0) {
         throw Exception("Could not create the token")
     }
 
-    let id: long = db.col(st, 0)
-    connection.finalize(st)
     let t: Token = Token { id: id, userId: userId, name: name, abilities: abilities, lastUsedAt: 0, expiresAt: expires, createdAt: now }
     return NewToken { token: t, plainText: "" + id + "|" + secret }
 }

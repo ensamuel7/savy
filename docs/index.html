@@ -545,7 +545,7 @@ fn store(req: http.HttpRequest): http.HttpResponse throws Exception {
 
 <section id="database">
   <h2>Connecting</h2>
-  <p><code>config/database.dx</code> describes each connection, and <code>DB_CONNECTION</code> picks one: <code>sqlite</code> or <code>postgres</code>. The app opens it while it boots. Postgres needs its client library installed when the app is built; SQLite is built in. MySQL is not supported yet: Dex's MySQL driver cannot run prepared statements, which every query uses.</p>
+  <p><code>config/database.dx</code> describes each connection, and <code>DB_CONNECTION</code> picks one: <code>sqlite</code>, <code>postgres</code> or <code>mysql</code>. The app opens it while it boots. Postgres and MySQL need their client libraries installed when the app is built; SQLite is built in. MySQL needs Dex 0.9.57 or later, the first whose MySQL driver runs prepared statements.</p>
 <pre class="plain"><code>DB_CONNECTION=postgres
 DB_HOST=127.0.0.1
 DB_PORT=5432

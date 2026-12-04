@@ -147,7 +147,7 @@ On SQLite, Savy sets:
 - `synchronous = NORMAL`, which syncs at checkpoints rather than on every commit. Under WAL this is safe against a crash of the app, though not of the machine.
 - `foreign_keys = ON`.
 
-For Postgres the DSN is built from the connection's `host`, `port`, `database`, `username` and `password` settings.
+For Postgres and MySQL the DSN is built from the connection's `host`, `port`, `database`, `username` and `password` settings.
 
 `prepare` compiles a dexqu query and binds its arguments by type (integers, reals, text, booleans as 0/1, null). A caller steps it with `db.next`, reads rows with `db.fill`, and must release it with `connection.finalize`, which also returns its connection. `scalar` reads the first column of the first row as a number (a `COUNT(*)` or an id); `run` executes a statement and returns how many rows it changed.
 
@@ -155,7 +155,7 @@ For Postgres the DSN is built from the connection's `host`, `port`, `database`, 
 
 `texts(sql, width)` runs raw SQL and returns each row's first `width` columns as text, row after row; the plain-row query reads a table's columns with it. A transaction whose `COMMIT` fails is rolled back and throws.
 
-MySQL is configured like Postgres, but Dex's MySQL driver has no prepared statements yet (`db.step` has no MySQL branch, and binding is a stub), so every query returns nothing and every insert fails. Migrations, which run through `db.exec`, do work. Until Dex supports prepared statements on MySQL, the docs list only SQLite and Postgres.
+MySQL needs Dex 0.9.57, the first whose MySQL driver runs prepared statements; before it every query returned nothing. MySQL has no `RETURNING`, so `insert` reads the new id with `LAST_INSERT_ID()` on the connection that ran the insert, Warden's tokens go through it, and the database cache reads a counter back after its upsert. The database queue cannot claim jobs with one `UPDATE ... WHERE id IN (SELECT ... FROM jobs)` there, as MySQL refuses a subquery on the table being updated, so it reads the due ids and claims each with a conditional update: whichever worker's update changes the row has the job. A plain-row query reads MySQL's `column_type`, as `boolean()` is `tinyint(1)` there.
 
 ### The query builder
 

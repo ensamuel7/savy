@@ -9,7 +9,12 @@ struct Entry {
 }
 
 fn get(key: string, now: long): Entry throws Exception {
-    let st: int = connection.prepare(dexqu.from("cache").columns(["value", "expiration"]).where(dexqu.col("key").eq(dexqu.text(key))).build(connection.grammar()))
+    let st: int = connection.prepare(
+        dexqu.from("cache")
+            .columns(["value", "expiration"])
+            .where(dexqu.col("key").eq(dexqu.text(key)))
+            .build(connection.grammar())
+    )
     let found: bool = false
     let value: string = ""
     let expiration: long = 0
@@ -44,7 +49,13 @@ fn put(key: string, value: string, expiry: long): void throws Exception {
 fn add(key: string, value: string, expiry: long, now: long): bool throws Exception {
     connection.run(
         dexqu.deleteFrom("cache")
-            .where(dexqu.and([dexqu.col("key").eq(dexqu.text(key)), dexqu.col("expiration").neq(dexqu.bigint(0)), dexqu.col("expiration").lte(dexqu.bigint(now))]))
+            .where(
+                dexqu.and([
+                    dexqu.col("key").eq(dexqu.text(key)),
+                    dexqu.col("expiration").neq(dexqu.bigint(0)),
+                    dexqu.col("expiration").lte(dexqu.bigint(now))
+                ])
+            )
             .build(connection.grammar())
     )
     let n: int = connection.run(
@@ -73,20 +84,25 @@ fn increment(key: string, by: long, now: long): long throws Exception {
         case dexqu.Dialect.MySQL: {
             number = "SIGNED"
         }
-        default: {
-        }
+        default: {}
     }
 
-    let st: int = connection.prepare(
-        dexqu.insertInto("cache")
-            .set("key", dexqu.text(key))
-            .set("value", dexqu.text("" + by))
-            .set("expiration", dexqu.bigint(0))
-            .onConflict(["key"])
-            .doUpdateSet("value", dexqu.rawWith("CAST(value AS " + number + ") + ?", [dexqu.bigint(by)]))
-            .returning(["value"])
-            .build(connection.grammar())
-    )
+    let upsert: dexqu.Insert = dexqu.insertInto("cache")
+        .set("key", dexqu.text(key))
+        .set("value", dexqu.text("" + by))
+        .set("expiration", dexqu.bigint(0))
+        .onConflict(["key"])
+        .doUpdateSet("value", dexqu.rawWith("CAST(cache.value AS " + number + ") + ?", [dexqu.bigint(by)]))
+    // MySQL has no RETURNING, so the value is read back after the upsert.
+    let read: dexqu.Select = dexqu.from("cache").columns(["value"]).where(dexqu.col("key").eq(dexqu.text(key)))
+    let st: int = -1
+    if (connection.grammar() == dexqu.Dialect.MySQL) {
+        connection.run(upsert.build(connection.grammar()))
+        st = connection.prepare(read.build(connection.grammar()))
+    } else {
+        st = connection.prepare(upsert.returning(["value"]).build(connection.grammar()))
+    }
+
     let n: long = by
     if (db.next(st)) {
         let text: string = db.col(st, 0)

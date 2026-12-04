@@ -12,7 +12,11 @@ fn connect(): void throws Exception {
     store = config.get("cache.default", "array")
     prefix = config.get("cache.prefix", "savy_cache_")
     if (store == "redis") {
-        redisDriver.connect(config.get("cache.redis.host", "127.0.0.1"), config.integer("cache.redis.port", 6379), config.get("cache.redis.password"))
+        redisDriver.connect(
+            config.get("cache.redis.host", "127.0.0.1"),
+            config.integer("cache.redis.port", 6379),
+            config.get("cache.redis.password")
+        )
     } else if (store != "array" && store != "database") {
         throw Exception("Unknown cache store '" + store + "'")
     }

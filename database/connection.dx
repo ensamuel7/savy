@@ -242,6 +242,38 @@ fn finalize(st: int): void {
     }
 }
 
+// The new row's id, or -1 when nothing was inserted. MySQL has no RETURNING, so its id is read on the same connection.
+fn insert(q: dexqu.Query): long throws Exception {
+    let st: int = prepare(q)
+    let id: long = -1
+    if (dialect != dexqu.Dialect.MySQL) {
+        if (db.next(st)) {
+            id = db.col(st, 0)
+        }
+
+        finalize(st)
+        return id
+    }
+
+    db.step(st)
+    if (db.affected(st) > 0) {
+        lock.lock()
+        let c: int = owners.get(st)
+        lock.unlock()
+        let rows: int = db.query(c, "SELECT LAST_INSERT_ID()")
+        if (rows >= 0) {
+            if (db.next(rows)) {
+                id = db.col(rows, 0)
+            }
+
+            db.free(rows)
+        }
+    }
+
+    finalize(st)
+    return id
+}
+
 fn scalar(q: dexqu.Query): long throws Exception {
     let st: int = prepare(q)
     let n: long = 0

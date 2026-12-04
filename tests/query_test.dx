@@ -1,8 +1,10 @@
 import "fmt"
 import "json"
+import "@/cache/cache"
 import "@/config/config"
 import "@/database/db" as "DB"
 import "@/database/schema"
+import "@/queue/drivers/databaseDriver"
 import "@/support/env"
 import "@/support/strings"
 
@@ -119,6 +121,38 @@ fn run(): void throws Exception {
     assert(failed)
 
     schema.drop("blog_posts")
+
+    // The database cache and queue, whose MySQL paths differ: no RETURNING, and no update from a subquery on itself.
+    schema.dropIfExists("cache")
+    schema.create("cache", fn(t: &schema.Blueprint): void {
+        t.string("key").unique()
+        t.text("value")
+        t.bigInteger("expiration")
+    })
+    config.set("cache.default", "database")
+    cache.connect()
+    assert(cache.increment("hits") == 1)
+    assert(cache.increment("hits", 4) == 5)
+    assert(cache.get("hits") == "5")
+    schema.drop("cache")
+
+    schema.dropIfExists("jobs")
+    schema.create("jobs", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("queue").index()
+        t.text("payload")
+        t.integer("attempts")
+        t.bigInteger("reserved_at").nullable()
+        t.bigInteger("available_at")
+        t.bigInteger("created_at")
+    })
+    databaseDriver.push("default", "one", 0)
+    databaseDriver.push("default", "two", 0)
+    let claimed: databaseDriver.Row[] = databaseDriver.reserve("default", 10, 60)
+    assert(claimed.len() == 2)
+    assert(claimed[0].payload == "one" && claimed[0].attempts == 1)
+    assert(databaseDriver.reserve("default", 10, 60).len() == 0)
+    schema.drop("jobs")
 }
 
 fn main(): void {

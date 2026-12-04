@@ -34,6 +34,10 @@ fn reserve(queue: string, max: int, retryAfter: int): Row[] throws Exception {
         .where(unclaimed)
         .orderBy("id")
         .limit(max)
+    if (connection.grammar() == dexqu.Dialect.MySQL) {
+        return claimEach(due, now, retryAfter)
+    }
+
     if (connection.grammar() == dexqu.Dialect.Postgres) {
         due = due.forUpdate().skipLocked()
     }
@@ -53,6 +57,49 @@ fn reserve(queue: string, max: int, retryAfter: int): Row[] throws Exception {
     }
 
     connection.finalize(st)
+    return out
+}
+
+// MySQL cannot update a table from a subquery on itself and has no RETURNING, so each due job is claimed by its own
+// conditional update: whichever worker's update changes the row has it.
+private fn claimEach(due: dexqu.Select, now: long, retryAfter: int): Row[] throws Exception {
+    let st: int = connection.prepare(due.build(connection.grammar()))
+    let ids: long[] = []
+    while (db.next(st)) {
+        let id: long = db.col(st, 0)
+        ids.push(id)
+    }
+
+    connection.finalize(st)
+    let out: Row[] = []
+    foreach (ids as id) {
+        let claim: dexqu.Update = dexqu.update("jobs")
+            .set("reserved_at", dexqu.bigint(now))
+            .set("attempts", dexqu.col("attempts").plus(dexqu.integer(1)))
+            .where(dexqu.col("id").eq(dexqu.bigint(id)))
+            .where(
+                dexqu.or([
+                    dexqu.col("reserved_at").isNull(),
+                    dexqu.col("reserved_at").lte(dexqu.bigint(now - num.toLong(retryAfter)))
+                ])
+            )
+        if (connection.run(claim.build(connection.grammar())) == 1) {
+            let one: int = connection.prepare(
+                dexqu.from("jobs")
+                    .columns(["id", "payload", "attempts"])
+                    .where(dexqu.col("id").eq(dexqu.bigint(id)))
+                    .build(connection.grammar())
+            )
+            if (db.next(one)) {
+                let r: Row = Row {}
+                db.fill(r, one)
+                out.push(r)
+            }
+
+            connection.finalize(one)
+        }
+    }
+
     return out
 }
 

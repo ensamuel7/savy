@@ -44,7 +44,8 @@ fn increment(key: string, by: long): long throws Exception {
 }
 
 fn flush(prefix: string): void throws Exception {
-    let script: string = "local keys = redis.call('KEYS', ARGV[1]) for i = 1, #keys, 5000 do redis.call('DEL', unpack(keys, i, math.min(i + 4999, #keys))) end return #keys"
+    let script: string =
+        "local keys = redis.call('KEYS', ARGV[1]) for i = 1, #keys, 5000 do redis.call('DEL', unpack(keys, i, math.min(i + 4999, #keys))) end return #keys"
     call(["EVAL", script, "0", prefix + "*"])
 }
 

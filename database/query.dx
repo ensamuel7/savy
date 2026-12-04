@@ -394,15 +394,16 @@ struct Query<T> {
             ins = ins.set(c, literal(values[c]))
         }
 
-        // No row back means the insert failed, e.g. on a unique violation.
-        let st: int = connection.prepare(ins.returning(["id"]).build(connection.grammar()))
-        if (!db.next(st)) {
-            connection.finalize(st)
+        if (connection.grammar() != dexqu.Dialect.MySQL) {
+            ins = ins.returning(["id"])
+        }
+
+        // No id back means the insert failed, e.g. on a unique violation.
+        let id: long = connection.insert(ins.build(connection.grammar()))
+        if (id < 0) {
             throw Exception("Could not insert into " + from)
         }
 
-        let id: long = db.col(st, 0)
-        connection.finalize(st)
         return id
     }
 
@@ -794,7 +795,7 @@ private fn shapeOf(name: string): string[] throws Exception {
         sql = "SELECT name, type FROM pragma_table_info('" + name + "')"
     } else if (connection.grammar() == dexqu.Dialect.MySQL) {
         sql =
-            "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = '" +
+            "SELECT column_name, column_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = '" +
             name +
             "' ORDER BY ordinal_position"
     }
@@ -816,6 +817,11 @@ private fn shapeOf(name: string): string[] throws Exception {
 
 private fn kindOf(declared: string): string {
     let t: string = declared.toLower()
+    // MySQL has no boolean type: schema's boolean() is tinyint(1) there.
+    if (t.startsWith("tinyint(1)")) {
+        return "bool"
+    }
+
     let paren: int = t.indexOf("(")
     if (paren >= 0) {
         t = t.substring(0, paren)
