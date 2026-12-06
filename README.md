@@ -34,6 +34,7 @@ myapp/
 ├── app/
 │   ├── http/
 │   │   ├── controllers/        Request handlers.
+│   │   ├── gate.dx             Who may do what, for routes marked .can().
 │   │   ├── middleware/         Runs before handlers.
 │   │   ├── requests/           Input structs with validation rules.
 │   │   └── resources/          The shape of API responses.
@@ -75,9 +76,11 @@ Each part of Savy matches a Laravel component and is imported by its path.
 **Users and security**
 
 - `savy/auth/warden` API tokens with abilities and expiry, like Sanctum.
+- `savy/auth/permission` Roles and permissions, per team, checked by `.can()` on a route.
 - `savy/hashing/hash` Password hashing.
 - `savy/encryption/crypt` Encryption with the app's key.
 - `savy/cache/rateLimiter` Rate limits, and the throttle middleware.
+- `savy/http/security` Protective headers, a Content-Security-Policy, and CORS.
 
 **Background work and real time**
 
@@ -93,6 +96,7 @@ Each part of Savy matches a Laravel component and is imported by its path.
 - `savy/config/config` Settings by dotted key.
 - `savy/support/env` Reads `.env`.
 - `savy/support/str` String helpers.
+- `savy/support/arr` Merges and picks keys of JSON objects.
 
 Where a part has more than one backend, each lives in its `drivers/` folder, such as `cache/drivers/redisDriver.dx`. Your app talks to the part; configuration picks the driver.
 
@@ -100,7 +104,7 @@ Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/mai
 
 ## Requirements
 
-dex 0.9.56 or later. Savy is a dependency in the app's `dex.mod`. Its own dependencies are listed too, marked `// indirect`, because Dex reads only the app's `dex.mod`:
+dex 0.9.58. Savy is a dependency in the app's `dex.mod`. Its own dependencies are listed too, marked `// indirect`, because Dex reads only the app's `dex.mod`:
 
 ```
 require github.com/ensamuel7/savy v0.1.0 as savy

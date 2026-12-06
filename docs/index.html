@@ -128,6 +128,7 @@ th{color:var(--heading);font-weight:600}
         <a data-section="groups">Route groups</a>
         <a data-section="middleware">Middleware</a>
         <a data-section="guards">Guards</a>
+        <a data-section="authorization">Authorization</a>
         <a data-section="controllers">Controllers</a>
         <a data-section="requests">Request input</a>
         <a data-section="validation">Validation</a>
@@ -150,8 +151,10 @@ th{color:var(--heading);font-weight:600}
       <div class="nav-group-toggle label-security" onclick="toggleGroup(this)">Security <span class="chevron">&#9660;</span></div>
       <div class="nav-group-links">
         <a data-section="warden">Warden: API tokens</a>
+        <a data-section="permissions">Roles and permissions</a>
         <a data-section="security">Encryption and hashing</a>
         <a data-section="rate-limiting">Rate limiting</a>
+        <a data-section="security-headers">Security headers and CORS</a>
       </div>
     </div>
     <div class="nav-group">
@@ -166,7 +169,7 @@ th{color:var(--heading);font-weight:600}
         <a data-section="broadcasting">Broadcasting</a>
         <a data-section="queues">Queues</a>
         <a data-section="scheduling">Scheduling</a>
-        <a data-section="helpers">String helpers</a>
+        <a data-section="helpers">Helpers</a>
       </div>
     </div>
     <div class="nav-group">
@@ -201,7 +204,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.56 or later. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+  <p>Savy needs dex 0.9.58. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
 cd myapp
 cp .env.example .env
@@ -213,7 +216,9 @@ dex build main.dx
 ./build/main              # serve on APP_PORT, 8000 by default</code></pre>
   <p>Try it:</p>
 <pre class="plain"><code>curl localhost:8000/api/users                                  # 401: no token
-curl -H "Authorization: Bearer secret" localhost:8000/api/users  # 200</code></pre>
+curl -X POST localhost:8000/api/login -H "Content-Type: application/json" \
+  -d '{"email":"ada@example.com","password":"password","deviceName":"cli"}'   # {"token":"1|..."}
+curl -H "Authorization: Bearer 1|..." localhost:8000/api/users   # 200</code></pre>
 </section>
 
 <section id="structure">
@@ -240,6 +245,7 @@ curl -H "Authorization: Bearer secret" localhost:8000/api/users  # 200</code></p
 ├── app/
 │   ├── http/
 │   │   ├── controllers/        Request handlers.
+│   │   ├── gate.dx             Who may do what, for routes marked .can().
 │   │   ├── middleware/         Runs before handlers.
 │   │   ├── requests/           Input structs with validation rules.
 │   │   └── resources/          The shape of API responses.
@@ -286,6 +292,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
   <h3>Users and security</h3>
   <ul class="parts">
     <li><code>savy/auth/warden</code> API tokens with abilities and expiry, like Sanctum.</li>
+    <li><code>savy/auth/permission</code> Roles and permissions, per team, checked by <code>.can()</code> on a route.</li>
     <li><code>savy/hashing/hash</code> Password hashing.</li>
     <li><code>savy/encryption/crypt</code> Encryption with the app's key.</li>
     <li><code>savy/cache/rateLimiter</code> Rate limits, and the throttle middleware.</li>
@@ -304,6 +311,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
     <li><code>savy/config/config</code> Settings by dotted key.</li>
     <li><code>savy/support/env</code> Reads <code>.env</code>.</li>
     <li><code>savy/support/str</code> String helpers.</li>
+    <li><code>savy/support/arr</code> Merges and picks keys of JSON objects.</li>
   </ul>
   <h3>Drivers</h3>
   <p>Where a part has more than one backend, each lives in its <code>drivers/</code> folder, such as <code>cache/drivers/redisDriver.dx</code>. Your app talks to the part; configuration picks the driver.</p>
@@ -380,13 +388,38 @@ route.delete("/users/:id", users.destroy)</code></pre>
 <pre><code>fn index(req: http.HttpRequest): http.HttpResponse {
     return response.ok({ users: [] })
 }</code></pre>
-  <p>A plain function, a lambda, or a controller's method all fit. An exception a handler lets escape, such as a failed query, is answered with a 500 and logged with the route, rather than stopping the server.</p>
+  <p>A plain function, a lambda, or a controller's method all fit. An exception a handler lets escape, such as a failed query, is answered with a 500 and logged with the route, rather than stopping the server. One that <a href="#responses-abort">aborts</a> is answered with the status it names.</p>
   <h3>Route parameters</h3>
   <p>A segment written <code>:name</code> matches one segment of the path, and its value is in <code>req.params</code>:</p>
 <pre><code>route.get("/users/:id", UserController.show)
 
 fn show(req: http.HttpRequest): http.HttpResponse {
     return response.ok({ id: req.params.get("id") })
+}</code></pre>
+  <p>A parameter that names a row is read with <a href="#requests-id"><code>request.id</code></a>, which answers 404 when it is not a number.</p>
+  <h3>Fallback</h3>
+  <p><code>route.fallback</code> answers every request no route matched. A single-page app built into <code>public/</code> is served this way: a file when the path names one, and <code>index.html</code> for the app's own paths, so a reload on <code>/boards/3</code> works. Built files carry a hash in their names, so they are cached for a year.</p>
+<pre><code>route.fallback(SpaController.serve)</code></pre>
+<pre><code>// app/http/controllers/spaController.dx
+import "file"
+import "http"
+import "savy/http/response"
+
+fn serve(req: http.HttpRequest): http.HttpResponse {
+    if (req.path.startsWith("/api/")) {
+        return response.notFound()
+    }
+
+    let path: string = "public" + req.path
+    if (req.path.contains("..") || !file.exists(path) || file.isDir(path)) {
+        return response.file("public/index.html")
+    }
+
+    if (req.path.startsWith("/assets/")) {
+        return response.file(path, 31536000)
+    }
+
+    return response.file(path)
 }</code></pre>
 </section>
 
@@ -435,7 +468,7 @@ fn user(req: http.HttpRequest): User? throws Exception {
         return null
     }
 
-    return User.query().where("api_token", "=", header.substring(7, header.len())).first()
+    return User.where("api_token", "=", header.substring(7, header.len())).first()
 }</code></pre>
   <p>A guarded handler takes what the guard returned as its second argument, the way Laravel's <code>$request-&gt;user()</code> hands it over:</p>
 <pre><code>fn show(req: http.HttpRequest, me: User): http.HttpResponse {
@@ -448,6 +481,78 @@ fn user(req: http.HttpRequest): User? throws Exception {
 account.get("/me", profile.show)           // GET /account/me
 account.get("/settings", profile.settings) // GET /account/settings</code></pre>
   <p>Every route registered on <code>account</code> gets the prefix, runs the middleware, and is answered 401 when the guard returns <code>null</code>. The compiler checks that the guard and every handler agree on what is handed over.</p>
+  <p>What the user may do on each route is the guard's gate: see <a href="#authorization">Authorization</a>.</p>
+</section>
+
+<section id="authorization">
+  <h2>Authorization</h2>
+  <p>A guard says who is asking; a gate says whether they may. The gate is one function of the app's, in <code>app/http/gate.dx</code>. It is given the request, who is asking and the ability a route needs, and it refuses by <a href="#responses-abort">aborting</a>. Give it to a guard with <code>authorizeWith</code>, and mark each route with the ability it needs with <code>.can</code>:</p>
+<pre><code>import "savy/routing/route"
+import "@/app/guards/token"
+import "@/app/http/gate" as "Gate"
+import "@/app/http/controllers/boardController" as "BoardController"
+import "@/app/http/controllers/profileController" as "ProfileController"
+
+fn register(): void {
+    let api = route.guard(token.user).prefix("/api").authorizeWith(Gate.check)
+
+    api.get("/me", ProfileController.show)
+    api.get("/teams/:team/boards", BoardController.index).can("view")
+    api.post("/teams/:team/boards", BoardController.store).can("boards.create")
+    api.patch("/boards/:board", BoardController.update).can("boards.manage")
+    api.delete("/boards/:board", BoardController.destroy).can("boards.manage")
+}</code></pre>
+  <p>The gate runs after the guard and before the handler, so a refused request never reaches the controller, and controllers hold no authorization of their own. A route without <code>.can</code> is open to anyone the guard lets in. A guard with no gate answers every <code>.can</code> route with a 500 that says to call <code>authorizeWith</code>, so a forgotten gate never lets everyone through. The compiler checks that the gate takes what the guard returns.</p>
+  <p>The simplest gate asks <a href="#permissions">roles and permissions</a> whether the user holds the ability, and answers 403 when not:</p>
+<pre><code>// app/http/gate.dx
+import "http"
+import "savy/auth/permission"
+import "@/app/models/user" as "User"
+
+fn check(req: http.HttpRequest, me: User, ability: string): void throws Exception {
+    permission.authorize(me.id, ability)
+}</code></pre>
+  <h3>Abilities within a team</h3>
+  <p>When roles belong to teams, the gate works out the team from whichever record the route names and asks within it. Here someone outside the team is told the record does not exist rather than that it is forbidden, and <code>"view"</code> asks for membership alone:</p>
+<pre><code>import "http"
+import "savy/auth/permission"
+import "savy/http/request"
+import "savy/http/response"
+import "@/app/models/board" as "Board"
+import "@/app/models/member" as "Member"
+import "@/app/models/task" as "Task"
+import "@/app/models/user" as "User"
+
+fn check(req: http.HttpRequest, me: User, ability: string): void throws Exception {
+    let teamId: long = teamOf(req)
+    response.abortUnless(Member.isMember(teamId, me.id), 404)
+
+    if (ability != "view") {
+        permission.authorize(me.id, ability, teamId)
+    }
+}
+
+// The team a request is about, from the record its route names.
+fn teamOf(req: http.HttpRequest): long throws Exception {
+    if (names(req, "team")) {
+        return request.id(req, "team")
+    }
+
+    if (names(req, "board")) {
+        return Board.findOrFail(request.id(req, "board")).teamId
+    }
+
+    if (names(req, "task")) {
+        return Task.findOrFail(request.id(req, "task")).teamId
+    }
+
+    throw response.HttpException("Not found.", 404)
+}
+
+private fn names(req: http.HttpRequest, param: string): bool {
+    return !req.params.get(param).isEmpty()
+}</code></pre>
+  <p>A record that does not exist is a 404 from <code>findOrFail</code>, and a parameter that is not a number is a 404 from <code>request.id</code>, both before any permission is asked.</p>
 </section>
 
 <section id="responses">
@@ -462,6 +567,18 @@ return response.unauthorized()
 return response.forbidden()
 return response.notFound()
 return response.redirect("/login")</code></pre>
+  <h3 id="responses-abort">Stopping with a status</h3>
+  <p><code>response.abort</code> stops the request wherever it is, in a controller, a service or a gate, and the router answers with the status and <code>{ "message": ... }</code>. Without a message, the status's usual one is sent, such as <code>This action is unauthorized.</code> for 403.</p>
+<pre><code>response.abort(404)
+response.abort(409, "The board still has tasks.")
+response.abortIf(file.size() &gt; 20 * 1024 * 1024, 413, "Files can be up to 20 MB.")
+response.abortUnless(task.boardId == board.id, 404)</code></pre>
+  <p>They throw a <code>response.HttpException</code>, which carries <code>status</code> and <code>message</code>; throwing one directly is answered the same way. <code>findOrFail</code> and <code>request.id</code> answer their 404s with it.</p>
+  <h3>Files</h3>
+  <p><code>response.file</code> sends a file from disk, typed by its extension, or a 404 when there is none. A second argument lets browsers cache it for that many seconds, for built assets whose names carry a hash. <code>response.download</code> sends contents the browser saves under a name:</p>
+<pre><code>return response.file("public/index.html")
+return response.file("public/assets/app-3f9a1c.js", 31536000)
+return response.download(storage.get(a.path), a.name, a.mime)</code></pre>
 </section>
 
 <section id="controllers">
@@ -469,22 +586,18 @@ return response.redirect("/login")</code></pre>
   <p>A controller is a file in <code>app/http/controllers/</code> whose functions are handlers:</p>
 <pre><code>// app/http/controllers/userController.dx
 import "http"
-import "str"
+import "savy/http/request"
 import "savy/http/response"
 import "@/app/models/user" as "User"
 
 fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
-    return response.ok(User.query().orderBy("name").get())
+    return response.ok(User.orderBy("name").get())
 }
 
 fn show(req: http.HttpRequest): http.HttpResponse throws Exception {
-    let found: User? = User.query().find(str.toLong(req.params.get("id")))
-    if (found == null) {
-        return response.notFound()
-    }
-
-    return response.ok(found)
+    return response.ok(User.findOrFail(request.id(req, "id")))
 }</code></pre>
+  <p>A user that does not exist is answered 404 by <code>findOrFail</code>, so the handler is the happy path only.</p>
   <p>Import it under the controller's name and the routes read as Laravel's <code>[UserController::class, 'index']</code> do:</p>
 <pre><code>import "@/app/http/controllers/userController" as "UserController"
 
@@ -514,6 +627,39 @@ let name: string = request.input(req, "name")
 let all: json.Value = request.all(req)       // body, then the query string
 let token: string = request.bearerToken(req)</code></pre>
   <p>A form body is decoded (<code>+</code> and <code>%XX</code>), and a key the body has wins over the same key in the query string, as in Laravel.</p>
+  <h3>Partial updates</h3>
+  <p><code>request.only</code> gives the keys named that the request sent, nulls included, and leaves out the rest, so a PATCH changes only what it was given:</p>
+<pre><code>let changes: json.Value = request.only(req, ["title", "description", "dueOn"])
+Task.where("id", "=", "${task.id}").update(changes)</code></pre>
+  <h3 id="requests-id">Ids from the path</h3>
+  <p><code>request.id(req, "task")</code> reads the <code>:task</code> of <code>/tasks/:task</code> as a number. Anything that is not one is answered 404, as no row could have that key:</p>
+<pre><code>let task: Task = Task.findOrFail(request.id(req, "task"))</code></pre>
+  <h3>Uploads</h3>
+  <p>A file is uploaded as the whole body of the request, named by <code>?name=</code> or an <code>X-File-Name</code> header. <code>request.file</code> reads it, or gives <code>null</code> when the body is empty. The body is read as bytes, so any file arrives whole.</p>
+<pre><code>import "savy/filesystem/storage"
+import "savy/http/request"
+import "savy/support/str" as "Str"
+
+fn store(req: http.HttpRequest, me: User): http.HttpResponse throws Exception {
+    let file: request.UploadedFile? = request.file(req)
+    if (file == null) {
+        return response.send(422, { message: "Choose a file to upload." })
+    }
+
+    response.abortIf(file.size() &gt; 20 * 1024 * 1024, 413, "Files can be up to 20 MB.")
+
+    let path: string = "attachments/" + Str.uuid()
+    storage.put(path, file.contents)
+    let stored: Attachment = Attachment.create({ name: file.name, path: path, mime: file.contentType, size: file.size() })
+    return response.created(stored)
+}</code></pre>
+  <p>An <code>UploadedFile</code> has <code>name</code>, without any directory the client sent, <code>contentType</code>, <code>contents</code>, <code>size()</code> and <code>extension()</code>, lowercase and without the dot. The browser sends the file as it is:</p>
+<pre><code>await fetch(url + "?name=" + encodeURIComponent(file.name), {
+  method: "POST",
+  body: file,
+  headers: { "Content-Type": file.type, Authorization: "Bearer " + token },
+})</code></pre>
+  <p>A request body may be up to 8 MB. <code>APP_MAX_BODY</code>, read into <code>app.max_body</code>, sets another limit in bytes, which <code>serve</code> applies; a larger body is answered 413.</p>
 </section>
 
 <section id="validation">
@@ -533,19 +679,19 @@ fn store(req: http.HttpRequest): http.HttpResponse throws Exception {
         return input.response()
     }
 
-    let created: User? = User.query().create({ name: input.data.name, email: input.data.email })
+    let created: User = User.create({ name: input.data.name, email: input.data.email })
     return response.created(created)
 }</code></pre>
   <p><code>input.data</code> is the request's input read into the struct. A failure answers 422 with Laravel's messages and shape:</p>
 <pre class="plain"><code>{"message":"The name field is required. (and 1 more error)",
  "errors":{"name":["The name field is required."],
            "email":["The email field must be a valid email address."]}}</code></pre>
-  <p>A field's input key is its <code>json</code> tag, or its name. The rules are <code>required</code>, <code>nullable</code>, <code>string</code>, <code>integer</code>, <code>numeric</code>, <code>boolean</code>, <code>email</code>, <code>url</code>, <code>alpha</code>, <code>alpha_num</code>, <code>min</code>, <code>max</code>, <code>between</code> (a string's length, a number's value, an array's size), <code>in</code>, <code>not_in</code>, <code>confirmed</code>, <code>same</code>, <code>different</code>, and against the database, <code>unique:table,column</code> and <code>exists:table,column</code>. A key that is absent or empty fails only <code>required</code>; the other rules check what was sent. An unknown rule throws, so a typo cannot pass everything silently.</p>
+  <p>A field's input key is its <code>json</code> tag, or its name. The rules are <code>required</code>, <code>nullable</code>, <code>string</code>, <code>integer</code>, <code>numeric</code>, <code>boolean</code>, <code>email</code>, <code>url</code>, <code>date</code> (a real calendar date, written <code>YYYY-MM-DD</code>), <code>array</code>, <code>alpha</code>, <code>alpha_num</code>, <code>min</code>, <code>max</code>, <code>between</code> (a string's length, a number's value, an array's size), <code>in</code>, <code>not_in</code>, <code>confirmed</code>, <code>same</code>, <code>different</code>, and against the database, <code>unique:table,column</code> and <code>exists:table,column</code>. A key that is absent or empty fails only <code>required</code>; the other rules check what was sent. An unknown rule throws, so a typo cannot pass everything silently.</p>
 </section>
 
 <section id="database">
   <h2>Connecting</h2>
-  <p><code>config/database.dx</code> describes each connection, and <code>DB_CONNECTION</code> picks one: <code>sqlite</code>, <code>postgres</code> or <code>mysql</code>. The app opens it while it boots. Postgres and MySQL need their client libraries installed when the app is built; SQLite is built in. MySQL needs Dex 0.9.57 or later, the first whose MySQL driver runs prepared statements.</p>
+  <p><code>config/database.dx</code> describes each connection, and <code>DB_CONNECTION</code> picks one: <code>sqlite</code>, <code>postgres</code> or <code>mysql</code>. The app opens it while it boots. Postgres and MySQL need their client libraries installed when the app is built; SQLite is built in.</p>
 <pre class="plain"><code>DB_CONNECTION=postgres
 DB_HOST=127.0.0.1
 DB_PORT=5432
@@ -581,12 +727,37 @@ let ada: User? = users.where("email", "=", "ada@example.com").first()
 let one: User? = users.find(1)
 let admins: long = users.where("is_admin", "=", "1").count()
 let page: User[] = users.latest().limit(20).offset(40).get()</code></pre>
-  <p><code>where</code> takes the column, an operator (<code>= != &lt;&gt; &lt; &lt;= &gt; &gt;= like</code>) and the value as a string, as request input arrives. The value is bound, never written into the SQL, and the database reads it as the column's type. There are also <code>whereIn</code>, <code>whereNull</code>, <code>whereNotNull</code>, <code>orderBy</code>, <code>latest</code>, <code>oldest</code>, <code>limit</code>, <code>offset</code> and <code>exists</code>. Anything else can be written with dexqu and passed to <code>whereExpr</code>.</p>
+  <p><code>where</code> takes the column, an operator (<code>= != &lt;&gt; &lt; &lt;= &gt; &gt;= like ilike</code>) and the value as a string, as request input arrives. The value is bound, never written into the SQL, and the database reads it as the column's type. There are also <code>whereIn</code>, <code>whereNull</code>, <code>whereNotNull</code>, <code>whereAny</code> (any of several columns matches), <code>orderBy</code>, <code>latest</code>, <code>oldest</code>, <code>limit</code>, <code>offset</code> and <code>exists</code>.</p>
+  <p><code>find</code> and <code>first</code> give <code>null</code> when no row matches. <code>findOrFail</code> and <code>firstOrFail</code> give the row itself, and when there is none the request is answered 404 with <code>{"message":"No query results for model [User] 7"}</code>, so a controller need not check:</p>
+<pre><code>let seven: User = users.findOrFail(7)
+let newest: User = users.latest().firstOrFail()</code></pre>
   <p>Both kinds of query take the same methods, and each returns a new query, so a base query can be kept and narrowed two ways without the two interfering.</p>
+  <h3>Joins and raw expressions</h3>
+  <p>As on Laravel's builder, <code>join</code> and <code>leftJoin</code> take the table, then the two columns and the operator between them. Given only two arguments, the second is the whole <code>ON</code> condition. Name the model's table with an alias to join it; its own fields are then read through the alias, so they never clash with a joined table's columns:</p>
+<pre><code>let grants: AccessGrant[] = DB.model(AccessGrant {}, "charger_access a")
+    .join("chargers c", "c.id", "=", "a.charger_id")
+    .leftJoin("drivers d", "a.subject_type = 'driver' AND d.id = a.subject_id")
+    .selectRaw("c.charger_tag as chargerTag")
+    .selectRaw("COALESCE(d.name, '') as subjectName")
+    .whereRaw("a.expires_at IS NULL OR a.expires_at > ?", [now])
+    .orderByRaw("c.charger_tag, a.id")
+    .get()</code></pre>
+  <p><code>selectRaw("&lt;expression&gt; as &lt;field&gt;")</code> reads one field of the struct from an expression, for a computed or joined column. <code>whereRaw</code> and <code>havingRaw</code> take SQL with <code>?</code> placeholders and their bindings. <code>groupBy</code> takes columns or expressions, and <code>count()</code> on a grouped query counts the groups.</p>
+  <h3>Raw queries</h3>
+  <p>A query that is easier written as SQL, a report's aggregate for instance, goes through <code>DB.select</code>, Laravel's <code>DB::select</code>, which reads each row into the struct given, by column name. <code>?</code> placeholders are numbered as the database expects:</p>
+<pre><code>struct DailyEnergy {
+    day: string
+    wattHours: long
+}
+
+let days: DailyEnergy[] = DB.select(DailyEnergy {}, "SELECT started_at::date AS day, sum(energy_wh) AS watt_hours FROM sessions WHERE org_id = ? GROUP BY 1 ORDER BY 1", [org])
+let one: DailyEnergy? = DB.selectOne(DailyEnergy {}, "...", [org])
+let open: long = DB.scalar("SELECT count(*) FROM sessions WHERE ended_at IS NULL AND org_id = ?", [org])
+let closed: int = DB.affectingStatement("UPDATE chargers SET closed_at = now() WHERE org_id = ?", [org])</code></pre>
   <h3>Pagination</h3>
   <p><code>paginate</code> reads one page in place of <code>get</code>, the page the request's <code>?page=</code> names, as Laravel's <code>paginate()</code>. It runs two queries, the count and the page, and loads the relationships <code>with()</code> named for that page's rows only:</p>
 <pre><code>fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
-    return response.ok(User.query().orderBy("name").paginate(req, 15))
+    return response.ok(User.orderBy("name").paginate(req, 15))
 }</code></pre>
   <p>The response carries the rows and where they sit:</p>
 <pre class="plain"><code>{
@@ -602,11 +773,21 @@ let page: User[] = users.latest().limit(20).offset(40).get()</code></pre>
 <pre><code>let names: User[] = users.select(["id", "name"]).orderBy("name").get()</code></pre>
   <h3>Writing</h3>
 <pre><code>let id: long = users.insert({ name: "Ada", email: "ada@example.com" })
-let made: User? = users.create({ name: "Grace", email: "grace@example.com" })
+let made: User = users.create({ name: "Grace", email: "grace@example.com", isAdmin: true })
 let changed: int = users.where("id", "=", "2").update({ name: "Grace Hopper" })
-let removed: int = users.where("id", "=", "2").delete()</code></pre>
-  <p><code>create</code> inserts and reads the row back, and fills <code>created_at</code> and <code>updated_at</code> when the struct has <code>createdAt</code> and <code>updatedAt</code> fields; <code>update</code> fills <code>updated_at</code>. An insert that fails, on a unique column for instance, throws.</p>
+let removed: int = users.where("id", "=", "2").delete()
+let written: int = users.upsert({ email: "ada@example.com", name: "Ada King" }, ["email"])</code></pre>
+  <p>Keys are written as the struct's fields are, and each goes to its column: <code>isAdmin</code> writes <code>is_admin</code>, <code>boardId</code> writes <code>board_id</code>. A key already in snake_case is written as it is.</p>
+  <p><code>create</code> inserts and reads the row back as the struct, so it returns <code>User</code>, not <code>User?</code>: an insert that fails, on a unique column for instance, throws. It fills <code>created_at</code> and <code>updated_at</code> when the struct has <code>createdAt</code> and <code>updatedAt</code> fields; <code>update</code> fills <code>updated_at</code>. <code>upsert</code> inserts a row, or each row of an array, and where one clashes with a row already there on the columns named, overwrites that row's other columns, or only those a third argument names.</p>
   <div class="note"><strong>A forgotten where is refused.</strong> <code>update</code> and <code>delete</code> on a query with no condition throw instead of changing every row.</div>
+  <h3>Transactions</h3>
+  <p><code>DB.transaction</code> runs a function between <code>BEGIN</code> and <code>COMMIT</code> on one connection, and returns what the function returns. If it throws, everything it wrote is rolled back and the exception reaches the caller.</p>
+<pre><code>let task: Task = DB.transaction(fn(): Task {
+    let made: Task = Task.create({ boardId: board.id, title: input.data.title })
+    Activity.create({ taskId: made.id, userId: me.id, kind: "created" })
+    return made
+})</code></pre>
+  <p>Only the queries of the thread that opened it join it, so other requests keep using the pool meanwhile. A transaction inside another joins the outer one and commits with it. A function's writes to the variables around it are its own, which is why the result comes back as the return value rather than through a variable set inside.</p>
 </section>
 
 <section id="models">
@@ -626,9 +807,25 @@ struct User {
 
 fn query(): builder.Query&lt;User&gt; {
     return DB.model(User {}).relations(relations)
-}</code></pre>
-  <p>Import it under the model's name and it reads like Eloquent: <code>User.query().where(...)</code>, <code>User.query().find(1)</code>, <code>User.query().create({ ... })</code>. The model declares only its struct, its <code>query()</code> and its relationships: <code>find</code>, <code>first</code>, <code>get</code>, <code>paginate</code>, <code>count</code>, <code>create</code>, <code>update</code> and <code>delete</code> all come from the query. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for. A field tagged <code>db:"-"</code> is not a column: it holds a relationship.</p>
+}
+
+forward query()</code></pre>
+  <p><code>forward query()</code> hands the model's query every call the model does not declare itself. Import the model under its name and it reads like Eloquent: <code>User.where(...)</code>, <code>User.findOrFail(1)</code>, <code>User.create({ ... })</code>, <code>User.with(["posts"]).paginate(req, 15)</code>, each of them <code>User.query()</code> and then the call. The model declares only its struct, its <code>query()</code> and its relationships: <code>find</code>, <code>first</code>, <code>get</code>, <code>paginate</code>, <code>count</code>, <code>create</code>, <code>update</code> and <code>delete</code> all come from the query. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for. A field tagged <code>db:"-"</code> is not a column: it holds a relationship.</p>
   <p>Each field reads the column named in snake_case: <code>isAdmin</code> is <code>is_admin</code>, <code>createdAt</code> is <code>created_at</code>. For any other name, tag the field: <code>isAdmin: bool `db:"admin_flag"`</code>. JSON responses use the field name, so the API returns <code>isAdmin</code>.</p>
+  <h3>Scopes</h3>
+  <p>A function the model declares wins over the forwarded one, so a query the app asks for often is a function of the model's own:</p>
+<pre><code>fn byEmail(email: string): User? throws Exception {
+    return query().where("email", "=", email).first()
+}
+
+fn admins(): builder.Query&lt;User&gt; throws Exception {
+    return query().where("is_admin", "=", "1")
+}
+
+// elsewhere
+let ada: User? = User.byEmail("ada@example.com")
+let admins: User[] = User.admins().orderBy("name").get()</code></pre>
+  <p>Only calls are forwarded. To hand the query itself to something, such as a relationship, write <code>User.query()</code>.</p>
 </section>
 
 <section id="relationships">
@@ -650,8 +847,10 @@ fn query(): builder.Query&lt;User&gt; {
     return DB.model(User {}).relations(relations)
 }
 
+forward query()
+
 fn relations(r: builder.Relations&lt;User&gt;): void throws Exception {
-    relation.hasMany(r, "posts", Post.query().latest())
+    relation.hasMany(r, "posts", Post.latest())
     relation.belongsToMany(r, "roles", Role.query())
 }</code></pre>
 <pre><code>// app/models/post.dx
@@ -674,27 +873,26 @@ fn relations(r: builder.Relations&lt;Post&gt;): void throws Exception {
     <tr><td><code>relation.belongsTo(r, "author", User.query())</code></td><td>A post's author</td><td>posts.<code>author_id</code></td></tr>
     <tr><td><code>relation.belongsToMany(r, "roles", Role.query())</code></td><td>A user's roles</td><td>pivot <code>role_user</code>, with <code>user_id</code> and <code>role_id</code></td></tr>
   </table>
-  <p>The keys follow Laravel's conventions, worked out from the model names. Pass them when yours differ: <code>relation.belongsTo(r, "author", User.query(), "user_id")</code>, or <code>relation.belongsToMany(r, "roles", Role.query(), "user_roles", "member_id", "role_id")</code>. The related query can be narrowed and ordered, as <code>Post.query().latest()</code> is above, and each row's share keeps that order.</p>
+  <p>The keys follow Laravel's conventions, worked out from the model names. Pass them when yours differ: <code>relation.belongsTo(r, "author", User.query(), "user_id")</code>, or <code>relation.belongsToMany(r, "roles", Role.query(), "user_roles", "member_id", "role_id")</code>. The related query can be narrowed and ordered, as <code>Post.latest()</code> is above, and each row's share keeps that order.</p>
   <h3>Eager loading</h3>
   <p>Name the relationships to load with <code>with()</code>. Each one costs one more query, however many rows there are, so users with their posts and roles is three queries:</p>
-<pre><code>let users: User[] = User.query().with(["posts", "roles"]).orderBy("name").get()
+<pre><code>let users: User[] = User.with(["posts", "roles"]).orderBy("name").get()
 users[0].posts</code></pre>
   <p>For rows you already have, <code>load</code> does the same, as Laravel's <code>$users-&gt;load("posts")</code>:</p>
-<pre><code>User.query().load(users, ["posts", "roles"])</code></pre>
+<pre><code>User.load(users, ["posts", "roles"])</code></pre>
   <p>A relationship is only ever loaded for a list at once, so there is no N+1 to fall into: one not asked for is empty, never a query per row. One the model does not define throws <code>Call to undefined relationship [comments] on model [User]</code>.</p>
   <h3>Nested relationships</h3>
   <p>A dotted name loads through a relationship, as Laravel's <code>with("posts.author")</code>: the users' posts, then those posts' authors, each by its own model, one query a level.</p>
-<pre><code>let users: User[] = User.query().with(["posts.author", "roles"]).get()
+<pre><code>let users: User[] = User.with(["posts.author", "roles"]).get()
 users[0].posts[0].author          // a User?
 
-let posts: Post[] = Post.query().with(["author.posts"]).get()   // as deep as you like</code></pre>
+let posts: Post[] = Post.with(["author.posts"]).get()   // as deep as you like</code></pre>
   <p>Names that share a start load it once: <code>["posts", "posts.author"]</code> is one query for the posts and one for their authors.</p>
   <h3>Constraining eager loads</h3>
   <p><code>withConstraint</code> narrows a relationship for one query, as Laravel's <code>with(["posts" =&gt; fn ($q) =&gt; ...])</code>. A constraint takes <code>select</code>, <code>where</code>, <code>orderBy</code>, <code>latest</code>, <code>oldest</code> and <code>with</code>. Its order replaces the one the model gives; its conditions are added.</p>
 <pre><code>import "savy/database/query"
 
-let users: User[] = User.query()
-    .select(["name", "email"])
+let users: User[] = User.select(["name", "email"])
     .with(["roles"])
     .withConstraint("posts", query.newConstraint().select(["title"]).orderBy("title").with(["author"]))
     .get()</code></pre>
@@ -718,10 +916,10 @@ fn make(u: User): UserResource {
 <pre><code>import "savy/http/resource"
 import "@/app/http/resources/userResource" as "UserResource"
 
-let users: User[] = User.query().with(["posts"]).get()
+let users: User[] = User.with(["posts"]).get()
 return response.ok(resource.collection(users, UserResource.make))</code></pre>
   <p>A page of rows keeps its paging through <code>resource.paginated</code>, as <code>UserResource::collection($users-&gt;paginate())</code>:</p>
-<pre><code>let users = User.query().with(["posts"]).paginate(req, 15)
+<pre><code>let users = User.with(["posts"]).paginate(req, 15)
 return response.ok(resource.paginated(users, UserResource.make))</code></pre>
   <p>A resource can use another for a relationship, as a Laravel resource returns <code>PostResource::collection($this-&gt;posts)</code>:</p>
 <pre><code>struct UserResource {
@@ -764,6 +962,23 @@ fn register(): void {
   <p>Which have run is kept in a <code>migrations</code> table, in batches, as Laravel keeps it. Each runs in a transaction, so one that fails part-way leaves the schema as it was on databases whose DDL is transactional (SQLite and Postgres).</p>
   <h3>Columns</h3>
   <p><code>id</code>, <code>string</code>, <code>text</code>, <code>integer</code>, <code>bigInteger</code>, <code>boolean</code>, <code>double</code>, <code>decimal</code>, <code>json</code>, <code>date</code>, <code>timestamp</code>, <code>timestamps</code>, <code>softDeletes</code>, <code>rememberToken</code> and <code>foreignId</code>, each written for the connection's database. After a column: <code>nullable</code>, <code>unique</code>, <code>index</code>, <code>default</code>, and on a <code>foreignId</code>, <code>constrained</code>, <code>cascadeOnDelete</code> and <code>nullOnDelete</code>.</p>
+  <h3>Indexes</h3>
+  <p><code>index()</code> and <code>unique()</code> after a column mark that column. Given a list of columns, they make one index over them together, in that order:</p>
+<pre><code>schema.create("tasks", fn(table: &amp;schema.Blueprint): void {
+    table.id()
+    table.foreignId("board_id").constrained().cascadeOnDelete()
+    table.string("client_id").unique()
+    table.integer("position")
+    table.index(["board_id", "position"])
+})
+
+schema.create("roles", fn(table: &amp;schema.Blueprint): void {
+    table.id()
+    table.bigInteger("team_id").default("0")
+    table.string("name")
+    table.unique(["team_id", "name"])
+})</code></pre>
+  <p>Postgres does not index a foreign key column by itself. Index each one that queries filter or join by, alone or as the first column of a wider index, as <code>board_id</code> is here.</p>
   <p><code>schema.table</code> changes a table that exists, <code>schema.drop</code>, <code>dropIfExists</code> and <code>rename</code> do what they say, and <code>schema.hasTable</code> asks.</p>
 </section>
 
@@ -771,10 +986,11 @@ fn register(): void {
   <h2>Seeding</h2>
   <p>A seeder is a function that adds rows, one file per table or kind of data:</p>
 <pre><code>// database/seeders/userSeeder.dx
+import "savy/hashing/hash"
 import "@/app/models/user" as "User"
 
 fn run(): void throws Exception {
-    User.query().create({ name: "Ada Lovelace", email: "ada@example.com", api_token: "secret", is_admin: true })
+    User.create({ name: "Ada Lovelace", email: "ada@example.com", password: hash.make("password"), isAdmin: true })
 }</code></pre>
   <p><code>database/seeders/databaseSeeder.dx</code> is the one <code>db:seed</code> runs. It calls the others in order, as Laravel's <code>$this-&gt;call([...])</code>:</p>
 <pre><code>import "@/database/seeders/userSeeder"
@@ -792,15 +1008,16 @@ fn run(): void throws Exception {
 <pre><code>// app/events.dx, loaded by .withEvents([events.register])
 import "savy/events/event"
 import "@/app/listeners/logRegistration"
+import "@/app/listeners/startTrial"
 
 fn register(): void {
-    event.listen("user.registered", logRegistration.handle)
+    event.listen("user.registered", [logRegistration.handle, startTrial.handle])
     event.listenQueued("user.registered", "send-welcome-email")
 }
 
 // in a controller
 event.dispatch("user.registered", { userId: created.id })</code></pre>
-  <p>Listeners run in the order they were registered; one that throws stops the rest and the exception reaches the caller. <code>./build/main event:list</code> prints what listens to what.</p>
+  <p><code>event.listen</code> takes an event's listeners as a list, even when there is one. Listeners run in the order they were registered; one that throws stops the rest and the exception reaches the caller. <code>./build/main event:list</code> prints what listens to what.</p>
 </section>
 
 <section id="http-client">
@@ -845,7 +1062,7 @@ fn user(req: http.HttpRequest): User? throws Exception {
         return null
     }
 
-    return User.query().find(t.userId)
+    return User.find(t.userId)
 }</code></pre>
   <table>
     <tr><th>Call</th><th>Does</th></tr>
@@ -859,6 +1076,100 @@ fn user(req: http.HttpRequest): User? throws Exception {
     <tr><td><code>ability(["users:manage"])</code></td><td>Middleware: 403 unless the token has every ability</td></tr>
   </table>
   <p>A token's last use is noted at most once a minute, so a busy client does not write on every request.</p>
+</section>
+
+<section id="permissions">
+  <h2>Roles and permissions</h2>
+  <p><code>savy/auth/permission</code> gives users roles, and roles permissions. A permission is a name the app checks, such as <code>boards.create</code>. Roles and the users given them can belong to a team, so a user can run one team and only read another. A role or an assignment with team 0 applies in every team. Routes ask for a permission with <a href="#authorization"><code>.can</code></a>.</p>
+  <h3>Tables</h3>
+  <p>Four tables hold them: <code>permissions</code>, <code>roles</code>, <code>permission_role</code> between the two, and <code>role_user</code>, which says who holds which role in which team. The skeleton's migration creates them:</p>
+<pre><code>import "savy/database/schema"
+
+fn up(): void throws Exception {
+    schema.create("permissions", fn(table: &amp;schema.Blueprint): void {
+        table.id()
+        table.string("name").unique()
+        table.string("description").default("")
+    })
+
+    schema.create("roles", fn(table: &amp;schema.Blueprint): void {
+        table.id()
+        table.bigInteger("team_id").default("0")
+        table.string("name")
+        table.string("description").default("")
+        table.unique(["team_id", "name"])
+    })
+
+    schema.create("permission_role", fn(table: &amp;schema.Blueprint): void {
+        table.foreignId("permission_id").constrained().cascadeOnDelete()
+        table.foreignId("role_id").constrained().cascadeOnDelete()
+        table.unique(["role_id", "permission_id"])
+        table.index(["permission_id"])
+    })
+
+    schema.create("role_user", fn(table: &amp;schema.Blueprint): void {
+        table.foreignId("role_id").constrained().cascadeOnDelete()
+        table.foreignId("user_id").constrained().cascadeOnDelete()
+        table.bigInteger("team_id").default("0")
+        table.unique(["user_id", "team_id", "role_id"])
+        table.index(["role_id"])
+    })
+}
+
+fn down(): void throws Exception {
+    schema.dropIfExists("role_user")
+    schema.dropIfExists("permission_role")
+    schema.dropIfExists("roles")
+    schema.dropIfExists("permissions")
+}</code></pre>
+  <p>The permissions the app checks are defined in a migration of their own, so every database has the same ones. <code>define</code> leaves a name it already knows as it is:</p>
+<pre><code>import "savy/auth/permission"
+
+fn up(): void throws Exception {
+    permission.define(abilities())
+}
+
+fn down(): void throws Exception {
+    permission.permissions().whereIn("name", abilities()).delete()
+}
+
+fn abilities(): string[] {
+    return ["*", "boards.create", "boards.manage", "tasks.*", "tasks.create", "tasks.update", "comments.create"]
+}</code></pre>
+  <h3>Wildcards</h3>
+  <p>A role given <code>*</code> may do everything, and one given <code>tasks.*</code> every ability under <code>tasks.</code>. A wildcard is defined like any other permission, so a role can be given it.</p>
+  <h3>Roles</h3>
+<pre><code>let owner: permission.Role = permission.createRole("Owner", ["*"], teamId, "Everything, including deleting the team.")
+let member: permission.Role = permission.createRole("Member", ["boards.create", "tasks.*"], teamId)
+let support: permission.Role = permission.createRole("Support", ["tasks.update"])   // team 0: in every team
+
+permission.syncPermissions(member.id, ["boards.create", "tasks.*", "comments.create"])
+permission.assignRole(me.id, owner.id, teamId)
+permission.syncRole(userId, member.id, teamId)     // their only role in that team
+permission.removeRole(userId, member.id, teamId)</code></pre>
+  <p>A role's permissions are given by name. A name the app never defined throws, so a typo cannot quietly grant nothing.</p>
+  <h3>Checking</h3>
+<pre><code>if (permission.can(me.id, "tasks.update", teamId)) { ... }
+permission.authorize(me.id, "boards.manage", teamId)     // 403 unless they may
+let names: string[] = permission.permissionsOf(me.id, teamId)</code></pre>
+  <p>Checks look at the user's assignments in the team and in team 0. A route's gate is usually the one place that calls <code>authorize</code>: see <a href="#authorization">Authorization</a>.</p>
+  <table>
+    <tr><th>Call</th><th>Does</th></tr>
+    <tr><td><code>define(names)</code></td><td>Registers permissions; names already known are left alone</td></tr>
+    <tr><td><code>createRole(name, grants, teamId = 0, description = "")</code></td><td>Makes a role with these permissions and returns it</td></tr>
+    <tr><td><code>findRole(id)</code></td><td>A role with its permissions; 404 when there is none</td></tr>
+    <tr><td><code>rolesFor(teamId)</code></td><td>The roles a team can hand out, its own and team 0's, each with its permissions</td></tr>
+    <tr><td><code>deleteRole(id)</code></td><td>Deletes a role</td></tr>
+    <tr><td><code>syncPermissions(roleId, names)</code></td><td>Gives the role exactly these permissions; an unknown name throws</td></tr>
+    <tr><td><code>assignRole(userId, roleId, teamId = 0)</code>, <code>removeRole(...)</code></td><td>Gives or takes away a role in a team</td></tr>
+    <tr><td><code>syncRole(userId, roleId, teamId)</code></td><td>Replaces the user's roles in the team with this one</td></tr>
+    <tr><td><code>rolesOf(userId, teamId = 0)</code>, <code>permissionsOf(...)</code></td><td>What the user holds in the team</td></tr>
+    <tr><td><code>can(userId, ability, teamId = 0)</code>, <code>cannot(...)</code></td><td>Whether the user may</td></tr>
+    <tr><td><code>hasRole(userId, name, teamId = 0)</code></td><td>Whether the user holds a role by that name</td></tr>
+    <tr><td><code>authorize(userId, ability, teamId = 0)</code></td><td>Answers 403 unless the user may</td></tr>
+    <tr><td><code>allows(granted, ability)</code></td><td>Whether a list of names covers an ability, wildcards included; no query</td></tr>
+  </table>
+  <p>A user's roles can be a relationship too: a <code>roles: permission.Role[] `db:"-"`</code> field and <code>relation.belongsToMany(r, "roles", permission.roles())</code>. <code>permission.roles()</code> and <code>permission.permissions()</code> are the two tables' queries.</p>
 </section>
 
 <section id="security">
@@ -888,8 +1199,23 @@ if (!rateLimiter.attempt("send-code:" + user.id, 3, 60)) {
   <p>Each response carries <code>X-RateLimit-Limit</code> and <code>X-RateLimit-Remaining</code>; beyond the limit it is 429 <code>{"message":"Too Many Attempts."}</code> with <code>Retry-After</code>. A caller is its bearer token, or the address the proxy in front reports in <code>X-Forwarded-For</code> or <code>X-Real-IP</code>.</p>
 </section>
 
+<section id="security-headers">
+  <h2>Security headers and CORS</h2>
+  <p><code>savy/http/security</code> closes off the browser attacks a response can invite. Turn it on for every request, routes and the fallback alike, in <code>bootstrap/app.dx</code>:</p>
+<pre><code>import "savy/http/security"
+
+let builder: app.Builder = app.configure()
+    .withMiddleware([security.headers])
+    .withRouting([api.register])</code></pre>
+  <p>Every response gets <code>X-Content-Type-Options: nosniff</code>, <code>X-Frame-Options: DENY</code>, <code>Referrer-Policy</code>, <code>Cross-Origin-Opener-Policy</code> and <code>Permissions-Policy</code>, and <code>Strict-Transport-Security</code> when the proxy in front reports HTTPS. An HTML page also gets a strict <code>Content-Security-Policy</code>: scripts, styles, images and connections only from the app itself, so an injected script has nowhere to load from or send to. Set <code>security.csp</code> in config for another policy. A header the handler set itself is kept.</p>
+  <p>When another site needs to call the API from a browser, <code>security.cors</code> lets the origins named in and answers their preflight requests:</p>
+<pre><code>.withMiddleware([security.headers, security.cors(["https://tools.example.com"])])</code></pre>
+  <div class="note"><strong>CSRF.</strong> A token sent in the <code>Authorization</code> header is never attached by the browser on its own, so a page on another site cannot make a request in your user's name: an API authenticated with Warden tokens needs no CSRF token. Output is escaped where it is shown, not when it is stored, so input is kept as it was sent.</div>
+</section>
+
 <section id="helpers">
-  <h2>String helpers</h2>
+  <h2>Helpers</h2>
+  <h3>Strings</h3>
   <p><code>savy/support/str</code>, imported as <code>Str</code> as Laravel names it:</p>
 <pre><code>import "savy/support/str" as "Str"
 
@@ -903,6 +1229,15 @@ Str.after("ada@example.com", "@")      // "example.com"
 Str.mask("4242424242424242", "*", 4)   // "4242************"
 Str.random(32)                         // 32 letters and digits, from a secure source
 Str.uuid()</code></pre>
+  <h3>JSON objects</h3>
+  <p><code>savy/support/arr</code> builds one object from others, such as the values a write takes:</p>
+<pre><code>import "savy/support/arr"
+
+let task: Task = Task.create(arr.merge(request.only(req, ["description", "dueOn"]), { boardId: board.id, title: input.data.title }))
+
+arr.only(input, ["title", "dueOn"])     // just these keys, where present
+arr.except(input, ["id", "teamId"])     // every key but these</code></pre>
+  <p><code>merge</code> keeps every key of both, with the second's value where both have one.</p>
 </section>
 
 <section id="mail">
@@ -939,6 +1274,7 @@ notify.markAsRead(unread[0].id)
 notify.markAllAsRead(me.id)</code></pre>
   <p>The broadcast channel sends on <code>private-users.&lt;id&gt;</code> as Laravel's <code>BroadcastNotificationCreated</code>, with <code>id</code> and <code>type</code>, so Laravel Echo's own <code>.notification()</code> hears it:</p>
 <pre><code>echo.private("users." + userId).notification((n) =&gt; toast(n.type, n))</code></pre>
+  <p>The live send is best-effort. One that fails is logged and does not fail the notification, so a retry never stores it twice; a browser that missed it reads the stored copy on its next load.</p>
 </section>
 
 <section id="storage">
@@ -1069,7 +1405,7 @@ import "json"
 import "@/app/models/user" as "User"
 
 fn handle(data: json.Value): void {
-    let found: User? = User.query().find(data["userId"].asLong())
+    let found: User? = User.find(data["userId"].asLong())
     if (found == null) {
         throw Exception("No user " + data["userId"].asLong())
     }
@@ -1156,12 +1492,12 @@ fn register(): void {
     <tr><td>Under another name</td><td><code>import "@/app/models/user" as "User"</code></td></tr>
   </table>
   <p><code>@/</code> is the root of your app, wherever the importing file sits, so nothing needs a chain of <code>../</code>. A dependency is imported by the name your <code>dex.mod</code> gives it with <code>as</code>.</p>
-  <div class="note"><strong>Import the db facade under an alias,</strong> <code>as "DB"</code>. A module imported as <code>db</code> currently hides Dex's own <code>db</code> module from Savy's files, a compiler bug that the alias steps around.</div>
+  <div class="note"><strong>Import the db facade under an alias,</strong> <code>as "DB"</code>. A module imported as plain <code>db</code> would hide Dex's own <code>db</code> module from Savy's files.</div>
 </section>
 
 <section id="native">
   <h2>Native to Dex</h2>
-  <p>A Savy app is a Dex program, so Dex's standard library and DexModules' clients are there without a package of Savy's, compiled into the same binary rather than run as a process beside it. Redis and Kafka come from DexModules; the clients once built into Dex are deprecated.</p>
+  <p>A Savy app is a Dex program, so Dex's standard library and DexModules' clients are there without a package of Savy's, compiled into the same binary rather than run as a process beside it. Clients for Redis, Kafka and RabbitMQ come from DexModules.</p>
   <h3>Kafka</h3>
   <p>DexModules' <code>kafka</code> is a client over librdkafka, the library behind most production Kafka clients: idempotent producing, consumer groups, transactions, TLS and SASL. A job can publish, and a consumer can run beside the app:</p>
 <pre><code>// dex get github.com/ensamuel7/dex-modules/kafka   (needs librdkafka)
@@ -1196,7 +1532,7 @@ if (d != null) {
     d.accept()
 }</code></pre>
   <h3>Redis</h3>
-  <p>DexModules' <code>redis</code> is a client over hiredis that runs any command, over a pool of connections that request threads share. Savy's cache, queue and rate limiter use it; an app can too. (The <code>redis</code> once built into Dex is deprecated; use this one.)</p>
+  <p>DexModules' <code>redis</code> is a client over hiredis that runs any command, over a pool of connections that request threads share. Savy's cache, queue and rate limiter use it; an app can too.</p>
 <pre><code>// dex get github.com/ensamuel7/dex-modules/redis   (needs hiredis)
 import "github.com/ensamuel7/dex-modules/redis"
 
@@ -1234,7 +1570,6 @@ let ok: bool = crypto.totp(secret, time.unixNow()) == input.code
 let valid: bool = crypto.secureEquals(req.headers.get("x-signature"), crypto.hmacSha256Hex(webhookSecret, req.body))</code></pre>
   <h3>Streaming HTTP</h3>
   <p><code>http.stream</code> and <code>http.streamEvents</code> read a response as it arrives, a server-sent event stream included, so an app can relay a language model's answer token by token.</p>
-  <p>MQTT has no Dex client yet; it would sit beside these as a DexModules package.</p>
 </section>
 
 <section id="performance">

@@ -155,7 +155,7 @@ For Postgres and MySQL the DSN is built from the connection's `host`, `port`, `d
 
 `texts(sql, width)` runs raw SQL and returns each row's first `width` columns as text, row after row; the plain-row query reads a table's columns with it. A transaction whose `COMMIT` fails is rolled back and throws.
 
-MySQL needs Dex 0.9.57, the first whose MySQL driver runs prepared statements; before it every query returned nothing. MySQL has no `RETURNING`, so `insert` reads the new id with `LAST_INSERT_ID()` on the connection that ran the insert, Warden's tokens go through it, and the database cache reads a counter back after its upsert. The database queue cannot claim jobs with one `UPDATE ... WHERE id IN (SELECT ... FROM jobs)` there, as MySQL refuses a subquery on the table being updated, so it reads the due ids and claims each with a conditional update: whichever worker's update changes the row has the job. A plain-row query reads MySQL's `column_type`, as `boolean()` is `tinyint(1)` there.
+MySQL has no `RETURNING`, so `insert` reads the new id with `LAST_INSERT_ID()` on the connection that ran the insert, Warden's tokens go through it, and the database cache reads a counter back after its upsert. The database queue cannot claim jobs with one `UPDATE ... WHERE id IN (SELECT ... FROM jobs)` there, as MySQL refuses a subquery on the table being updated, so it reads the due ids and claims each with a conditional update: whichever worker's update changes the row has the job. A plain-row query reads MySQL's `column_type`, as `boolean()` is `tinyint(1)` there.
 
 ### The query builder
 
@@ -175,7 +175,7 @@ The table is Eloquent's default, the struct's name in snake_case with the last w
 
 Each field reads the column that is the snake_case of its name (`isAdmin` reads `is_admin`), or the column its `db` tag names. A field tagged `db:"-"`, such as a relationship's, is not selected.
 
-**Immutability.** Every method returns a new query and leaves its receiver alone. A base query can be kept and narrowed two different ways. No SQL exists until the query runs; it is built then from the fields, the table and the query's constraint.
+**Immutability.** Every method returns a new query and leaves its receiver alone. A base query can be kept and narrowed two different ways. The conditions and eager constraints are copied element by element (`copied`, `copiedConstraints`), not with `xs[:]`: a slice copy does not retain the struct and enum values it holds, so when the narrowed query is released its conditions would be freed under the new one. No SQL exists until the query runs; it is built then from the fields, the table and the query's constraint.
 
 **Constraints.** What narrows a query (selected columns, conditions, order, limit, offset, and nested relationship names) lives in a separate `Constraint` value that names no table. That separation is what lets a constraint be built once and carried to a relationship's query:
 
@@ -185,7 +185,7 @@ query.newConstraint().select(["id", "user_id", "title"]).orderBy("title")
 
 `Constraint.over(base)` applies one constraint on top of another: its conditions are added to the base's, and its columns, order, limit and offset replace the base's when it has them. `Query.constrained(c)` uses it, and also adds the constraint's nested `with` names.
 
-**Conditions.** `where(column, op, value)` takes the value as a string, as request input is, and binds it, so it is never written into the SQL; the database reads it as the column's type. The operator is one of `= != <> < <= > >= like`; anything else throws. `whereExpr` takes any dexqu expression, for what `where` cannot say. `whereIn`, `whereNull` and `whereNotNull` are built on it.
+**Conditions.** `where(column, op, value)` takes the value as a string, as request input is, and binds it, so it is never written into the SQL; the database reads it as the column's type. The operator is one of `= != <> < <= > >= like ilike`; anything else throws. `ilike` is ILIKE on Postgres and LIKE elsewhere. `whereAny(columns, op, value)` matches when any of the columns does. `whereExpr` takes any dexqu expression, for what `where` cannot say. `whereIn`, `whereNull` and `whereNotNull` are built on it.
 
 **Selecting columns.** `select(names)` limits the columns read, as Laravel's `select()`. Every field still keeps its place in the generated projection, because `db.fill` reads columns in order; a field whose column was not named is selected as `NULL` and reads as empty. Naming a column the model does not have throws. When relationships are being loaded, `id` is added to the selection automatically, since relationships are loaded by the rows' ids. `keeping(column)` adds a column to an existing selection; a relationship uses it to keep the key it groups rows by.
 
@@ -200,6 +200,15 @@ query.newConstraint().select(["id", "user_id", "title"]).orderBy("title")
 - `update(values)` and `delete()` change the rows the query's conditions match. A query with no condition is refused, because dexqu refuses to build an `UPDATE` or `DELETE` without a `where()`, so a forgotten `where` cannot rewrite or empty the table.
 
 Values in an object literal are turned into dexqu values by kind: null, boolean, integer (a number with no `.` or exponent), real, or text.
+
+- `upsert(values, uniqueBy, update)` is Laravel's: one row or an array of rows, `ON CONFLICT (uniqueBy) DO UPDATE` (`ON DUPLICATE KEY UPDATE` on MySQL, which ignores the target and uses every unique key). With no update columns named, every inserted column outside `uniqueBy` is overwritten.
+- `setRaw(column, sql)` makes the next `update` set a column to SQL, `NOW()` or `boots + 1`. It is a separate call, not a marker inside the values, so no value from a request can ever be read as SQL. The column must be a plain name.
+
+**Joins, groups and raw SQL.** These live in a `Clauses` value beside the constraint, since a relationship's constraint should not carry them: each join as its kind, table and `ON` text, the `GROUP BY` expressions, the `HAVING` conditions and the raw sets. `join(table, first, op, second)` takes Laravel's four arguments; with two, the second is the whole `ON` condition, which is how a compound condition is written without a closure. The operator is checked against the comparison operators, so it cannot carry SQL. Once a query has a join, the model's plain fields are read through its table's alias (the last word of the table given to `DB.model`), as are `find`'s id, so a joined table's `id` or `name` never clashes. `selectRaw("expr as field")` replaces one field's tag, the expression after the last ` as `, and throws when no field has that name. `count()` on a grouped query selects the group expressions inside the counted subquery, so it counts groups. Raw orders are kept in the constraint's order list marked `RAW `, so they keep their place among the others.
+
+`DB.select`, `selectOne`, `scalar` and `affectingStatement` are `DB::select` and friends: SQL with `?` placeholders and string bindings. The SQL is rendered through dexqu as a raw expression, so the placeholders come out as `$1` on Postgres and `?` elsewhere, and the bindings are bound, never interpolated. Rows are read into the struct given with `db.fill`, by column name.
+
+A schema change on one pooled SQLite connection (a `CREATE INDEX` through `DB.statement`) was not seen by the next statement prepared on another connection during the tests: an upsert against the new index failed with "ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint". A unique column declared when the table is created works. Not yet explained.
 
 ### Relationships
 
