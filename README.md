@@ -2,7 +2,7 @@
 
 A Laravel-style framework for Dex. Routing, typed models, queues, broadcasting, auth and more, compiled to a single native binary.
 
-This repository is the framework, as `laravel/framework` is for Laravel. Start a new app from [savy-app](https://github.com/ensamuel7/savy-app), the skeleton, as you would from `laravel/laravel`.
+This repository is the framework, as `laravel/framework` is for Laravel. [savy-app](https://github.com/ensamuel7/savy-app) is a small app to try it with, and [BridgeBoard](https://github.com/ensamuel7/bridgeboard) a full one.
 
 ```dex
 import "savy/routing/route"
