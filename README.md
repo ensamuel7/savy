@@ -120,3 +120,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect
 ## Docs
 
 Open [docs/index.html](docs/index.html) in a browser.
+
+## License
+
+MIT, by Enoch Sutherland. See [LICENSE](LICENSE).
