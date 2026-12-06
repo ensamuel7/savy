@@ -60,7 +60,16 @@ fn add(method: string, path: string, handler: Handler): void {
         wrapped = through(groups[i].middleware, wrapped)
     }
 
-    routes.push(Route { method: method, path: full, handler: wrapped })
+    routes.push(Route { method: method, path: joined(full), handler: wrapped })
+}
+
+// A path of "/" under a prefix means the prefix itself, so /goals/:goal plus "/" is /goals/:goal.
+fn joined(path: string): string {
+    if (path.len() > 1 && path.endsWith("/")) {
+        return path.substring(0, path.len() - 1)
+    }
+
+    return path
 }
 
 fn through(middleware: Middleware[], next: Handler): Handler {
@@ -198,7 +207,7 @@ struct GuardedRoute<C> {
             wrapped = through(groups[i].middleware, wrapped)
         }
 
-        routes[at] = Route { method: method, path: full, handler: wrapped }
+        routes[at] = Route { method: method, path: joined(full), handler: wrapped }
     }
 }
 

@@ -31,6 +31,8 @@ fn main(): void {
     api.delete("/boards/:board", show).can("boards.delete")
     assert(route.registered().len() == 3)
     assert(route.registered()[1].path == "/api/boards/:board")
+    api.prefix("/goals/:goal").delete("/", show)
+    assert(route.registered()[3].path == "/api/goals/:goal")
 
     let headers: map[string, string] = {}
     headers["authorization"] = "Bearer x"
