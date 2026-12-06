@@ -1,0 +1,71 @@
+import "fmt"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/database/schema"
+
+struct Tally {
+    failures: long
+}
+
+struct Counter {
+    id: long
+    hits: long
+}
+
+// Each transaction reads, then writes, from many threads at once: the pattern that made a deferred BEGIN fail with
+// SQLITE_BUSY instead of waiting for the lock.
+fn writer(): Tally throws Exception {
+    let failures: long = 0
+    for (let i: int = 0; i < 25; i++) {
+        try {
+            DB.transaction(fn(): bool {
+                let row: Counter = DB.model(Counter {}).findOrFail(1)
+                DB.model(Counter {}).updateOrFail(row.id, { hits: row.hits + 1 })
+                return true
+            })
+        } catch (e: Exception) {
+            failures++
+        }
+    }
+
+    return Tally { failures: failures }
+}
+
+fn run(): void throws Exception {
+    config.set("database.default", "sqlite")
+    config.set("database.connections.sqlite.driver", "sqlite")
+    config.set("database.connections.sqlite.database", "build/sqlite-writes-test.sqlite")
+    config.set("database.connections.sqlite.pool", "8")
+    DB.connect()
+    schema.dropIfExists("counters")
+    schema.create("counters", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.bigInteger("hits").default("0")
+    })
+    DB.model(Counter {}).create({ hits: 0 })
+
+    let results = channel(Tally)
+    for (let i: int = 0; i < 4; i++) {
+        spawn {
+            send(results, writer())
+        }
+    }
+
+    let failures: long = 0
+    for (let i: int = 0; i < 4; i++) {
+        let tally: Tally = receive(results)
+        failures = failures + tally.failures
+    }
+
+    assert(failures == 0)
+    assert(DB.model(Counter {}).findOrFail(1).hits == 100)
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+}

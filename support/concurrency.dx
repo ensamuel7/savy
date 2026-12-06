@@ -6,7 +6,7 @@ struct Outcome<T> {
 
 // Work started on a thread of its own; wait() gives its result, or throws what the work threw.
 struct Pending<T> {
-    outcome: chan Outcome < T >
+    outcome: chan Outcome<T>
 
     fn wait(): T throws Exception {
         let done: Outcome<T> = receive(outcome)

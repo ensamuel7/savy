@@ -140,7 +140,14 @@ fn transaction(step: fn(): void): void throws Exception {
     lock.lock()
     pinned[tid] = c + 1
     lock.unlock()
-    db.exec(c, "BEGIN")
+    // SQLite's plain BEGIN takes the write lock only at the first write, and a reader that then finds another
+    // writer gets SQLITE_BUSY at once instead of waiting out busy_timeout; IMMEDIATE takes it up front.
+    if (driver == "sqlite") {
+        db.exec(c, "BEGIN IMMEDIATE")
+    } else {
+        db.exec(c, "BEGIN")
+    }
+
     let committed: bool = false
     try {
         step()
