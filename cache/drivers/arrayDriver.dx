@@ -63,6 +63,21 @@ fn increment(key: string, by: long, now: long): long {
     return n
 }
 
+fn hit(key: string, decay: long, now: long): long[] {
+    mu.lock()
+    let count: long = 1
+    let ends: long = now + decay
+    if (live(key, now)) {
+        count = str.toLong(values.get(key)) + 1
+        ends = expires.get(key)
+    }
+
+    values.set(key, "" + count)
+    expires.set(key, ends)
+    mu.unlock()
+    return [count, ends]
+}
+
 fn flush(): void {
     mu.lock()
     values.clear()
@@ -71,6 +86,17 @@ fn flush(): void {
 }
 
 // The caller holds the lock.
+fn expiresAt(key: string, now: long): long {
+    mu.lock()
+    let at: long = 0
+    if (live(key, now)) {
+        at = expires.get(key)
+    }
+
+    mu.unlock()
+    return at
+}
+
 private fn live(key: string, now: long): bool {
     if (!values.has(key)) {
         return false

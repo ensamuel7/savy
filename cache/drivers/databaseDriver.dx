@@ -6,6 +6,7 @@ import "@/database/connection"
 struct Entry {
     found: bool
     value: string
+    expiration: long
 }
 
 fn get(key: string, now: long): Entry throws Exception {
@@ -31,7 +32,7 @@ fn get(key: string, now: long): Entry throws Exception {
         value = ""
     }
 
-    return Entry { found: found, value: value }
+    return Entry { found: found, value: value, expiration: expiration }
 }
 
 fn put(key: string, value: string, expiry: long): void throws Exception {
@@ -111,6 +112,47 @@ fn increment(key: string, by: long, now: long): long throws Exception {
 
     connection.finalize(st)
     return n
+}
+
+// Counts one hit in a window that starts at the first hit and lasts decay seconds, in one statement: the count and when the window ends.
+fn hit(key: string, decay: long, now: long): long[] throws Exception {
+    let number: string = "INTEGER"
+    switch (connection.grammar()) {
+        case dexqu.Dialect.Postgres: {
+            number = "BIGINT"
+        }
+        case dexqu.Dialect.MySQL: {
+            number = "SIGNED"
+        }
+        default: {}
+    }
+
+    let ended: string = "cache.expiration <= " + now
+    let upsert: dexqu.Insert = dexqu.insertInto("cache")
+        .set("key", dexqu.text(key))
+        .set("value", dexqu.text("1"))
+        .set("expiration", dexqu.bigint(now + decay))
+        .onConflict(["key"])
+        .doUpdateSet("value", dexqu.raw("CASE WHEN " + ended + " THEN '1' ELSE CAST(CAST(cache.value AS " + number + ") + 1 AS CHAR(20)) END"))
+        .doUpdateSet("expiration", dexqu.raw("CASE WHEN " + ended + " THEN " + (now + decay) + " ELSE cache.expiration END"))
+    let read: dexqu.Select = dexqu.from("cache").columns(["value", "expiration"]).where(dexqu.col("key").eq(dexqu.text(key)))
+    let st: int = -1
+    if (connection.grammar() == dexqu.Dialect.MySQL) {
+        connection.run(upsert.build(connection.grammar()))
+        st = connection.prepare(read.build(connection.grammar()))
+    } else {
+        st = connection.prepare(upsert.returning(["value", "expiration"]).build(connection.grammar()))
+    }
+
+    let window: long[] = [1, now + decay]
+    if (db.next(st)) {
+        let count: string = db.col(st, 0)
+        let ends: string = db.col(st, 1)
+        window = [str.toLong(count.trim()), str.toLong(ends)]
+    }
+
+    connection.finalize(st)
+    return window
 }
 
 fn flush(): void throws Exception {

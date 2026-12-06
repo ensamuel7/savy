@@ -9,10 +9,7 @@ type Handler = fn(http.HttpRequest): http.HttpResponse
 type Middleware = fn(http.HttpRequest, Handler): http.HttpResponse
 
 fn hit(key: string, decaySeconds: int = 60): long throws Exception {
-    let expires: long = time.unixNow() + num.toLong(decaySeconds)
-    cache.add("limiter:" + key + ":timer", "" + expires, decaySeconds)
-    cache.add("limiter:" + key, "0", decaySeconds)
-    return cache.increment("limiter:" + key)
+    return cache.hit("limiter:" + key, decaySeconds).count
 }
 
 fn attempts(key: string): long throws Exception {
@@ -33,16 +30,11 @@ fn remaining(key: string, maxAttempts: int): long throws Exception {
 }
 
 fn attempt(key: string, maxAttempts: int, decaySeconds: int = 60): bool throws Exception {
-    if (tooManyAttempts(key, maxAttempts)) {
-        return false
-    }
-
-    hit(key, decaySeconds)
-    return true
+    return hit(key, decaySeconds) <= num.toLong(maxAttempts)
 }
 
 fn availableIn(key: string): long throws Exception {
-    let at: long = str.toLong(cache.get("limiter:" + key + ":timer", "0"))
+    let at: long = cache.expiresAt("limiter:" + key)
     let left: long = at - time.unixNow()
     if (left < 0) {
         return 0
@@ -53,19 +45,24 @@ fn availableIn(key: string): long throws Exception {
 
 fn clear(key: string): void throws Exception {
     cache.forget("limiter:" + key)
-    cache.forget("limiter:" + key + ":timer")
 }
 
 fn throttle(maxAttempts: int, decaySeconds: int = 60): Middleware {
     return fn(req: http.HttpRequest, next: Handler): http.HttpResponse {
         let key: string = "throttle:" + caller(req)
-        let allowed: bool = false
-        let left: long = 0
+        let limit: long = num.toLong(maxAttempts)
+        let allowed: bool = true
+        let left: long = limit
         let retry: long = 0
         try {
-            allowed = attempt(key, maxAttempts, decaySeconds)
-            left = remaining(key, maxAttempts)
-            retry = availableIn(key)
+            let w: cache.Window = cache.hit("limiter:" + key, decaySeconds)
+            allowed = w.count <= limit
+            left = limit - w.count
+            if (left < 0) {
+                left = 0
+            }
+
+            retry = w.resetsAt - time.unixNow()
         } catch (e: Exception) {
             // A cache that cannot be reached does not take the app down.
             allowed = true

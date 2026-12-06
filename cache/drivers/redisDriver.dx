@@ -1,3 +1,4 @@
+import "str"
 import "github.com/ensamuel7/dex-modules/redis"
 
 let client: redis.Client? = null
@@ -16,6 +17,15 @@ fn has(key: string): bool throws Exception {
 
 fn get(key: string): string throws Exception {
     return call(["GET", key]).text
+}
+
+fn expiresAt(key: string, now: long): long throws Exception {
+    let ttl: long = call(["TTL", key]).number
+    if (ttl < 0) {
+        return 0
+    }
+
+    return now + ttl
 }
 
 fn put(key: string, value: string, seconds: int): void throws Exception {
@@ -41,6 +51,15 @@ fn forget(key: string): void throws Exception {
 
 fn increment(key: string, by: long): long throws Exception {
     return call(["INCRBY", key, "" + by]).number
+}
+
+// INCR and the expiry set with it on the first hit run as one script, so a window always ends.
+fn hit(key: string, decay: long, now: long): long[] throws Exception {
+    let script: string = "local c = redis.call('INCR', KEYS[1]) if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end return {c, redis.call('TTL', KEYS[1])}"
+    let reply = call(["EVAL", script, "1", key, "" + decay])
+    let count: long = str.toLong(reply.items[0])
+    let ttl: long = str.toLong(reply.items[1])
+    return [count, now + ttl]
 }
 
 fn flush(prefix: string): void throws Exception {

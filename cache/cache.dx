@@ -143,6 +143,44 @@ fn increment(key: string, by: long = 1): long throws Exception {
     return arrayDriver.increment(prefix + key, by, now())
 }
 
+// When a key's value lapses, as unix seconds; 0 when it never does or there is none.
+fn expiresAt(key: string): long throws Exception {
+    switch (store) {
+        case "database": {
+            return databaseDriver.get(prefix + key, now()).expiration
+        }
+        case "redis": {
+            return redisDriver.expiresAt(prefix + key, now())
+        }
+    }
+
+    return arrayDriver.expiresAt(prefix + key, now())
+}
+
+struct Window {
+    count: long
+    resetsAt: long
+}
+
+// One hit in a window of decay seconds that starts at the first: how many hits it has had and when it ends. One round trip on every store.
+fn hit(key: string, decaySeconds: int): Window throws Exception {
+    let decay: long = num.toLong(decaySeconds)
+    let w: long[] = []
+    switch (store) {
+        case "database": {
+            w = databaseDriver.hit(prefix + key, decay, now())
+        }
+        case "redis": {
+            w = redisDriver.hit(prefix + key, decay, now())
+        }
+        default: {
+            w = arrayDriver.hit(prefix + key, decay, now())
+        }
+    }
+
+    return Window { count: w[0], resetsAt: w[1] }
+}
+
 fn decrement(key: string, by: long = 1): long throws Exception {
     return increment(key, 0 - by)
 }

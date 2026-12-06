@@ -1325,10 +1325,11 @@ if (cache.add("report-lock", "1", 30)) {       // only one caller gets true
 }
 
 cache.increment("visits")                      // atomic on every store
+let w: cache.Window = cache.hit("uploads:" + user.id, 60)   // w.count hits in a 60-second window that ends at w.resetsAt
 let code: string = cache.pull("signup-code")   // read, then forget
 cache.flush()                                  // or ./build/main cache:clear</code></pre>
   <p>A value is a string; a struct goes in as <code>json.encode</code> and comes back through <code>json.decode</code>. Keys are kept under <code>CACHE_PREFIX</code>, <code>savy_cache_</code> by default, and on Redis <code>flush</code> removes only the keys under it, so a Redis shared with the queue or with other apps keeps theirs.</p>
-  <div class="note cost"><strong>What it costs.</strong> <code>increment</code> is one statement on the database, an upsert that adds to the number in place, so concurrent increments from any number of threads or servers are never lost; on Redis it is <code>INCRBY</code>. The array store holds one lock for each read or write.</div>
+  <div class="note cost"><strong>What it costs.</strong> <code>hit</code> is one statement on the database and one script on Redis: it counts, starts a new window when the old one has ended, and returns both, which is what the rate limiter is built on. <code>increment</code> is one statement on the database, an upsert that adds to the number in place, so concurrent increments from any number of threads or servers are never lost; on Redis it is <code>INCRBY</code>. The array store holds one lock for each read or write.</div>
 </section>
 
 <section id="broadcasting">
@@ -1578,6 +1579,7 @@ let valid: bool = crypto.secureEquals(req.headers.get("x-signature"), crypto.hma
   <p>Savy's conveniences are resolved when the app boots, not when a request arrives.</p>
   <div class="note cost"><strong>At start-up,</strong> each route's middleware is wrapped around its handler once, into a single function, and config is read into a table. <strong>Per request,</strong> that costs one call for each middleware and nothing else: no lookup of which group a route belongs to, and no list of middleware walked.</div>
   <p>A query is built by dexqu in about two microseconds and runs as a prepared statement with its values bound. Rows are read straight into the model's struct with <code>db.fill</code>, so there is no intermediate map per row.</p>
+  <p>A response larger than about one packet, 1400 bytes by default (<code>APP_COMPRESS_MIN</code>, 0 to turn it off), goes gzipped to a client that accepts it: a board of three hundred tasks drops from 163 KB to 13 KB, for under 5% more CPU. It needs libdeflate when the app is built (<code>libdeflate-dev</code> on Debian and Ubuntu); without it responses go as they are.</p>
   <p>Routing itself is Dex's HTTP server: exact paths match by hash and parameterised ones by segment, in compiled code, with the server's own options (worker processes, <code>io_uring</code>, gzip) available to a Savy app as to any Dex program.</p>
 </section>
 </main>
