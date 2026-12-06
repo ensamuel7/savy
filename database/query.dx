@@ -8,6 +8,7 @@ import "time"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 import "@/http/request"
+import "@/http/response"
 import "@/support/strings"
 
 struct Page<T> {
@@ -42,7 +43,7 @@ struct Constraint {
     }
 
     fn whereExpr(cond: dexqu.Expr): Constraint {
-        let all: dexqu.Expr[] = conds[:]
+        let all: dexqu.Expr[] = copied(conds)
         all.push(cond)
         return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off, nested: nested }
     }
@@ -79,7 +80,7 @@ struct Constraint {
     }
 
     fn over(base: Constraint): Constraint {
-        let all: dexqu.Expr[] = base.conds[:]
+        let all: dexqu.Expr[] = copied(base.conds)
         foreach (conds as c) {
             all.push(c)
         }
@@ -108,6 +109,24 @@ struct Constraint {
     }
 }
 
+private fn copied(items: dexqu.Expr[]): dexqu.Expr[] {
+    let out: dexqu.Expr[] = []
+    foreach (items as item) {
+        out.push(item)
+    }
+
+    return out
+}
+
+private fn copiedConstraints(items: Constraint[]): Constraint[] {
+    let out: Constraint[] = []
+    foreach (items as item) {
+        out.push(item)
+    }
+
+    return out
+}
+
 fn newConstraint(): Constraint {
     let noColumns: string[] = []
     let noConds: dexqu.Expr[] = []
@@ -131,6 +150,22 @@ struct Reader<T> {
     read: fn(int, string[]): T
 }
 
+// What a joined or grouped query adds: each join is its kind, table and ON condition, tab separated.
+struct Clauses {
+    joins: string[]
+    groups: string[]
+    havings: dexqu.Expr[]
+    sets: string[]
+}
+
+fn newClauses(): Clauses {
+    let noJoins: string[] = []
+    let noGroups: string[] = []
+    let noHavings: dexqu.Expr[] = []
+    let noSets: string[] = []
+    return Clauses { joins: noJoins, groups: noGroups, havings: noHavings, sets: noSets }
+}
+
 struct Query<T> {
     from: string
     sample: T
@@ -141,6 +176,7 @@ struct Query<T> {
     eagerBy: Constraint[]
     loader: fn(Relations<T>): void
     reader: Reader < T >
+    clauses: Clauses
 
     fn where(column: string, op: string, value: string): Query<T> throws Exception {
         return narrowed(narrow.where(column, op, value))
@@ -201,6 +237,163 @@ struct Query<T> {
         return narrowed(narrow.offset(n))
     }
 
+    fn join(table: string, first: string, op: string = "", second: string = ""): Query<T> throws Exception {
+        return joining("JOIN", table, first, op, second)
+    }
+
+    // With only two arguments the second is the whole ON condition: leftJoin("drivers d", "d.id = a.subject_id AND a.subject_type = 'driver'").
+    fn leftJoin(table: string, first: string, op: string = "", second: string = ""): Query<T> throws Exception {
+        return joining("LEFT JOIN", table, first, op, second)
+    }
+
+    // Any of the columns matches: whereAny(["name", "email"], "ilike", "%ann%").
+    fn whereAny(columns: string[], op: string, value: string): Query<T> throws Exception {
+        let any: dexqu.Expr[] = []
+        foreach (columns as c) {
+            any.push(compare(dexqu.col(c), op, dexqu.text(value)))
+        }
+
+        return whereExpr(dexqu.or(any))
+    }
+
+    // Each ? takes the next binding, sent as a parameter.
+    fn whereRaw(sql: string, bindings: string[] = []): Query<T> {
+        return whereExpr(rawSql(sql, bindings))
+    }
+
+    // An expression read into the field named after "as": selectRaw("count(*) as total").
+    fn selectRaw(sql: string): Query<T> throws Exception {
+        let lower: string = sql.toLower()
+        let parts: string[] = lower.split(" as ")
+        if (parts.len() < 2) {
+            throw Exception("selectRaw needs an alias: '" + sql + "'")
+        }
+
+        let name: string = parts[parts.len() - 1].trim()
+        let expr: string = sql.substring(0, lower.len() - parts[parts.len() - 1].len() - 4)
+        let picked: string[] = tags[:]
+        let found: bool = false
+        for (let i: int = 0; i < fields.len(); i++) {
+            if (fields[i].toLower() == name || strings.snake(fields[i]) == name) {
+                picked[i] = expr
+                found = true
+            }
+        }
+
+        if (!found) {
+            throw Exception("No field '" + name + "' on " + reader.model + " for selectRaw")
+        }
+
+        return Query<T> {
+            from: from,
+            sample: sample,
+            fields: fields,
+            tags: picked,
+            narrow: narrow,
+            eager: eager,
+            eagerBy: eagerBy,
+            loader: loader,
+            reader: reader,
+            clauses: clauses
+        }
+    }
+
+    // A column the next update() sets to SQL rather than a bound value: setRaw("seen_at", "NOW()").update({}).
+    fn setRaw(column: string, sql: string): Query<T> throws Exception {
+        for (let i: int = 0; i < column.len(); i++) {
+            let c: string = column.substring(i, i + 1)
+            if (!c.isAlphanumeric() && c != "_") {
+                throw Exception("Invalid column name '" + column + "'")
+            }
+        }
+
+        let all: string[] = clauses.sets[:]
+        all.push(column + "\t" + sql)
+        return clausedBy(Clauses { joins: clauses.joins, groups: clauses.groups, havings: clauses.havings, sets: all })
+    }
+
+    // Writes that leave created_at and updated_at alone, as Laravel's withoutTimestamps.
+    fn withoutTimestamps(): Query<T> {
+        return Query<T> {
+            from: from,
+            sample: sample,
+            fields: fields,
+            tags: tags,
+            narrow: narrow,
+            eager: eager,
+            eagerBy: eagerBy,
+            loader: loader,
+            reader: Reader<T> { model: reader.model, created: false, updated: false, read: reader.read },
+            clauses: clauses
+        }
+    }
+
+    fn orderByRaw(sql: string): Query<T> {
+        return narrowed(narrow.orderBy("RAW " + sql, ""))
+    }
+
+    fn groupBy(columns: string[]): Query<T> {
+        let all: string[] = clauses.groups[:]
+        foreach (columns as c) {
+            all.push(c)
+        }
+
+        return clausedBy(Clauses { joins: clauses.joins, groups: all, havings: clauses.havings, sets: clauses.sets })
+    }
+
+    fn havingRaw(sql: string, bindings: string[] = []): Query<T> {
+        let all: dexqu.Expr[] = copied(clauses.havings)
+        all.push(rawSql(sql, bindings))
+        return clausedBy(Clauses { joins: clauses.joins, groups: clauses.groups, havings: all, sets: clauses.sets })
+    }
+
+    private fn joining(
+        kind: string,
+        table: string,
+        first: string,
+        op: string,
+        second: string
+    ): Query<T> throws Exception {
+        let on: string = first
+        if (!op.isEmpty()) {
+            let known: string[] = ["=", "!=", "<>", "<", "<=", ">", ">="]
+            if (!known.contains(op)) {
+                throw Exception("Unknown operator '" + op + "'")
+            }
+
+            on = first + " " + op + " " + second
+        }
+
+        let all: string[] = clauses.joins[:]
+        all.push(kind + "\t" + table + "\t" + on)
+        return clausedBy(Clauses { joins: all, groups: clauses.groups, havings: clauses.havings, sets: clauses.sets })
+    }
+
+    private fn clausedBy(c: Clauses): Query<T> {
+        return Query<T> {
+            from: from,
+            sample: sample,
+            fields: fields,
+            tags: tags,
+            narrow: narrow,
+            eager: eager,
+            eagerBy: eagerBy,
+            loader: loader,
+            reader: reader,
+            clauses: c
+        }
+    }
+
+    // A column of this query's own table, named through its alias once other tables are joined.
+    private fn own(column: string): string {
+        if (clauses.joins.len() == 0) {
+            return column
+        }
+
+        let words: string[] = from.trim().split(" ")
+        return words[words.len() - 1] + "." + column
+    }
+
     fn constrained(c: Constraint): Query<T> {
         return narrowed(c.over(narrow)).with(c.nested)
     }
@@ -215,13 +408,14 @@ struct Query<T> {
             eager: eager,
             eagerBy: eagerBy,
             loader: load,
-            reader: reader
+            reader: reader,
+            clauses: clauses
         }
     }
 
     fn with(names: string[]): Query<T> {
         let all: string[] = eager[:]
-        let by: Constraint[] = eagerBy[:]
+        let by: Constraint[] = copiedConstraints(eagerBy)
         foreach (names as n) {
             let head: string = n
             let rest: string = ""
@@ -253,13 +447,14 @@ struct Query<T> {
             eager: all,
             eagerBy: by,
             loader: loader,
-            reader: reader
+            reader: reader,
+            clauses: clauses
         }
     }
 
     fn withConstraint(name: string, c: Constraint): Query<T> {
         let names: string[] = eager[:]
-        let by: Constraint[] = eagerBy[:]
+        let by: Constraint[] = copiedConstraints(eagerBy)
         let at: int = names.indexOf(name)
         if (at < 0) {
             names.push(name)
@@ -277,7 +472,8 @@ struct Query<T> {
             eager: names,
             eagerBy: by,
             loader: loader,
-            reader: reader
+            reader: reader,
+            clauses: clauses
         }
     }
 
@@ -376,12 +572,36 @@ struct Query<T> {
         return rows[0]
     }
 
+    // The row, or a 404 that names the model, as "No query results for model [Task] 7".
+    fn findOrFail(id: long): T throws Exception {
+        let found: T? = find(id)
+        if (found != null) {
+            return found
+        }
+
+        throw response.HttpException("No query results for model [" + reader.model + "] " + id, 404)
+    }
+
+    fn firstOrFail(): T throws Exception {
+        let found: T? = first()
+        if (found != null) {
+            return found
+        }
+
+        throw response.HttpException("No query results for model [" + reader.model + "]", 404)
+    }
+
     fn find(id: long): T? throws Exception {
-        return whereExpr(dexqu.col("id").eq(dexqu.bigint(id))).first()
+        return whereExpr(dexqu.col(own("id")).eq(dexqu.bigint(id))).first()
     }
 
     fn count(): long throws Exception {
-        return connection.scalar(filtered().count().build(connection.grammar()))
+        let sel: dexqu.Select = filtered()
+        if (clauses.groups.len() > 0) {
+            sel = sel.select(groupings())
+        }
+
+        return connection.scalar(sel.count().build(connection.grammar()))
     }
 
     fn exists(): bool throws Exception {
@@ -391,7 +611,7 @@ struct Query<T> {
     fn insert(values: json.Value): long throws Exception {
         let ins: dexqu.Insert = dexqu.insertInto(from)
         foreach (values.keys() as c) {
-            ins = ins.set(c, literal(values[c]))
+            ins = ins.set(strings.snake(c), literal(values[c]))
         }
 
         if (connection.grammar() != dexqu.Dialect.MySQL) {
@@ -407,13 +627,60 @@ struct Query<T> {
         return id
     }
 
-    fn create(values: json.Value): T? throws Exception {
-        let id: long = insert(stamped(values, reader.created, reader.updated))
-        return narrowed(newConstraint()).find(id)
+    // Laravel's upsert: insert the row, or each row of an array, and on a clash over uniqueBy overwrite the update columns (every inserted column but uniqueBy when none are named).
+    fn upsert(values: json.Value, uniqueBy: string[], update: string[] = []): int throws Exception {
+        let rows: json.Value = values
+        if (!values.isArray()) {
+            rows = json.decode("[" + json.encode(values) + "]")
+        }
+
+        if (rows.len() == 0) {
+            return 0
+        }
+
+        let keys: string[] = rows[0].keys()
+        let columns: string[] = []
+        foreach (keys as k) {
+            columns.push(strings.snake(k))
+        }
+
+        let ins: dexqu.Insert = dexqu.insertInto(from).columns(columns)
+        for (let i: int = 0; i < rows.len(); i++) {
+            let row: dexqu.Expr[] = []
+            foreach (keys as k) {
+                row.push(literal(rows[i][k]))
+            }
+
+            ins = ins.values(row)
+        }
+
+        let changed: string[] = update
+        if (changed.len() == 0) {
+            changed = []
+            foreach (columns as c) {
+                if (!uniqueBy.contains(c)) {
+                    changed.push(c)
+                }
+            }
+        }
+
+        ins = ins.onConflict(uniqueBy)
+        if (changed.len() == 0) {
+            ins = ins.doNothing()
+        } else {
+            ins = ins.doUpdate(changed)
+        }
+
+        return connection.run(ins.build(connection.grammar()))
+    }
+
+    fn create(values: json.Value): T throws Exception {
+        let id: long = insert(stamped(snaked(values), reader.created, reader.updated))
+        return narrowed(newConstraint()).findOrFail(id)
     }
 
     fn update(values: json.Value): int throws Exception {
-        let changes: json.Value = stamped(values, false, reader.updated)
+        let changes: json.Value = stamped(snaked(values), false, reader.updated)
         // dexqu refuses an UPDATE or DELETE with no where(), so a forgotten where cannot rewrite the table.
         let up: dexqu.Update = dexqu.update(from)
         if (narrow.conds.len() > 0) {
@@ -422,6 +689,11 @@ struct Query<T> {
 
         foreach (changes.keys() as c) {
             up = up.set(c, literal(changes[c]))
+        }
+
+        foreach (clauses.sets as set) {
+            let tab: int = set.indexOf("\t")
+            up = up.set(set.substring(0, tab), dexqu.raw(set.substring(tab + 1, set.len())))
         }
 
         return connection.run(up.build(connection.grammar()))
@@ -450,17 +722,44 @@ struct Query<T> {
             eager: eager,
             eagerBy: eagerBy,
             loader: loader,
-            reader: reader
+            reader: reader,
+            clauses: clauses
         }
     }
 
     private fn filtered(): dexqu.Select {
         let sel: dexqu.Select = dexqu.from(from)
+        foreach (clauses.joins as j) {
+            let parts: string[] = j.split("\t")
+            if (parts[0] == "LEFT JOIN") {
+                sel = sel.leftJoin(parts[1], dexqu.raw(parts[2]))
+            } else {
+                sel = sel.join(parts[1], dexqu.raw(parts[2]))
+            }
+        }
+
         if (narrow.conds.len() > 0) {
             sel = sel.where(dexqu.and(narrow.conds))
         }
 
+        if (clauses.groups.len() > 0) {
+            sel = sel.groupByExpr(groupings())
+        }
+
+        if (clauses.havings.len() > 0) {
+            sel = sel.having(dexqu.and(clauses.havings))
+        }
+
         return sel
+    }
+
+    private fn groupings(): dexqu.Expr[] {
+        let out: dexqu.Expr[] = []
+        foreach (clauses.groups as g) {
+            out.push(dexqu.raw(g))
+        }
+
+        return out
     }
 
     // The expression each field reads: its tag, "" for its snake_case column, or NULL when select() left it out.
@@ -504,9 +803,25 @@ struct Query<T> {
     }
 
     private fn built(picked: string[]): dexqu.Select {
-        let sel: dexqu.Select = filtered().fields(fields, picked)
+        let reads: string[] = picked
+        if (clauses.joins.len() > 0) {
+            reads = []
+            for (let i: int = 0; i < fields.len(); i++) {
+                if (picked[i].isEmpty()) {
+                    reads.push(own(strings.snake(fields[i])))
+                } else {
+                    reads.push(picked[i])
+                }
+            }
+        }
+
+        let sel: dexqu.Select = filtered().fields(fields, reads)
         foreach (narrow.orders as o) {
-            sel = sel.orderBy(o)
+            if (o.startsWith("RAW ")) {
+                sel = sel.orderByExpr(dexqu.raw(o.substring(4, o.len()).trim()))
+            } else {
+                sel = sel.orderBy(o)
+            }
         }
 
         if (narrow.lim >= 0) {
@@ -569,7 +884,8 @@ fn model<T>(sample: T, name: string = ""): Query<T> {
             created: reflect.has(sample, "createdAt"),
             updated: reflect.has(sample, "updatedAt"),
             read: read
-        }
+        },
+        clauses: newClauses()
     }
 }
 
@@ -625,6 +941,42 @@ struct Table {
         return Table { q: q.offset(n) }
     }
 
+    fn join(table: string, first: string, op: string = "", second: string = ""): Table throws Exception {
+        return Table { q: q.join(table, first, op, second) }
+    }
+
+    fn leftJoin(table: string, first: string, op: string = "", second: string = ""): Table throws Exception {
+        return Table { q: q.leftJoin(table, first, op, second) }
+    }
+
+    fn whereAny(columns: string[], op: string, value: string): Table throws Exception {
+        return Table { q: q.whereAny(columns, op, value) }
+    }
+
+    fn whereRaw(sql: string, bindings: string[] = []): Table {
+        return Table { q: q.whereRaw(sql, bindings) }
+    }
+
+    fn withoutTimestamps(): Table {
+        return Table { q: q.withoutTimestamps() }
+    }
+
+    fn setRaw(column: string, sql: string): Table throws Exception {
+        return Table { q: q.setRaw(column, sql) }
+    }
+
+    fn orderByRaw(sql: string): Table {
+        return Table { q: q.orderByRaw(sql) }
+    }
+
+    fn groupBy(columns: string[]): Table {
+        return Table { q: q.groupBy(columns) }
+    }
+
+    fn havingRaw(sql: string, bindings: string[] = []): Table {
+        return Table { q: q.havingRaw(sql, bindings) }
+    }
+
     fn get(): json.Value throws Exception {
         return json.decode(joined(q.get()))
     }
@@ -664,11 +1016,15 @@ struct Table {
     }
 
     fn create(values: json.Value): json.Value throws Exception {
-        return find(q.insert(stamped(values, q.reader.created, q.reader.updated)))
+        return find(q.insert(stamped(snaked(values), q.reader.created, q.reader.updated)))
     }
 
     fn update(values: json.Value): int throws Exception {
         return q.update(values)
+    }
+
+    fn upsert(values: json.Value, uniqueBy: string[], update: string[] = []): int throws Exception {
+        return q.upsert(values, uniqueBy, update)
     }
 
     fn delete(): int throws Exception {
@@ -681,7 +1037,7 @@ struct Table {
 }
 
 fn table(name: string): Table throws Exception {
-    let shape: string[] = shapeOf(name)
+    let shape: string[] = shapeOf(name.trim().split(" ")[0])
     let names: string[] = []
     let kinds: string[] = []
     let blank: string[] = []
@@ -746,7 +1102,8 @@ fn table(name: string): Table throws Exception {
                 created: names.contains("created_at"),
                 updated: names.contains("updated_at"),
                 read: read
-            }
+            },
+            clauses: newClauses()
         }
     }
 }
@@ -846,6 +1203,22 @@ private fn kindOf(declared: string): string {
     return "text"
 }
 
+// Write keys may be written as the fields are, boardId for board_id; a key already in snake_case is unchanged.
+fn snaked(values: json.Value): json.Value {
+    let out: StringBuilder = StringBuilder()
+    out.append("{")
+    foreach (values.keys() as k) {
+        if (out.len() > 1) {
+            out.append(",")
+        }
+
+        out.append(quoted(strings.snake(k)) + ":" + json.encode(values[k]))
+    }
+
+    out.append("}")
+    return json.decode(out.toString())
+}
+
 fn stamped(values: json.Value, created: bool, updated: bool): json.Value {
     let now: string = time.format(time.unixNow(), "%Y-%m-%d %H:%M:%S")
     let wantCreated: bool = created && !values.has("created_at")
@@ -897,6 +1270,36 @@ fn quoted(s: string): string {
     return text.substring(1, text.len() - 1)
 }
 
+// Hand-written SQL with ? placeholders, numbered as the connection's database expects.
+fn rawQuery(sql: string, bindings: string[]): dexqu.Query throws Exception {
+    let one: dexqu.Expr[] = [rawSql(sql, bindings)]
+    let q: dexqu.Query = dexqu.select(one).build(connection.grammar())
+    q.sql = q.sql.substring(7, q.sql.len())
+    return q
+}
+
+fn rows<T>(sample: T, sql: string, bindings: string[]): T[] throws Exception {
+    let st: int = connection.prepare(rawQuery(sql, bindings))
+    let out: T[] = []
+    while (db.next(st)) {
+        let row: T = sample
+        db.fill(row, st)
+        out.push(row)
+    }
+
+    connection.finalize(st)
+    return out
+}
+
+fn rawSql(sql: string, bindings: string[]): dexqu.Expr {
+    let args: dexqu.Expr[] = []
+    foreach (bindings as b) {
+        args.push(dexqu.text(b))
+    }
+
+    return dexqu.rawWith(sql, args)
+}
+
 fn literal(v: json.Value): dexqu.Expr {
     if (v.isNull()) {
         return dexqu.sqlNull()
@@ -940,6 +1343,9 @@ fn compare(column: dexqu.Expr, op: string, value: dexqu.Expr): dexqu.Expr throws
         }
         case "like": {
             return column.like(value)
+        }
+        case "ilike": {
+            return column.ilike(value)
         }
     }
 

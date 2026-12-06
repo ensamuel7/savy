@@ -1,7 +1,7 @@
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 
-struct Column {
+struct ColumnDefinition {
     name: string
     type: string
     fallback: string
@@ -15,12 +15,18 @@ struct Column {
     hasFallback: bool
 }
 
+struct Composite {
+    columns: string[]
+    isUnique: bool
+}
+
 struct Blueprint {
     table: string
-    columns: Column[]
-    pending: Column
+    columns: ColumnDefinition[]
+    pending: ColumnDefinition
     started: bool
     drops: string[]
+    composites: Composite[]
 
     fn id(name: string = "id"): &Blueprint {
         return add(name, "id")
@@ -28,7 +34,7 @@ struct Blueprint {
 
     fn string(name: string, length: int = 255): &Blueprint {
         add(name, "varchar")
-        let c: Column = self.pending
+        let c: ColumnDefinition = self.pending
         c.length = length
         self.pending = c
         return self
@@ -56,7 +62,7 @@ struct Blueprint {
 
     fn decimal(name: string, total: int = 8, places: int = 2): &Blueprint {
         add(name, "decimal")
-        let c: Column = self.pending
+        let c: ColumnDefinition = self.pending
         c.length = total
         c.places = places
         self.pending = c
@@ -91,7 +97,7 @@ struct Blueprint {
 
     fn rememberToken(): &Blueprint {
         add("remember_token", "varchar")
-        let c: Column = self.pending
+        let c: ColumnDefinition = self.pending
         c.length = 100
         c.isNullable = true
         self.pending = c
@@ -108,49 +114,61 @@ struct Blueprint {
             target = self.pending.name.replace("_id", "") + "s"
         }
 
-        let c: Column = self.pending
+        let c: ColumnDefinition = self.pending
         c.references = target
         self.pending = c
         return self
     }
 
     fn cascadeOnDelete(): &Blueprint {
-        let c: Column = self.pending
+        let c: ColumnDefinition = self.pending
         c.onDelete = "CASCADE"
         self.pending = c
         return self
     }
 
     fn nullOnDelete(): &Blueprint {
-        let c: Column = self.pending
+        let c: ColumnDefinition = self.pending
         c.onDelete = "SET NULL"
         self.pending = c
         return self
     }
 
     fn nullable(): &Blueprint {
-        let c: Column = self.pending
+        let c: ColumnDefinition = self.pending
         c.isNullable = true
         self.pending = c
         return self
     }
 
-    fn unique(): &Blueprint {
-        let c: Column = self.pending
+    // Marks the column just added unique, or, given columns, adds a unique index over them together.
+    fn unique(columns: string[] = []): &Blueprint {
+        if (columns.len() > 0) {
+            self.composites.push(Composite { columns: columns, isUnique: true })
+            return self
+        }
+
+        let c: ColumnDefinition = self.pending
         c.isUnique = true
         self.pending = c
         return self
     }
 
-    fn index(): &Blueprint {
-        let c: Column = self.pending
+    // Indexes the column just added, or, given columns, adds one index over them in that order.
+    fn index(columns: string[] = []): &Blueprint {
+        if (columns.len() > 0) {
+            self.composites.push(Composite { columns: columns, isUnique: false })
+            return self
+        }
+
+        let c: ColumnDefinition = self.pending
         c.isIndexed = true
         self.pending = c
         return self
     }
 
     fn default(value: string): &Blueprint {
-        let c: Column = self.pending
+        let c: ColumnDefinition = self.pending
         c.fallback = value
         c.hasFallback = true
         self.pending = c
@@ -164,7 +182,7 @@ struct Blueprint {
 
     private fn add(name: string, type: string): &Blueprint {
         flush()
-        self.pending = Column { name: name, type: type }
+        self.pending = ColumnDefinition { name: name, type: type }
         self.started = true
         return self
     }
@@ -257,12 +275,37 @@ fn hasTable(table: string): bool throws Exception {
 }
 
 private fn newBlueprint(table: string): Blueprint {
-    let none: Column[] = []
+    let none: ColumnDefinition[] = []
     let names: string[] = []
-    return Blueprint { table: table, columns: none, pending: Column {}, started: false, drops: names }
+    let composites: Composite[] = []
+    return Blueprint {
+        table: table,
+        columns: none,
+        pending: ColumnDefinition {},
+        started: false,
+        drops: names,
+        composites: composites
+    }
 }
 
 private fn indexes(t: Blueprint): void throws Exception {
+    foreach (t.composites as idx) {
+        let kind: string = "index"
+        let create: string = "CREATE INDEX "
+        if (idx.isUnique) {
+            kind = "unique"
+            create = "CREATE UNIQUE INDEX "
+        }
+
+        let quoted: string[] = []
+        foreach (idx.columns as name) {
+            quoted.push(quote(name))
+        }
+
+        let indexName: string = t.table + "_" + join(idx.columns, "_") + "_" + kind
+        exec(create + quote(indexName) + " ON " + quote(t.table) + " (" + join(quoted, ", ") + ")")
+    }
+
     foreach (t.columns as c) {
         if (c.isIndexed) {
             exec(
@@ -278,7 +321,7 @@ private fn indexes(t: Blueprint): void throws Exception {
     }
 }
 
-private fn definition(c: Column): string {
+private fn definition(c: ColumnDefinition): string {
     let d: dexqu.Dialect = connection.grammar()
     let sql: string = quote(c.name) + " " + columnType(c, d)
     if (c.type == "id") {
@@ -300,7 +343,7 @@ private fn definition(c: Column): string {
     return sql
 }
 
-private fn columnType(c: Column, d: dexqu.Dialect): string {
+private fn columnType(c: ColumnDefinition, d: dexqu.Dialect): string {
     switch (c.type) {
         case "id": {
             if (d == dexqu.Dialect.Postgres) {

@@ -9,10 +9,43 @@ fn statement(sql: string): int throws Exception {
     return connection.statement(sql)
 }
 
+// Everything step queries commits together, or nothing does if it throws. It returns what step returns, as a lambda's writes to the variables around it are its own.
+fn transaction<T>(step: fn(): T): T throws Exception {
+    let result: T[] = []
+    connection.transaction(fn(): void {
+        result.push(step())
+    })
+
+    return result[0]
+}
+
 fn table(name: string): query.Table throws Exception {
     return query.table(name)
 }
 
 fn model<T>(sample: T, name: string = ""): query.Query<T> {
     return query.model(sample, name)
+}
+
+// Laravel's DB::select, with each row read into the struct given: DB.select(Driver {}, "SELECT ... WHERE org_id = ?", [org]).
+fn select<T>(sample: T, sql: string, bindings: string[] = []): T[] throws Exception {
+    return query.rows(sample, sql, bindings)
+}
+
+fn selectOne<T>(sample: T, sql: string, bindings: string[] = []): T? throws Exception {
+    let found: T[] = query.rows(sample, sql, bindings)
+    if (found.len() == 0) {
+        return null
+    }
+
+    return found[0]
+}
+
+fn scalar(sql: string, bindings: string[] = []): long throws Exception {
+    return connection.scalar(query.rawQuery(sql, bindings))
+}
+
+// An UPDATE or DELETE written by hand, answering how many rows it changed.
+fn affectingStatement(sql: string, bindings: string[] = []): int throws Exception {
+    return connection.run(query.rawQuery(sql, bindings))
 }

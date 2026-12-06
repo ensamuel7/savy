@@ -3,6 +3,7 @@ import "json"
 import "@/cache/cache"
 import "@/config/config"
 import "@/database/db" as "DB"
+import "@/database/query" as "builder"
 import "@/database/schema"
 import "@/queue/drivers/databaseDriver"
 import "@/support/env"
@@ -33,6 +34,10 @@ fn connect(): void throws Exception {
     config.set(base + "username", env.get("DB_USERNAME", ""))
     config.set(base + "password", env.get("DB_PASSWORD", ""))
     DB.connect()
+}
+
+fn published(): builder.Query<BlogPost> throws Exception {
+    return DB.model(BlogPost {}).where("published", "=", "1").where("views", ">", "0")
 }
 
 fn run(): void throws Exception {
@@ -68,6 +73,9 @@ fn run(): void throws Exception {
     assert(!made.createdAt.isEmpty())
     posts.create({ title: "Second", views: 10, published: false })
     assert(posts.count() == 2)
+    // Two conditions, built in a function and returned, keep both.
+    let both: string = published().toSql()
+    assert(both.contains("published") && both.contains("views") && both.contains(" AND "))
     let second: BlogPost? = posts.where("views", ">", "5").first()
     if (second == null) {
         throw Exception("No post has more than five views")
@@ -119,6 +127,79 @@ fn run(): void throws Exception {
     }
 
     assert(failed)
+
+    // Joins, raw conditions, computed fields and groups, as on Eloquent's builder.
+    schema.dropIfExists("comments")
+    schema.create("comments", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.bigInteger("blog_post_id")
+        t.string("body").unique()
+    })
+    DB.table("comments").insert({ blog_post_id: 1, body: "Nice" })
+    DB.table("comments").insert({ blog_post_id: 1, body: "Agreed" })
+    DB.table("comments").insert({ blog_post_id: 2, body: "Hmm" })
+
+    let busy: BlogPost[] = DB.model(BlogPost {}, "blog_posts p")
+        .join("comments c", "c.blog_post_id", "=", "p.id")
+        .whereRaw("c.body <> ?", ["Hmm"])
+        .groupBy(["p.id", "p.title", "p.views", "p.published", "p.created_at"])
+        .havingRaw("count(*) > 1")
+        .get()
+    assert(busy.len() == 1 && busy[0].title == "First")
+
+    let counted: BlogPost[] = DB.model(BlogPost {}, "blog_posts p")
+        .leftJoin("comments c", "c.blog_post_id = p.id AND c.body <> 'Hmm'")
+        .selectRaw("count(c.id) AS views")
+        .groupBy(["p.id", "p.title", "p.published", "p.created_at"])
+        .orderByRaw("count(c.id) DESC, p.id")
+        .get()
+    assert(counted.len() == 2 && counted[0].views == 2 && counted[1].views == 0)
+    assert(
+        DB.model(BlogPost {}, "blog_posts p").join("comments c", "c.blog_post_id", "=", "p.id").groupBy(["p.id"]).count() == 2
+    )
+    let found: BlogPost? = DB.model(BlogPost {}, "blog_posts p").leftJoin("comments c", "c.blog_post_id", "=", "p.id").find(2)
+    if (found == null) {
+        throw Exception("A joined find found nothing")
+    }
+
+    assert(found.title == "Second")
+
+    let joinedRows: json.Value = DB.table("comments c")
+        .join("blog_posts p", "p.id", "=", "c.blog_post_id")
+        .whereRaw("p.title = ?", ["First"])
+        .orderBy("c.id")
+        .get()
+    assert(joinedRows.len() == 2 && joinedRows[0]["body"].asString() == "Nice")
+
+    let raw: BlogPost[] = DB.select(BlogPost {}, "SELECT id, title, views, published, created_at FROM blog_posts WHERE views > ? ORDER BY id", ["5"])
+    assert(raw.len() == 1 && raw[0].title == "Second")
+    let none: BlogPost? = DB.selectOne(BlogPost {}, "SELECT id, title, views, published, created_at FROM blog_posts WHERE title = ?", ["Nope"])
+    assert(none == null)
+    assert(DB.scalar("SELECT count(*) FROM comments WHERE blog_post_id = ?", ["1"]) == 2)
+    assert(DB.affectingStatement("UPDATE comments SET body = ? WHERE body = ?", ["Sure", "Agreed"]) == 1)
+    assert(DB.model(BlogPost {}).whereAny(["title", "title"], "ilike", "%SEC%").count() == 1)
+    assert(DB.table("comments").whereAny(["body"], "like", "S%").count() == 1)
+
+    DB.table("comments").upsert({ blog_post_id: 2, body: "Sure" }, ["body"])
+    DB.table("comments").upsert([{ blog_post_id: 9, body: "Fresh" }, { blog_post_id: 1, body: "Nice" }], ["body"], ["blog_post_id"])
+    assert(DB.table("comments").where("body", "=", "Sure").first()["blog_post_id"].asLong() == 2)
+    assert(DB.table("comments").where("body", "=", "Fresh").exists())
+    assert(DB.table("comments").count() == 4)
+    DB.table("comments").where("body", "=", "Fresh").setRaw("blog_post_id", "blog_post_id + 1").update({})
+    assert(DB.table("comments").where("body", "=", "Fresh").first()["blog_post_id"].asLong() == 10)
+
+    DB.table("blog_posts").where("title", "=", "Second").withoutTimestamps().update({ views: 11 })
+    assert(DB.table("blog_posts").where("title", "=", "Second").first()["updated_at"].isNull())
+
+    let badJoin: bool = false
+    try {
+        DB.model(BlogPost {}).join("comments", "comments.blog_post_id", "; DROP", "blog_posts.id")
+    } catch (e: Exception) {
+        badJoin = true
+    }
+
+    assert(badJoin)
+    schema.drop("comments")
 
     schema.drop("blog_posts")
 

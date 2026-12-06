@@ -1,4 +1,5 @@
 import "db"
+import "os"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/config/config"
 
@@ -12,7 +13,8 @@ let opened: int = 0
 let lock: mutex = mutex
 let idle: chan int = channel(int)
 let owners: map[int, int] = {}
-let pinned: int = -1
+// The connection each thread's open transaction holds, plus one, so 0 is none: other threads keep the pool while one runs a transaction.
+let pinned: map[int, int] = {}
 
 fn connect(): void throws Exception {
     let name: string = config.get("database.default", "sqlite")
@@ -76,7 +78,7 @@ private fn open(): int {
 
 private fn acquire(): int throws Exception {
     lock.lock()
-    let c: int = pinned
+    let c: int = pinned[os.threadId()] - 1
     let grow: bool = c < 0 && opened < poolSize
     if (grow) {
         opened = opened + 1
@@ -104,39 +106,48 @@ private fn acquire(): int throws Exception {
 
 private fn release(c: int): void {
     lock.lock()
-    let held: bool = c == pinned
+    let held: bool = pinned[os.threadId()] == c + 1
     lock.unlock()
     if (!held) {
         send(idle, c)
     }
 }
 
+// Runs step on one connection between BEGIN and COMMIT, rolling back if it throws. Only this thread's queries join it; one inside another joins the outer one.
 fn transaction(step: fn(): void): void throws Exception {
+    let tid: int = os.threadId()
+    lock.lock()
+    let open: bool = pinned[tid] > 0
+    lock.unlock()
+    if (open) {
+        step()
+        return
+    }
+
     let c: int = acquire()
     lock.lock()
-    pinned = c
+    pinned[tid] = c + 1
     lock.unlock()
     db.exec(c, "BEGIN")
+    let committed: bool = false
     try {
         step()
-    } catch (e: Exception) {
-        db.exec(c, "ROLLBACK")
-        unpin(c)
-        throw e
-    }
+        committed = db.exec(c, "COMMIT") >= 0
+        if (!committed) {
+            throw Exception("Could not commit the transaction")
+        }
+    } finally {
+        if (!committed) {
+            db.exec(c, "ROLLBACK")
+        }
 
-    if (db.exec(c, "COMMIT") < 0) {
-        db.exec(c, "ROLLBACK")
         unpin(c)
-        throw Exception("Could not commit the transaction")
     }
-
-    unpin(c)
 }
 
 private fn unpin(c: int): void {
     lock.lock()
-    pinned = -1
+    pinned[os.threadId()] = 0
     lock.unlock()
     release(c)
 }
