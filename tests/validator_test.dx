@@ -1,5 +1,7 @@
 import "fmt"
 import "json"
+import "http"
+import "@/http/response"
 import "@/validation/validator"
 
 struct Signup {
@@ -10,7 +12,45 @@ struct Signup {
     plan: string `validate:"in:free,pro"`
 }
 
+struct Name {
+    name: string `validate:"required|max:5"`
+}
+
+fn requestOf(body: string): http.HttpRequest {
+    let headers: map[string, string] = {}
+    headers["content-type"] = "application/json"
+    let params: map[string, string] = {}
+    return http.HttpRequest { method: "POST", path: "/", body: body, query: "", params: params, headers: headers }
+}
+
+fn throwing(): void throws Exception {
+    let ok: Name = validator.validate(requestOf("{\"name\":\"Ada\"}"), Name {})
+    assert(ok.name == "Ada")
+
+    let body: string = ""
+    try {
+        validator.validate(requestOf("{\"name\":\"Adelaide\"}"), Name {})
+    } catch (e: response.Invalid) {
+        body = e.message
+    }
+
+    let parsed: json.Value = json.decode(body)
+    assert(parsed["errors"]["name"][0].asString() == "The name field must not be greater than 5 characters.")
+
+    let rejected: string = ""
+    try {
+        validator.reject("key", "Another board uses WEB.")
+    } catch (e: response.Invalid) {
+        rejected = e.message
+    }
+
+    let reason: json.Value = json.decode(rejected)
+    assert(reason["message"].asString() == "Another board uses WEB.")
+    assert(reason["errors"]["key"][0].asString() == "Another board uses WEB.")
+}
+
 fn run(): void throws Exception {
+    throwing()
     let good: json.Value =
         { name: "Ada", email: "ada@example.com", age: 36, password: "x", password_confirmation: "x", plan: "pro" }
     assert(!validator.check(good, Signup {}).failed())

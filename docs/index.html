@@ -674,19 +674,20 @@ struct StoreUser {
 import "@/app/http/requests/storeUser"
 
 fn store(req: http.HttpRequest): http.HttpResponse throws Exception {
-    let input = validator.validate(req, storeUser.StoreUser {})
-    if (input.failed()) {
-        return input.response()
-    }
-
-    let created: User = User.create({ name: input.data.name, email: input.data.email })
+    let input: storeUser.StoreUser = validator.validate(req, storeUser.StoreUser {})
+    let created: User = User.create({ name: input.name, email: input.email })
     return response.created(created)
 }</code></pre>
-  <p><code>input.data</code> is the request's input read into the struct. A failure answers 422 with Laravel's messages and shape:</p>
+  <p><code>validate</code> hands back the request's input read into the struct. Input that breaks a rule stops the request there, answered 422 with every message by field, so the handler only ever sees valid data:</p>
 <pre class="plain"><code>{"message":"The name field is required. (and 1 more error)",
  "errors":{"name":["The name field is required."],
            "email":["The email field must be a valid email address."]}}</code></pre>
   <p>A field's input key is its <code>json</code> tag, or its name. The rules are <code>required</code>, <code>nullable</code>, <code>string</code>, <code>integer</code>, <code>numeric</code>, <code>boolean</code>, <code>email</code>, <code>url</code>, <code>date</code> (a real calendar date, written <code>YYYY-MM-DD</code>), <code>array</code>, <code>alpha</code>, <code>alpha_num</code>, <code>min</code>, <code>max</code>, <code>between</code> (a string's length, a number's value, an array's size), <code>in</code>, <code>not_in</code>, <code>confirmed</code>, <code>same</code>, <code>different</code>, and against the database, <code>unique:table,column</code> and <code>exists:table,column</code>. A key that is absent or empty fails only <code>required</code>; the other rules check what was sent. An unknown rule throws, so a typo cannot pass everything silently.</p>
+  <p>For what a rule cannot know, such as a name another record already has, <code>validator.reject</code> refuses the request over one field with the same 422, from a controller or a service:</p>
+<pre><code>if (Tag.inTeam(teamId).where("name", "=", input.name).exists()) {
+    validator.reject("name", "This team already has that tag.")
+}</code></pre>
+  <p>Every other refusal is <code>response.abort(status, message)</code>, or <code>abortIf</code> and <code>abortUnless</code> with a condition. Both kinds throw, so a failure is never a value a handler has to pass back.</p>
 </section>
 
 <section id="database">
@@ -784,7 +785,7 @@ let written: int = users.upsert({ email: "ada@example.com", name: "Ada King" }, 
   <h3>Transactions</h3>
   <p><code>DB.transaction</code> runs a function between <code>BEGIN</code> and <code>COMMIT</code> on one connection, and returns what the function returns. If it throws, everything it wrote is rolled back and the exception reaches the caller.</p>
 <pre><code>let task: Task = DB.transaction(fn(): Task {
-    let made: Task = Task.create({ boardId: board.id, title: input.data.title })
+    let made: Task = Task.create({ boardId: board.id, title: input.title })
     Activity.create({ taskId: made.id, userId: me.id, kind: "created" })
     return made
 })</code></pre>
@@ -1051,12 +1052,12 @@ let form: Http.Response = Http.request().asForm().post(url, { name: "Ada" })</co
 import "savy/hashing/hash"
 
 // POST /api/login { email, password, deviceName }
-let found: Credentials? = DB.model(Credentials {}, "users").where("email", "=", input.data.email).first()
-if (found == null || !hash.check(input.data.password, found.password)) {
+let found: Credentials? = DB.model(Credentials {}, "users").where("email", "=", input.email).first()
+if (found == null || !hash.check(input.password, found.password)) {
     return response.send(422, { message: "These credentials do not match our records." })
 }
 
-let issued: warden.NewToken = warden.createToken(found.id, input.data.deviceName)
+let issued: warden.NewToken = warden.createToken(found.id, input.deviceName)
 return response.created({ token: issued.plainText })</code></pre>
   <p>The client sends it as <code>Authorization: Bearer &lt;token&gt;</code>. The app's guard turns it into its user, and every route behind the guard gets that user:</p>
 <pre><code>// app/guards/token.dx
@@ -1250,7 +1251,7 @@ return response.ok({ totals: totals.wait(), velocity: velocity.wait() })</code><
   <p><code>savy/support/arr</code> builds one object from others, such as the values a write takes:</p>
 <pre><code>import "savy/support/arr"
 
-let task: Task = Task.create(arr.merge(request.only(req, ["description", "dueOn"]), { boardId: board.id, title: input.data.title }))
+let task: Task = Task.create(arr.merge(request.only(req, ["description", "dueOn"]), { boardId: board.id, title: input.title }))
 
 arr.only(input, ["title", "dueOn"])     // just these keys, where present
 arr.except(input, ["id", "teamId"])     // every key but these</code></pre>

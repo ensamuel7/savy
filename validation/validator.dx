@@ -6,6 +6,7 @@ import "str"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 import "@/http/request"
+import "@/http/response"
 import "@/support/str" as "Str"
 
 struct Errors {
@@ -87,23 +88,25 @@ struct Errors {
     }
 }
 
-struct Validated<T> {
-    data: T
-    errors: Errors
-
-    fn failed(): bool {
-        return errors.failed()
+// The request's input read into the struct. Input that breaks a rule stops the request here, answered 422 with every
+// message by field, so a handler goes on with valid data only.
+fn validate<T>(req: http.HttpRequest, sample: T): T throws Exception {
+    let raw: json.Value = request.all(req)
+    let errs: Errors = check(raw, sample)
+    if (errs.failed()) {
+        throw response.Invalid(errs.toJson())
     }
 
-    fn response(): http.HttpResponse {
-        return errors.response()
-    }
+    let data: T = json.decode(raw)
+    return data
 }
 
-fn validate<T>(req: http.HttpRequest, sample: T): Validated<T> throws Exception {
-    let raw: json.Value = request.all(req)
-    let data: T = json.decode(raw)
-    return Validated<T> { data: data, errors: check(raw, sample) }
+// Refuses the request over one field, with the same 422 a broken rule gives: for what rules cannot know, such as a name
+// another record already has.
+fn reject(key: string, message: string): void throws Exception {
+    let errs: Errors = none()
+    errs.add(key, message)
+    throw response.Invalid(errs.toJson())
 }
 
 fn check<T>(input: json.Value, sample: T): Errors throws Exception {

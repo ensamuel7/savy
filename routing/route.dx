@@ -119,6 +119,8 @@ private fn rescued(handler: Handler): Handler {
     return fn(req: http.HttpRequest): http.HttpResponse {
         try {
             return handler(req)
+        } catch (e: response.Invalid) {
+            return http.response(422, e.message, "application/json")
         } catch (e: response.HttpException) {
             return response.send(e.status, { message: e.message })
         } catch (e: Exception) {

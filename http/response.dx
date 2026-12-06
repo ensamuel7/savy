@@ -110,6 +110,9 @@ fn mimeType(path: string): string {
 
 struct HttpException(message: string, status: int) {}
 
+// Input that broke a rule; the message is the 422 body, { message, errors }, as a thrown struct carries only text.
+struct Invalid(message: string) {}
+
 // Stops the request wherever it is, and the router answers with the status and { message }.
 fn abort(status: int, message: string = ""): void throws HttpException {
     let text: string = message
