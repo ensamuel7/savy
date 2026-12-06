@@ -39,27 +39,35 @@ struct Constraint {
     lim: int
     off: int
     nested: string[]
+    named: string[]
 
     fn select(names: string[]): Constraint {
-        return Constraint { columns: names[:], conds: conds, orders: orders, lim: lim, off: off, nested: nested }
+        return Constraint { columns: names[:], conds: conds, orders: orders, lim: lim, off: off, nested: nested, named: named }
     }
 
     fn where<V>(column: string, value: V): Constraint throws Exception {
-        return whereExpr(condition(column, json.of(value)))
+        return whereExpr(condition(column, json.of(value))).naming("where", column)
     }
 
     fn orWhere<V>(column: string, value: V): Constraint throws Exception {
-        return orWhereExpr(condition(column, json.of(value)))
+        return orWhereExpr(condition(column, json.of(value))).naming("orWhere", column)
     }
 
     fn whereIn<V>(column: string, values: V[]): Constraint throws Exception {
-        return whereExpr(within(column, json.of(values)))
+        return whereExpr(within(column, json.of(values))).naming("whereIn", column)
+    }
+
+    // A column the query names, which a model's query checks its table has before it runs.
+    fn naming(method: string, column: string): Constraint {
+        let all: string[] = named[:]
+        all.push(method + "\t" + column)
+        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: off, nested: nested, named: all }
     }
 
     fn whereExpr(cond: dexqu.Expr): Constraint {
         let all: dexqu.Expr[] = copied(conds)
         all.push(cond)
-        return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off, nested: nested }
+        return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off, nested: nested, named: named }
     }
 
     // The conditions so far, or this one.
@@ -70,13 +78,19 @@ struct Constraint {
 
         let either: dexqu.Expr[] = [dexqu.and(conds), cond]
         let all: dexqu.Expr[] = [dexqu.or(either)]
-        return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off, nested: nested }
+        return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off, nested: nested, named: named }
     }
 
     fn orderBy(column: string, direction: string = "asc"): Constraint {
         let all: string[] = orders[:]
         all.push(column + " " + direction.toUpper())
-        return Constraint { columns: columns, conds: conds, orders: all, lim: lim, off: off, nested: nested }
+        let ordered: Constraint =
+            Constraint { columns: columns, conds: conds, orders: all, lim: lim, off: off, nested: nested, named: named }
+        if (column.startsWith("RAW ")) {
+            return ordered
+        }
+
+        return ordered.naming("orderBy", column)
     }
 
     fn latest(column: string = "created_at"): Constraint {
@@ -88,11 +102,11 @@ struct Constraint {
     }
 
     fn limit(n: int): Constraint {
-        return Constraint { columns: columns, conds: conds, orders: orders, lim: n, off: off, nested: nested }
+        return Constraint { columns: columns, conds: conds, orders: orders, lim: n, off: off, nested: nested, named: named }
     }
 
     fn offset(n: int): Constraint {
-        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: n, nested: nested }
+        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: n, nested: nested, named: named }
     }
 
     fn with(names: string[]): Constraint {
@@ -101,7 +115,7 @@ struct Constraint {
             all.push(n)
         }
 
-        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: off, nested: all }
+        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: off, nested: all, named: named }
     }
 
     fn over(base: Constraint): Constraint {
@@ -130,7 +144,12 @@ struct Constraint {
             skip = off
         }
 
-        return Constraint { columns: cols, conds: all, orders: order, lim: n, off: skip, nested: base.nested }
+        let names: string[] = base.named[:]
+        foreach (named as name) {
+            names.push(name)
+        }
+
+        return Constraint { columns: cols, conds: all, orders: order, lim: n, off: skip, nested: base.nested, named: names }
     }
 }
 
@@ -157,7 +176,16 @@ fn newConstraint(): Constraint {
     let noConds: dexqu.Expr[] = []
     let noOrders: string[] = []
     let noNested: string[] = []
-    return Constraint { columns: noColumns, conds: noConds, orders: noOrders, lim: -1, off: -1, nested: noNested }
+    let noNames: string[] = []
+    return Constraint {
+        columns: noColumns,
+        conds: noConds,
+        orders: noOrders,
+        lim: -1,
+        off: -1,
+        nested: noNested,
+        named: noNames
+    }
 }
 
 struct Relations<T> {
@@ -170,6 +198,8 @@ struct Relations<T> {
 // How a query's rows become its row type, and what that type has.
 struct Reader<T> {
     model: string
+    // Rows are a struct whose fields name the table's columns, rather than the columns themselves.
+    typed: bool
     created: bool
     updated: bool
     read: fn(int, string[]): T
@@ -221,11 +251,11 @@ struct Query<T> {
     }
 
     fn whereNull(column: string): Query<T> {
-        return whereExpr(dexqu.col(column).isNull())
+        return narrowed(narrow.whereExpr(dexqu.col(column).isNull()).naming("whereNull", column))
     }
 
     fn whereNotNull(column: string): Query<T> {
-        return whereExpr(dexqu.col(column).isNotNull())
+        return narrowed(narrow.whereExpr(dexqu.col(column).isNotNull()).naming("whereNotNull", column))
     }
 
     fn select(names: string[]): Query<T> {
@@ -275,11 +305,13 @@ struct Query<T> {
     fn whereAny<V>(columns: string[], value: V): Query<T> throws Exception {
         let bound: json.Value = json.of(value)
         let any: dexqu.Expr[] = []
-        foreach (columns as c) {
-            any.push(condition(c, bound))
+        let c: Constraint = narrow
+        foreach (columns as column) {
+            any.push(condition(column, bound))
+            c = c.naming("whereAny", column)
         }
 
-        return whereExpr(dexqu.or(any))
+        return narrowed(c.whereExpr(dexqu.or(any)))
     }
 
     // Each :name takes its binding, sent as a parameter: whereRaw("due_on BETWEEN :from AND :to", { from: from, to: to }).
@@ -349,7 +381,13 @@ struct Query<T> {
             eager: eager,
             eagerBy: eagerBy,
             loader: loader,
-            reader: Reader<T> { model: reader.model, created: false, updated: false, read: reader.read },
+            reader: Reader<T> {
+                model: reader.model,
+                typed: reader.typed,
+                created: false,
+                updated: false,
+                read: reader.read
+            },
             clauses: clauses
         }
     }
@@ -416,8 +454,195 @@ struct Query<T> {
             return column
         }
 
+        return alias() + "." + column
+    }
+
+    private fn ownTable(): string {
+        return from.trim().split(" ")[0]
+    }
+
+    private fn alias(): string {
         let words: string[] = from.trim().split(" ")
-        return words[words.len() - 1] + "." + column
+        return words[words.len() - 1]
+    }
+
+    private fn described(method: string): string {
+        if (reader.typed) {
+            return method + "() on model [" + reader.model + "]"
+        }
+
+        return method + "()"
+    }
+
+    // Each field read from the table's own column has one. Which fields lack a column is read once per model; the
+    // query decides whether it reads them some other way.
+    private fn checkFields(picked: string[]): void throws Exception {
+        if (!reader.typed) {
+            return
+        }
+
+        let key: string = "fields\t" + reflect.typeName(sample) + "\t" + from
+        let absent: string = ""
+        let known: string? = connection.recall(key)
+        if (known == null) {
+            absent = absentFields()
+            connection.remember(key, absent)
+        } else {
+            absent = known
+        }
+
+        if (absent.isEmpty()) {
+            return
+        }
+
+        let table: string = ownTable()
+        foreach (absent.split("\n") as entry) {
+            let parts: string[] = entry.split("\t")
+            let field: string = parts[0]
+            let column: string = parts[1]
+            let tag: string = parts[2]
+            let at: int = fields.indexOf(field)
+            // selectRaw gave it an expression, or select() left it out.
+            if (at < 0 || picked[at] != tag) {
+                continue
+            }
+
+            // A tag can name a column of a joined table.
+            if (!tag.isEmpty() && clauses.joins.len() > 0) {
+                continue
+            }
+
+            let suggestion: string = closest(column, columnNames(table))
+            if (!suggestion.isEmpty() && tag.isEmpty()) {
+                suggestion = Str.camel(suggestion)
+            }
+
+            throw Exception(
+                "Model [" + reader.model + "] has a field \"" + field + "\", but the " + table +
+                " table has no column \"" + column + "\"." + meant(suggestion) +
+                " If it is computed, select it with selectRaw(\"... AS " + field + "\") or mark it db:\"-\"."
+            )
+        }
+    }
+
+    // Each field with no column of its own table, as field, column and tag, one to a line.
+    private fn absentFields(): string throws Exception {
+        let table: string = ownTable()
+        if (columnsOf(table).len() == 0) {
+            return ""
+        }
+
+        let names: string[] = reflect.fields(sample)
+        let tags: string[] = reflect.fieldTags(sample, "db")
+        let out: string[] = []
+        for (let i: int = 0; i < names.len(); i++) {
+            let column: string = tags[i]
+            if (column == "-") {
+                continue
+            }
+
+            if (column.isEmpty()) {
+                column = Str.snake(names[i])
+            } else if (!plainName(column)) {
+                continue
+            }
+
+            if (!hasColumn(table, column)) {
+                out.push(names[i] + "\t" + column + "\t" + tags[i])
+            }
+        }
+
+        return Str.join(out, "\n")
+    }
+
+    // The columns where(), orderBy() and the like name, where the name can only be this table's: unqualified on a
+    // query with no joins, or qualified by this table's own name or alias.
+    private fn checkNames(): void throws Exception {
+        foreach (narrow.named as entry) {
+            let tab: int = entry.indexOf("\t")
+            let name: string = entry.substring(tab + 1, entry.len()).trim().split(" ")[0]
+            let column: string = name
+            let dot: int = name.indexOf(".")
+            if (dot >= 0) {
+                let qualifier: string = name.substring(0, dot)
+                if (qualifier != alias() && qualifier != ownTable()) {
+                    continue
+                }
+
+                column = name.substring(dot + 1, name.len())
+            } else if (clauses.joins.len() > 0) {
+                continue
+            }
+
+            if (!selected(column)) {
+                requireColumn(entry.substring(0, tab), name, column)
+            }
+        }
+    }
+
+    // A field the select list gives an expression of its own, by an alias ORDER BY can name.
+    private fn selected(name: string): bool {
+        for (let i: int = 0; i < fields.len(); i++) {
+            if (!tags[i].isEmpty() && (fields[i].toLower() == name.toLower() || Str.snake(fields[i]) == name)) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private fn requireColumn(method: string, name: string, column: string): void throws Exception {
+        let table: string = ownTable()
+        if (!plainName(column) || hasColumn(table, column)) {
+            return
+        }
+
+        throw Exception(
+            described(method) + " names \"" + name + "\", but the " + table + " table has no column \"" + column +
+            "\"." + meant(closest(column, columnNames(table)))
+        )
+    }
+
+    // The keys of a write that are the table's columns. A key naming a field of the struct that is not one, such as
+    // a computed value or a relationship, is left out; any other key is a mistake.
+    private fn written(method: string, keys: string[]): string[] throws Exception {
+        let table: string = ownTable()
+        let out: string[] = []
+        let fieldNames: string[] = []
+        foreach (keys as k) {
+            let column: string = Str.snake(k)
+            if (hasColumn(table, column)) {
+                out.push(k)
+                continue
+            }
+
+            if (reader.typed && fieldNames.len() == 0) {
+                fieldNames = reflect.fields(sample)
+            }
+
+            let isField: bool = false
+            foreach (fieldNames as f) {
+                if (f == k || Str.snake(f) == column) {
+                    isField = true
+                }
+            }
+
+            if (isField) {
+                continue
+            }
+
+            let suggestion: string = closest(column, columnNames(table))
+            if (!suggestion.isEmpty() && k != column) {
+                suggestion = Str.camel(suggestion)
+            }
+
+            throw Exception(
+                described(method) + " sets \"" + k + "\", but the " + table + " table has no column \"" + column +
+                "\"." + meant(suggestion)
+            )
+        }
+
+        return out
     }
 
     fn constrained(c: Constraint): Query<T> {
@@ -506,6 +731,8 @@ struct Query<T> {
     // The rows, each with the value of one more expression the struct has no field for, such as the pivot key a relationship groups its rows by.
     fn getAlong(expression: string): Along<T> throws Exception {
         let picked: string[] = projection()
+        checkFields(picked)
+        checkNames()
         let extra: dexqu.Expr[] = [dexqu.raw(expression)]
         let st: int = connection.prepare(built(picked).select(extra).build(connection.grammar()))
         let rows: T[] = []
@@ -525,6 +752,8 @@ struct Query<T> {
 
     fn get(): T[] throws Exception {
         let picked: string[] = projection()
+        checkFields(picked)
+        checkNames()
         let st: int = connection.prepare(built(picked).build(connection.grammar()))
         let out: T[] = []
         let read: fn(int, string[]): T = reader.read
@@ -664,6 +893,7 @@ struct Query<T> {
     }
 
     fn count(): long throws Exception {
+        checkNames()
         let sel: dexqu.Select = filtered()
         if (clauses.groups.len() > 0) {
             sel = sel.select(groupings())
@@ -678,7 +908,7 @@ struct Query<T> {
 
     fn insert(values: json.Value): long throws Exception {
         let ins: dexqu.Insert = dexqu.insertInto(from)
-        foreach (values.keys() as c) {
+        foreach (written("insert", values.keys()) as c) {
             ins = ins.set(Str.snake(c), literal(values[c]))
         }
 
@@ -715,7 +945,7 @@ struct Query<T> {
             return 0
         }
 
-        let keys: string[] = rows[0].keys()
+        let keys: string[] = written("upsert", rows[0].keys())
         let columns: string[] = []
         foreach (keys as k) {
             columns.push(Str.snake(k))
@@ -752,29 +982,33 @@ struct Query<T> {
     }
 
     fn create(values: json.Value): T throws Exception {
-        let id: long = insert(stamped(snaked(values), reader.created, reader.updated))
+        let kept: json.Value = only(values, written("create", values.keys()))
+        let id: long = insert(stamped(snaked(kept), reader.created, reader.updated))
         return narrowed(newConstraint()).findOrFail(id)
     }
 
     fn update(values: json.Value): int throws Exception {
         // Nothing to change changes no rows, rather than failing: a PATCH may send only keys it is not allowed to set.
-        if (values.keys().len() == 0 && clauses.sets.len() == 0) {
+        let keys: string[] = written("update", values.keys())
+        if (keys.len() == 0 && clauses.sets.len() == 0) {
             return 0
         }
 
-        let changes: json.Value = stamped(snaked(values), false, reader.updated)
+        checkNames()
+        let changes: json.Value = stamped(snaked(only(values, keys)), false, reader.updated)
         // dexqu refuses an UPDATE or DELETE with no where(), so a forgotten where cannot rewrite the table.
         let up: dexqu.Update = dexqu.update(from)
         if (narrow.conds.len() > 0) {
             up = up.where(dexqu.and(narrow.conds))
         }
 
-        foreach (changes.keys() as c) {
+        foreach (written("update", changes.keys()) as c) {
             up = up.set(c, literal(changes[c]))
         }
 
         foreach (clauses.sets as set) {
             let tab: int = set.indexOf("\t")
+            requireColumn("setRaw", set.substring(0, tab), set.substring(0, tab))
             up = up.set(set.substring(0, tab), dexqu.raw(set.substring(tab + 1, set.len())))
         }
 
@@ -782,6 +1016,7 @@ struct Query<T> {
     }
 
     fn delete(): int throws Exception {
+        checkNames()
         let del: dexqu.Delete = dexqu.deleteFrom(from)
         if (narrow.conds.len() > 0) {
             del = del.where(dexqu.and(narrow.conds))
@@ -918,9 +1153,6 @@ struct Query<T> {
     }
 }
 
-let shapes: map[string, string] = {}
-let shapesLock: mutex = mutex
-
 fn model<T>(sample: T, name: string = ""): Query<T> {
     let model: string = reflect.typeName(sample)
     let dot: int = model.indexOf(".")
@@ -963,6 +1195,7 @@ fn model<T>(sample: T, name: string = ""): Query<T> {
         loader: none,
         reader: Reader<T> {
             model: model,
+            typed: true,
             created: reflect.has(sample, "createdAt"),
             updated: reflect.has(sample, "updatedAt"),
             read: read
@@ -1185,6 +1418,7 @@ fn table(name: string): Table throws Exception {
             loader: none,
             reader: Reader<Row> {
                 model: name,
+                typed: false,
                 created: names.contains("created_at"),
                 updated: names.contains("updated_at"),
                 read: read
@@ -1209,25 +1443,34 @@ private fn joined(rows: Row[]): string {
     return out.toString()
 }
 
-// A table's columns and their kinds (int, real, bool or text), name after kind, read from the database once.
+// A table's columns and their kinds (int, real, bool or text), name after kind.
 private fn shapeOf(name: string): string[] throws Exception {
-    shapesLock.lock()
-    let known: bool = shapes.has(name)
-    let shape: string = ""
-    if (known) {
-        shape = shapes.get(name)
+    if (!plainName(name)) {
+        throw Exception("Invalid table name '" + name + "'")
     }
 
-    shapesLock.unlock()
-    if (known) {
-        return shape.split("\t")
+    let found: string[] = columnsOf(name)
+    if (found.len() == 0) {
+        throw Exception("Table '" + name + "' does not exist")
     }
 
-    for (let i: int = 0; i < name.len(); i++) {
-        let c: string = name.substring(i, i + 1)
-        if (!c.isAlphanumeric() && c != "_") {
-            throw Exception("Invalid table name '" + name + "'")
+    return found
+}
+
+// As shapeOf, read from the database once per table until its schema changes, and empty for a table it cannot
+// list, such as one in another schema.
+private fn columnsOf(name: string): string[] throws Exception {
+    let known: string? = connection.recall("shape\t" + name)
+    if (known != null) {
+        if (known.isEmpty()) {
+            return []
         }
+
+        return known.split("\t")
+    }
+
+    if (!plainName(name)) {
+        return []
     }
 
     let sql: string =
@@ -1244,18 +1487,150 @@ private fn shapeOf(name: string): string[] throws Exception {
     }
 
     let found: string[] = connection.texts(sql, 2)
-    if (found.len() == 0) {
-        throw Exception("Table '" + name + "' does not exist")
+    for (let i: int = 0; i < found.len(); i += 2) {
+        found[i + 1] = kindOf(found[i + 1])
+        connection.remember("column\t" + name + "\t" + found[i].toLower(), found[i + 1])
     }
 
-    for (let i: int = 1; i < found.len(); i += 2) {
-        found[i] = kindOf(found[i])
-    }
-
-    shapesLock.lock()
-    shapes.set(name, Str.join(found, "\t"))
-    shapesLock.unlock()
+    connection.remember("shape\t" + name, Str.join(found, "\t"))
     return found
+}
+
+// Whether the table has the column, true when its columns cannot be listed: SQL decides then.
+private fn hasColumn(table: string, column: string): bool throws Exception {
+    if (connection.recall("column\t" + table + "\t" + column.toLower()) != null) {
+        return true
+    }
+
+    let shape: string[] = columnsOf(table)
+    return shape.len() == 0 || connection.recall("column\t" + table + "\t" + column.toLower()) != null
+}
+
+private fn columnNames(table: string): string[] throws Exception {
+    let shape: string[] = columnsOf(table)
+    let out: string[] = []
+    for (let i: int = 0; i < shape.len(); i += 2) {
+        out.push(shape[i])
+    }
+
+    return out
+}
+
+private fn plainName(name: string): bool {
+    if (name.isEmpty()) {
+        return false
+    }
+
+    for (let i: int = 0; i < name.len(); i++) {
+        let c: string = name.substring(i, i + 1)
+        if (!c.isAlphanumeric() && c != "_") {
+            return false
+        }
+    }
+
+    return true
+}
+
+// The name closest to name, or "" when none is close enough to be the one meant: within a third of the longer
+// name's letters, counting a swap of two neighbours as one.
+private fn closest(name: string, candidates: string[]): string {
+    let best: string = ""
+    let bestDistance: int = -1
+    foreach (candidates as c) {
+        let d: int = distance(name.toLower(), c.toLower())
+        if (bestDistance < 0 || d < bestDistance) {
+            best = c
+            bestDistance = d
+        }
+    }
+
+    if (bestDistance <= 0) {
+        return ""
+    }
+
+    let longest: int = name.len()
+    if (best.len() > longest) {
+        longest = best.len()
+    }
+
+    let limit: int = longest / 3
+    if (limit < 1) {
+        limit = 1
+    }
+
+    if (bestDistance > limit || bestDistance >= name.len()) {
+        return ""
+    }
+
+    return best
+}
+
+private fn distance(a: string, b: string): int {
+    let before: int[] = []
+    let prev: int[] = []
+    for (let j: int = 0; j <= b.len(); j++) {
+        prev.push(j)
+        before.push(j)
+    }
+
+    for (let i: int = 1; i <= a.len(); i++) {
+        let cur: int[] = [i]
+        for (let j: int = 1; j <= b.len(); j++) {
+            let cost: int = 1
+            if (a.charAt(i - 1) == b.charAt(j - 1)) {
+                cost = 0
+            }
+
+            let d: int = prev[j - 1] + cost
+            if (prev[j] + 1 < d) {
+                d = prev[j] + 1
+            }
+
+            if (cur[j - 1] + 1 < d) {
+                d = cur[j - 1] + 1
+            }
+
+            let swapped: bool = i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)
+            if (swapped && before[j - 2] + 1 < d) {
+                d = before[j - 2] + 1
+            }
+
+            cur.push(d)
+        }
+
+        before = prev
+        prev = cur
+    }
+
+    return prev[b.len()]
+}
+
+private fn meant(suggestion: string): string {
+    if (suggestion.isEmpty()) {
+        return ""
+    }
+
+    return " Did you mean \"" + suggestion + "\"?"
+}
+
+// The keys of values that are in keys, all of them when none was left out.
+private fn only(values: json.Value, keys: string[]): json.Value {
+    if (keys.len() == values.keys().len()) {
+        return values
+    }
+
+    let out: StringBuilder = StringBuilder()
+    out.append("{")
+    foreach (keys as k) {
+        if (out.len() > 1) {
+            out.append(",")
+        }
+
+        out.append(quoted(k) + ":" + json.encode(values[k]))
+    }
+
+    out.append("}")
+    return json.decode(out.toString())
 }
 
 private fn kindOf(declared: string): string {

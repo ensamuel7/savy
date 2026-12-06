@@ -1,5 +1,6 @@
 import "fmt"
 import "http"
+import "@/config/config"
 import "@/http/response"
 
 type Handler = fn(http.HttpRequest): http.HttpResponse
@@ -132,7 +133,9 @@ fn list(): void {
     }
 }
 
-private fn rescued(handler: Handler): Handler {
+// A response for whatever the handler throws: its own status for an HttpException, 422 for a failed validation, and
+// a 500 that names the error only under app.debug for anything else, which is logged.
+fn rescued(handler: Handler): Handler {
     return fn(req: http.HttpRequest): http.HttpResponse {
         try {
             return handler(req)
@@ -142,6 +145,11 @@ private fn rescued(handler: Handler): Handler {
             return response.send(e.status, { message: e.message })
         } catch (e: Exception) {
             fmt.println("[" + req.method + " " + req.path + "] " + e.message)
+            // Only a developer's own app.debug shows why: a message can name tables and columns.
+            if (config.boolean("app.debug")) {
+                return response.send(500, { error: "Server error", message: e.message })
+            }
+
             return http.response(500, "{\"error\":\"Server error\"}", "application/json")
         }
     }

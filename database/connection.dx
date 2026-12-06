@@ -15,6 +15,9 @@ let idle: chan int = channel(int)
 let owners: map[int, int] = {}
 // The connection each thread's open transaction holds, plus one, so 0 is none: other threads keep the pool while one runs a transaction.
 let pinned: map[int, int] = {}
+// What queries have read about this database's tables, kept until its schema changes.
+let learned: map[string, string] = {}
+let learnedLock: mutex = mutex
 
 fn connect(): void throws Exception {
     let name: string = config.get("database.default", "sqlite")
@@ -177,6 +180,10 @@ fn statement(sql: string): int throws Exception {
     let c: int = acquire()
     let n: int = db.exec(c, sql)
     release(c)
+    if (changesSchema(sql)) {
+        forgetSchema()
+    }
+
     if (n < 0) {
         throw Exception("Could not run: " + sql)
     }
@@ -321,4 +328,33 @@ private fn localSslMode(host: string): string {
     }
 
     return "prefer"
+}
+
+fn recall(key: string): string? {
+    learnedLock.lock()
+    let found: string? = null
+    if (learned.has(key)) {
+        found = learned.get(key)
+    }
+
+    learnedLock.unlock()
+    return found
+}
+
+fn remember(key: string, value: string): void {
+    learnedLock.lock()
+    learned.set(key, value)
+    learnedLock.unlock()
+}
+
+// Tables and columns are read again on their next query, as after a migration.
+fn forgetSchema(): void {
+    learnedLock.lock()
+    learned.clear()
+    learnedLock.unlock()
+}
+
+private fn changesSchema(sql: string): bool {
+    let first: string = sql.trim().toUpper()
+    return first.startsWith("CREATE ") || first.startsWith("ALTER ") || first.startsWith("DROP ") || first.startsWith("RENAME ")
 }

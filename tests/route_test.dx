@@ -1,5 +1,6 @@
 import "fmt"
 import "http"
+import "@/config/config"
 import "@/http/response"
 import "@/http/security"
 import "@/routing/route"
@@ -78,5 +79,15 @@ fn main(): void {
     preflight["origin"] = "https://evil.example.com"
     let other: http.HttpRequest = http.HttpRequest { method: "GET", path: "", body: "", query: "", params: params, headers: preflight }
     assert(!cors(other, jsonApi).headers.contains("Access-Control-Allow-Origin"))
+
+    let broken: route.Handler = route.rescued(fn(r: http.HttpRequest): http.HttpResponse {
+        throw Exception("the tasks table has no column \"titel\"")
+    })
+    config.set("app.debug", "false")
+    let hidden: http.HttpResponse = broken(req)
+    assert(hidden.statusCode == 500 && !hidden.body.contains("titel"))
+    config.set("app.debug", "true")
+    let shown: http.HttpResponse = broken(req)
+    assert(shown.statusCode == 500 && shown.body.contains("no column \\\"titel\\\""))
     fmt.println("ok")
 }

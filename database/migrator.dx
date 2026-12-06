@@ -38,6 +38,7 @@ fn migrate(): void throws Exception {
         applied++
     }
 
+    connection.forgetSchema()
     if (applied == 0) {
         fmt.println("  nothing to migrate")
     }
@@ -53,6 +54,7 @@ fn rollback(): void throws Exception {
     }
 
     revert(ran, batch)
+    connection.forgetSchema()
 }
 
 fn reset(): void throws Exception {
@@ -61,6 +63,8 @@ fn reset(): void throws Exception {
     for (let b: int = lastBatch(ran); b > 0; b--) {
         revert(ran, b)
     }
+
+    connection.forgetSchema()
 }
 
 fn fresh(): void throws Exception {
