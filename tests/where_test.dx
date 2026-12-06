@@ -1,0 +1,282 @@
+import "fmt"
+import "http"
+import "json"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/database/query" as "builder"
+import "@/database/relation"
+import "@/database/schema"
+import "@/support/env"
+
+struct Task {
+    id: long
+    title: string
+    points: int
+    estimate: double
+    done: bool
+    dueOn: string?
+    parentId: long?
+    weight: double?
+    flagged: bool?
+    createdAt: string
+    updatedAt: string
+}
+
+struct Tally {
+    total: long
+}
+
+struct Owner {
+    id: long
+    name: string
+}
+
+struct Card {
+    id: long
+    title: string
+    ownerId: long?
+    owner: Owner? `db:"-"`
+}
+
+fn cards(): builder.Query<Card> {
+    return DB.model(Card {}).relations(fn(r: builder.Relations<Card>): void {
+        relation.belongsTo(r, "owner", DB.model(Owner {}))
+    })
+}
+
+fn connect(): void throws Exception {
+    let name: string = env.get("DB_CONNECTION", "sqlite")
+    let base: string = "database.connections." + name + "."
+    config.set("database.default", name)
+    config.set(base + "driver", name)
+    config.set(base + "database", env.get("DB_DATABASE", "build/where-test.sqlite"))
+    config.set(base + "host", env.get("DB_HOST", "127.0.0.1"))
+    config.set(base + "port", env.get("DB_PORT", "5432"))
+    config.set(base + "username", env.get("DB_USERNAME", ""))
+    config.set(base + "password", env.get("DB_PASSWORD", ""))
+    DB.connect()
+}
+
+fn refused(step: fn(): void): bool {
+    try {
+        step()
+    } catch (e: Exception) {
+        return true
+    }
+
+    return false
+}
+
+fn titles(rows: Task[]): string {
+    let out: string[] = []
+    foreach (rows as r) {
+        out.push(r.title)
+    }
+
+    return json.encode(out)
+}
+
+fn request(query: string): http.HttpRequest {
+    let params: map[string, string] = {}
+    let headers: map[string, string] = {}
+    return http.HttpRequest { method: "GET", path: "/tasks", body: "", query: query, params: params, headers: headers }
+}
+
+fn run(): void throws Exception {
+    connect()
+    schema.dropIfExists("tasks")
+    schema.create("tasks", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("title")
+        t.integer("points").default("0")
+        t.double("estimate").default("0")
+        t.boolean("done").default("0")
+        t.string("due_on").nullable()
+        t.bigInteger("parent_id").nullable()
+        t.double("weight").nullable()
+        t.boolean("flagged").nullable()
+        t.timestamps()
+    })
+
+    let tasks = DB.model(Task {})
+    let a: Task = tasks.create({ title: "alpha", points: 1, estimate: 0.5, done: true, dueOn: "2026-12-01" })
+    let none: string? = null
+    tasks.create({
+        title: "beta",
+        points: 3,
+        estimate: 2.5,
+        done: false,
+        dueOn: none,
+        parentId: a.id,
+        weight: 1.25,
+        flagged: true
+    })
+    tasks.create({ title: "gamma", points: 5, estimate: 4.0, done: false })
+
+    // Values bind as their own types; the operator rides in the column.
+    let id: long = a.id
+    assert(tasks.where("id", id).first() != null)
+    assert(tasks.where("points", 3).count() == 1)
+    assert(tasks.where("points >", 1).count() == 2)
+    assert(tasks.where("points >=", 3).count() == 2)
+    assert(tasks.where("points <", 3).count() == 1)
+    assert(tasks.where("points <=", 3).count() == 2)
+    assert(tasks.where("points !=", 3).count() == 2)
+    assert(tasks.where("points <>", 3).count() == 2)
+    assert(tasks.where("estimate >", 2.0).count() == 2)
+    assert(tasks.where("done", true).count() == 1)
+    assert(tasks.where("title like", "%a").count() == 3)
+    assert(tasks.where("title not like", "b%").count() == 2)
+    assert(tasks.where("title ilike", "ALP%").count() == 1)
+    assert(tasks.where("title not ilike", "ALP%").count() == 2)
+    assert(tasks.where("  title   NOT   LIKE  ", "zz%").count() == 3)
+    assert(tasks.where("title", "beta").orWhere("title", "gamma").count() == 2)
+    assert(tasks.where("done", false).where("points >", 3).count() == 1)
+
+    // A null value is IS NULL for = and IS NOT NULL for !=, and an absent optional is null.
+    assert(tasks.where("due_on", none).count() == 2)
+    assert(tasks.where("due_on !=", none).count() == 1)
+    let due: string? = "2026-12-01"
+    assert(tasks.where("due_on", due).count() == 1)
+    assert(refused(fn(): void {
+        tasks.where("due_on >", none).count()
+    }))
+
+    // Lists, empty ones included.
+    let ids: long[] = [a.id, a.id + 1]
+    assert(tasks.whereIn("id", ids).count() == 2)
+    assert(tasks.whereIn("title", ["alpha", "gamma"]).count() == 2)
+    let noIds: long[] = []
+    assert(tasks.whereIn("id", noIds).count() == 0)
+    assert(tasks.whereAny(["title ilike", "due_on like"], "%ETA%").count() == 1)
+    assert(DB.table("tasks").where("points >", 2).whereIn("title", ["beta"]).count() == 1)
+
+    // Only an operator SQL has, and only a column name, can be written; a list is refused where one value is compared.
+    assert(refused(fn(): void {
+        tasks.where("points; DROP TABLE tasks; --", 1).count()
+    }))
+    assert(refused(fn(): void {
+        tasks.where("points = 1 OR 1 =", 1).count()
+    }))
+    assert(refused(fn(): void {
+        tasks.where("points in", ids).count()
+    }))
+    assert(refused(fn(): void {
+        tasks.where("(points)", 1).count()
+    }))
+    assert(tasks.count() == 3)
+
+    // Nullable columns read into optionals, and writing null back clears them.
+    let beta: Task = tasks.where("title", "beta").firstOrFail()
+    let parent: long? = beta.parentId
+    assert(parent != null && parent == a.id)
+    let weight: double? = beta.weight
+    assert(weight != null && weight == 1.25)
+    let flagged: bool? = beta.flagged
+    assert(flagged != null && flagged)
+    let missing: string? = beta.dueOn
+    assert(missing == null)
+    let alpha: Task = tasks.findOrFail(a.id)
+    let alphaDue: string? = alpha.dueOn
+    assert(alphaDue != null && alphaDue == "2026-12-01")
+    let noParent: long? = alpha.parentId
+    assert(noParent == null)
+
+    // By key: the fresh row back, or a 404 whose body names nothing.
+    let changed: Task = tasks.updateOrFail(beta.id, { title: "beta two", parentId: none, weight: none })
+    assert(changed.title == "beta two" && !changed.updatedAt.isEmpty())
+    let cleared: long? = changed.parentId
+    assert(cleared == null)
+    let unchanged: Task = tasks.updateOrFail(beta.id, {})
+    assert(unchanged.title == "beta two")
+    let notFound: string = ""
+    try {
+        tasks.updateOrFail(999, { title: "x" })
+    } catch (e: Exception) {
+        notFound = e.message
+    }
+
+    assert(notFound == "Not found.")
+    try {
+        tasks.findOrFail(999)
+    } catch (e: Exception) {
+        notFound = e.message + "!"
+    }
+
+    assert(notFound == "Not found.!")
+    tasks.deleteOrFail(beta.id)
+    assert(tasks.count() == 2)
+    assert(refused(fn(): void {
+        tasks.deleteOrFail(beta.id)
+    }))
+    assert(tasks.where("points", 5).update({ points: 6 }) == 1)
+
+    // Named bindings: each name as often as it is written, lists expanded, quoted text and casts left alone.
+    let team: json.Value = { min: 1, title: "alpha" }
+    let found: Task[] = DB.select(
+        Task {},
+        `SELECT id, title, points, estimate, done, due_on, parent_id, weight, flagged, created_at, updated_at
+         FROM tasks
+         WHERE (points >= :min AND title = :title) OR (points > :min AND title <> :title AND ':title' <> title)
+         ORDER BY id`,
+        team
+    )
+    assert(titles(found) == "[\"alpha\",\"gamma\"]")
+    let tally: Tally? = DB.selectOne(
+        Tally {},
+        "SELECT count(*) AS total FROM tasks WHERE title IN (:names) AND CAST(points AS TEXT) <> '1:2'",
+        { names: ["alpha", "gamma", "zeta"] }
+    )
+    assert(tally != null && tally.total == 2)
+    assert(DB.scalar("SELECT count(*) FROM tasks WHERE id IN (:ids)", { ids: noIds }) == 0)
+    assert(
+        DB.scalar("SELECT count(*) FROM tasks WHERE COALESCE(due_on, '-') = COALESCE(:due, '-')", { due: none }) == 1
+    )
+    assert(DB.scalar("SELECT count(*) FROM tasks") == 2)
+    assert(tasks.whereRaw("points > :a AND points < :b", { a: 0, b: 6 }).count() == 1)
+    assert(refused(fn(): void {
+        DB.scalar("SELECT count(*) FROM tasks WHERE id = :id", { other: 1 })
+    }))
+
+    // The request picks the page size, within the cap.
+    let page: builder.Page<Task> = tasks.orderBy("id").paginate(request("perPage=1"), 15, 1)
+    assert(page.perPage == 1 && page.data.len() == 1 && page.lastPage == 2)
+    let capped: builder.Page<Task> = tasks.paginate(request("perPage=500"), 15, 50)
+    assert(capped.perPage == 50)
+    let fallback: builder.Page<Task> = tasks.paginate(request("perPage=nope"), 15)
+    assert(fallback.perPage == 15)
+
+    schema.drop("tasks")
+
+    // A nullable key belongs to nothing when it is null, and its relationship stays null.
+    schema.dropIfExists("owners")
+    schema.dropIfExists("cards")
+    schema.create("owners", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("name")
+    })
+    schema.create("cards", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("title")
+        t.bigInteger("owner_id").nullable()
+    })
+    let ann: Owner = DB.model(Owner {}).create({ name: "Ann" })
+    cards().create({ title: "owned", ownerId: ann.id })
+    cards().create({ title: "loose", ownerId: none })
+    let loaded: Card[] = cards().with(["owner"]).orderBy("id").get()
+    let owner: Owner? = loaded[0].owner
+    assert(owner != null && owner.name == "Ann")
+    let nobody: Owner? = loaded[1].owner
+    assert(nobody == null)
+    schema.drop("cards")
+    schema.drop("owners")
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+}

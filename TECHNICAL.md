@@ -164,7 +164,7 @@ MySQL has no `RETURNING`, so `insert` reads the new id with `LAST_INSERT_ID()` o
 `Query<T>` is Laravel's query builder over [dexqu](https://github.com/ensamuel7/dex-modules), reading rows into the type `T`. `model` starts one from a sample, an empty struct whose fields are the columns:
 
 ```dex
-db.model(User {}).where("email", "=", email).first()
+db.model(User {}).where("email", email).first()
 ```
 
 The table is Eloquent's default, the struct's name in snake_case with the last word made plural (`strings.table`: `BlogPost` is `blog_posts`, `Person` is `people`), unless `model`'s second argument names one. The plural rules are Laravel's common cases: a short list of words that stay the same (`data`, `news`) and irregulars (`person`, `child`), then `-ies` after a consonant and `y`, `-es` after `s`, `x`, `z`, `ch` or `sh`, otherwise `-s`.
@@ -185,7 +185,7 @@ query.newConstraint().select(["id", "user_id", "title"]).orderBy("title")
 
 `Constraint.over(base)` applies one constraint on top of another: its conditions are added to the base's, and its columns, order, limit and offset replace the base's when it has them. `Query.constrained(c)` uses it, and also adds the constraint's nested `with` names.
 
-**Conditions.** `where(column, op, value)` takes the value as a string, as request input is, and binds it, so it is never written into the SQL; the database reads it as the column's type. The operator is one of `= != <> < <= > >= like ilike`; anything else throws. `ilike` is ILIKE on Postgres and LIKE elsewhere. `whereAny(columns, op, value)` matches when any of the columns does. `whereExpr` takes any dexqu expression, for what `where` cannot say. `whereIn`, `whereNull` and `whereNotNull` are built on it.
+**Conditions.** `where<V>(column, value)` binds the value with its own type, so it is never written into the SQL. The column may carry an operator after it, `where("created_at >=", from)`; alone it means `=`. The operator is one of `= != <> < <= > >= like ilike not like not ilike`, and the column is letters, digits, `_` and `.`; anything else throws. A null value means IS NULL for `=` and IS NOT NULL for `!=`. `ilike` is ILIKE on Postgres and LIKE elsewhere. `whereAny(["name ilike", "email ilike"], value)` matches when any of them does, and `whereIn(column, values)` compares with a list. `whereExpr` takes any dexqu expression, for what `where` cannot say; `whereNull` and `whereNotNull` are built on it. Raw SQL names its bindings, `:team`, from a `json.Value` object.
 
 **Selecting columns.** `select(names)` limits the columns read, as Laravel's `select()`. Every field still keeps its place in the generated projection, because `db.fill` reads columns in order; a field whose column was not named is selected as `NULL` and reads as empty. Naming a column the model does not have throws. When relationships are being loaded, `id` is added to the selection automatically, since relationships are loaded by the rows' ids. `keeping(column)` adds a column to an existing selection; a relationship uses it to keep the key it groups rows by.
 
@@ -197,6 +197,7 @@ query.newConstraint().select(["id", "user_id", "title"]).orderBy("title")
 
 - `insert(values)` adds one row from a JSON object of column values and returns its id. It uses `RETURNING id`, which answers a row whenever the insert succeeds; so getting no row back is treated as a failure (such as a unique violation) on every driver.
 - `create(values)` inserts and reads the row back. If the model has `createdAt` and `updatedAt` fields, `created_at` and `updated_at` are set to now, as Eloquent sets them, unless the values already set them. `update` sets `updated_at` the same way.
+- `updateOrFail(id, values)` and `deleteOrFail(id)` change one row by key, answering 404 when it is missing, as `findOrFail` reads one.
 - `update(values)` and `delete()` change the rows the query's conditions match. A query with no condition is refused, because dexqu refuses to build an `UPDATE` or `DELETE` without a `where()`, so a forgotten `where` cannot rewrite or empty the table.
 
 Values in an object literal are turned into dexqu values by kind: null, boolean, integer (a number with no `.` or exponent), real, or text.

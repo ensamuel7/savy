@@ -44,13 +44,32 @@ struct Constraint {
         return Constraint { columns: names[:], conds: conds, orders: orders, lim: lim, off: off, nested: nested }
     }
 
-    fn where(column: string, op: string, value: string): Constraint throws Exception {
-        return whereExpr(compare(dexqu.col(column), op, dexqu.text(value)))
+    fn where<V>(column: string, value: V): Constraint throws Exception {
+        return whereExpr(condition(column, json.of(value)))
+    }
+
+    fn orWhere<V>(column: string, value: V): Constraint throws Exception {
+        return orWhereExpr(condition(column, json.of(value)))
+    }
+
+    fn whereIn<V>(column: string, values: V[]): Constraint throws Exception {
+        return whereExpr(within(column, json.of(values)))
     }
 
     fn whereExpr(cond: dexqu.Expr): Constraint {
         let all: dexqu.Expr[] = copied(conds)
         all.push(cond)
+        return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off, nested: nested }
+    }
+
+    // The conditions so far, or this one.
+    fn orWhereExpr(cond: dexqu.Expr): Constraint {
+        if (conds.len() == 0) {
+            return whereExpr(cond)
+        }
+
+        let either: dexqu.Expr[] = [dexqu.and(conds), cond]
+        let all: dexqu.Expr[] = [dexqu.or(either)]
         return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off, nested: nested }
     }
 
@@ -184,21 +203,21 @@ struct Query<T> {
     reader: Reader < T >
     clauses: Clauses
 
-    fn where(column: string, op: string, value: string): Query<T> throws Exception {
-        return narrowed(narrow.where(column, op, value))
+    // The operator rides in the column, "=" when there is none: where("team_id", teamId), where("due_on <", today).
+    fn where<V>(column: string, value: V): Query<T> throws Exception {
+        return narrowed(narrow.where(column, value))
+    }
+
+    fn orWhere<V>(column: string, value: V): Query<T> throws Exception {
+        return narrowed(narrow.orWhere(column, value))
     }
 
     fn whereExpr(cond: dexqu.Expr): Query<T> {
         return narrowed(narrow.whereExpr(cond))
     }
 
-    fn whereIn(column: string, values: string[]): Query<T> {
-        let items: dexqu.Expr[] = []
-        foreach (values as v) {
-            items.push(dexqu.text(v))
-        }
-
-        return whereExpr(dexqu.col(column).in(items))
+    fn whereIn<V>(column: string, values: V[]): Query<T> throws Exception {
+        return narrowed(narrow.whereIn(column, values))
     }
 
     fn whereNull(column: string): Query<T> {
@@ -252,18 +271,19 @@ struct Query<T> {
         return joining("LEFT JOIN", table, first, op, second)
     }
 
-    // Any of the columns matches: whereAny(["name", "email"], "ilike", "%ann%").
-    fn whereAny(columns: string[], op: string, value: string): Query<T> throws Exception {
+    // Any of the columns matches: whereAny(["name ilike", "email ilike"], "%ann%").
+    fn whereAny<V>(columns: string[], value: V): Query<T> throws Exception {
+        let bound: json.Value = json.of(value)
         let any: dexqu.Expr[] = []
         foreach (columns as c) {
-            any.push(compare(dexqu.col(c), op, dexqu.text(value)))
+            any.push(condition(c, bound))
         }
 
         return whereExpr(dexqu.or(any))
     }
 
-    // Each ? takes the next binding, sent as a parameter.
-    fn whereRaw(sql: string, bindings: string[] = []): Query<T> {
+    // Each :name takes its binding, sent as a parameter: whereRaw("due_on BETWEEN :from AND :to", { from: from, to: to }).
+    fn whereRaw(sql: string, bindings: json.Value = {}): Query<T> throws Exception {
         return whereExpr(rawSql(sql, bindings))
     }
 
@@ -318,7 +338,7 @@ struct Query<T> {
         return clausedBy(Clauses { joins: clauses.joins, groups: clauses.groups, havings: clauses.havings, sets: all })
     }
 
-    // Writes that leave created_at and updated_at alone, as Laravel's withoutTimestamps.
+    // Writes that leave created_at and updated_at alone.
     fn withoutTimestamps(): Query<T> {
         return Query<T> {
             from: from,
@@ -347,7 +367,7 @@ struct Query<T> {
         return clausedBy(Clauses { joins: clauses.joins, groups: all, havings: clauses.havings, sets: clauses.sets })
     }
 
-    fn havingRaw(sql: string, bindings: string[] = []): Query<T> {
+    fn havingRaw(sql: string, bindings: json.Value = {}): Query<T> throws Exception {
         let all: dexqu.Expr[] = copied(clauses.havings)
         all.push(rawSql(sql, bindings))
         return clausedBy(Clauses { joins: clauses.joins, groups: clauses.groups, havings: all, sets: clauses.sets })
@@ -536,10 +556,15 @@ struct Query<T> {
         }
     }
 
-    fn paginate(req: http.HttpRequest, perPage: int = 15): Page<T> throws Exception {
-        let size: int = perPage
+    // The request's ?perPage= picks the page size, perPage when it is absent, never more than maxPerPage.
+    fn paginate(req: http.HttpRequest, perPage: int = 15, maxPerPage: int = 100): Page<T> throws Exception {
+        let size: int = str.toInt(request.query(req, "perPage", "" + perPage))
         if (size < 1) {
-            size = 15
+            size = perPage
+        }
+
+        if (size > maxPerPage) {
+            size = maxPerPage
         }
 
         let current: int = str.toInt(request.query(req, "page", "1"))
@@ -598,14 +623,14 @@ struct Query<T> {
         return rows[0]
     }
 
-    // The row, or a 404 that names the model, as "No query results for model [Task] 7".
+    // The row, or a 404 whose body is {"message":"Not found."}: a client is not told which tables exist.
     fn findOrFail(id: long): T throws Exception {
         let found: T? = find(id)
         if (found != null) {
             return found
         }
 
-        throw response.HttpException("No query results for model [" + reader.model + "] " + id, 404)
+        throw response.HttpException("Not found.", 404)
     }
 
     fn firstOrFail(): T throws Exception {
@@ -614,7 +639,24 @@ struct Query<T> {
             return found
         }
 
-        throw response.HttpException("No query results for model [" + reader.model + "]", 404)
+        throw response.HttpException("Not found.", 404)
+    }
+
+    // Changes the row with this id and returns it as it now is, or a 404 when there is none.
+    fn updateOrFail(id: long, values: json.Value): T throws Exception {
+        let keyed: Query<T> = whereExpr(dexqu.col(own("id")).eq(dexqu.bigint(id)))
+        if (keyed.update(values) == 0 && !keyed.exists()) {
+            throw response.HttpException("Not found.", 404)
+        }
+
+        return keyed.firstOrFail()
+    }
+
+    // Deletes the row with this id, or answers 404 when there is none.
+    fn deleteOrFail(id: long): void throws Exception {
+        if (whereExpr(dexqu.col(own("id")).eq(dexqu.bigint(id))).delete() == 0) {
+            throw response.HttpException("Not found.", 404)
+        }
     }
 
     fn find(id: long): T? throws Exception {
@@ -662,11 +704,11 @@ struct Query<T> {
         return id
     }
 
-    // Laravel's upsert: insert the row, or each row of an array, and on a clash over uniqueBy overwrite the update columns (every inserted column but uniqueBy when none are named).
+    // Inserts the row, or each row of an array, and on a clash over uniqueBy overwrites the update columns (every inserted column but uniqueBy when none are named).
     fn upsert(values: json.Value, uniqueBy: string[], update: string[] = []): int throws Exception {
         let rows: json.Value = values
         if (!values.isArray()) {
-            rows = json.decode("[" + json.encode(values) + "]")
+            rows = [values]
         }
 
         if (rows.len() == 0) {
@@ -933,19 +975,23 @@ struct Row {
     raw: string
 }
 
-// A query whose rows are JSON objects of every column, as Laravel's DB::table gives stdClass rows.
+// A query whose rows are JSON objects of every column.
 struct Table {
     q: Query < Row >
 
-    fn where(column: string, op: string, value: string): Table throws Exception {
-        return Table { q: q.where(column, op, value) }
+    fn where<V>(column: string, value: V): Table throws Exception {
+        return Table { q: q.where(column, value) }
+    }
+
+    fn orWhere<V>(column: string, value: V): Table throws Exception {
+        return Table { q: q.orWhere(column, value) }
     }
 
     fn whereExpr(cond: dexqu.Expr): Table {
         return Table { q: q.whereExpr(cond) }
     }
 
-    fn whereIn(column: string, values: string[]): Table {
+    fn whereIn<V>(column: string, values: V[]): Table throws Exception {
         return Table { q: q.whereIn(column, values) }
     }
 
@@ -989,11 +1035,11 @@ struct Table {
         return Table { q: q.leftJoin(table, first, op, second) }
     }
 
-    fn whereAny(columns: string[], op: string, value: string): Table throws Exception {
-        return Table { q: q.whereAny(columns, op, value) }
+    fn whereAny<V>(columns: string[], value: V): Table throws Exception {
+        return Table { q: q.whereAny(columns, value) }
     }
 
-    fn whereRaw(sql: string, bindings: string[] = []): Table {
+    fn whereRaw(sql: string, bindings: json.Value = {}): Table throws Exception {
         return Table { q: q.whereRaw(sql, bindings) }
     }
 
@@ -1013,7 +1059,7 @@ struct Table {
         return Table { q: q.groupBy(columns) }
     }
 
-    fn havingRaw(sql: string, bindings: string[] = []): Table {
+    fn havingRaw(sql: string, bindings: json.Value = {}): Table throws Exception {
         return Table { q: q.havingRaw(sql, bindings) }
     }
 
@@ -1024,7 +1070,7 @@ struct Table {
     fn first(): json.Value throws Exception {
         let rows: Row[] = q.limit(1).get()
         if (rows.len() == 0) {
-            return json.decode("null")
+            return json.of(null)
         }
 
         return json.decode(rows[0].raw)
@@ -1034,8 +1080,8 @@ struct Table {
         return whereExpr(dexqu.col("id").eq(dexqu.bigint(id))).first()
     }
 
-    fn paginate(req: http.HttpRequest, perPage: int = 15): json.Value throws Exception {
-        let page: Page<Row> = q.paginate(req, perPage)
+    fn paginate(req: http.HttpRequest, perPage: int = 15, maxPerPage: int = 100): json.Value throws Exception {
+        let page: Page<Row> = q.paginate(req, perPage, maxPerPage)
         let rows: string = joined(page.data)
         page.data = []
         // The page encodes data first, so the empty list is swapped for the rows.
@@ -1310,15 +1356,15 @@ fn quoted(s: string): string {
     return text.substring(1, text.len() - 1)
 }
 
-// Hand-written SQL with ? placeholders, numbered as the connection's database expects.
-fn rawQuery(sql: string, bindings: string[]): dexqu.Query throws Exception {
+// Hand-written SQL with :name placeholders, numbered as the connection's database expects.
+fn rawQuery(sql: string, bindings: json.Value): dexqu.Query throws Exception {
     let one: dexqu.Expr[] = [rawSql(sql, bindings)]
     let q: dexqu.Query = dexqu.select(one).build(connection.grammar())
     q.sql = q.sql.substring(7, q.sql.len())
     return q
 }
 
-fn rows<T>(sample: T, sql: string, bindings: string[]): T[] throws Exception {
+fn rows<T>(sample: T, sql: string, bindings: json.Value): T[] throws Exception {
     let st: int = connection.prepare(rawQuery(sql, bindings))
     let out: T[] = []
     while (db.next(st)) {
@@ -1331,13 +1377,82 @@ fn rows<T>(sample: T, sql: string, bindings: string[]): T[] throws Exception {
     return out
 }
 
-fn rawSql(sql: string, bindings: string[]): dexqu.Expr {
-    let args: dexqu.Expr[] = []
-    foreach (bindings as b) {
-        args.push(dexqu.text(b))
+// Each :name becomes a parameter bound to bindings[name], as often as it is written; an array binding becomes one
+// parameter per element, for IN (:ids). Quoted text, quoted names and ::casts are left alone.
+fn rawSql(sql: string, bindings: json.Value): dexqu.Expr throws Exception {
+    if (!bindings.isObject()) {
+        throw Exception("Bindings are an object of names, as { team: teamId } for :team")
     }
 
-    return dexqu.rawWith(sql, args)
+    let out = StringBuilder()
+    let args: dexqu.Expr[] = []
+    let quote: string = ""
+    let i: int = 0
+    while (i < sql.len()) {
+        let c: string = sql.substring(i, i + 1)
+        if (!quote.isEmpty()) {
+            if (c == quote) {
+                quote = ""
+            }
+
+            out.append(c)
+            i++
+            continue
+        }
+
+        if (c == "'" || c == "\"") {
+            quote = c
+            out.append(c)
+            i++
+            continue
+        }
+
+        let named: bool = c == ":" && i + 1 < sql.len() && startsName(sql.substring(i + 1, i + 2))
+        if (!named || i > 0 && sql.substring(i - 1, i) == ":") {
+            out.append(c)
+            i++
+            continue
+        }
+
+        let end: int = i + 1
+        while (
+            end < sql.len() && (startsName(sql.substring(end, end + 1)) || sql.substring(end, end + 1).isAlphanumeric())
+        ) {
+            end++
+        }
+
+        let name: string = sql.substring(i + 1, end)
+        if (!bindings.has(name)) {
+            throw Exception("No binding for :" + name)
+        }
+
+        let value: json.Value = bindings[name]
+        if (value.isArray()) {
+            if (value.len() == 0) {
+                out.append("NULL")
+            }
+
+            for (let k: int = 0; k < value.len(); k++) {
+                if (k > 0) {
+                    out.append(", ")
+                }
+
+                out.append("?")
+                args.push(literal(value[k]))
+            }
+        } else {
+            out.append("?")
+            args.push(literal(value))
+        }
+
+        i = end
+    }
+
+    return dexqu.rawWith(out.toString(), args)
+}
+
+private fn startsName(c: string): bool {
+    return c == "_" || c.isAlpha()
 }
 
 fn literal(v: json.Value): dexqu.Expr {
@@ -1361,33 +1476,101 @@ fn literal(v: json.Value): dexqu.Expr {
     return dexqu.text(v.asString())
 }
 
-fn compare(column: dexqu.Expr, op: string, value: dexqu.Expr): dexqu.Expr throws Exception {
-    switch (op.toLower()) {
-        case "=": {
-            return column.eq(value)
-        }
-        case "!=", "<>": {
-            return column.neq(value)
-        }
-        case "<": {
-            return column.lt(value)
-        }
-        case "<=": {
-            return column.lte(value)
-        }
-        case ">": {
-            return column.gt(value)
-        }
-        case ">=": {
-            return column.gte(value)
-        }
-        case "like": {
-            return column.like(value)
-        }
-        case "ilike": {
-            return column.ilike(value)
+// "column op" compared with a value: the operator is checked against those SQL has, so it cannot carry anything else,
+// and a null value is IS NULL or IS NOT NULL.
+fn condition(column: string, value: json.Value): dexqu.Expr throws Exception {
+    let words: string[] = []
+    foreach (column.trim().split(" ") as w) {
+        if (!w.isEmpty()) {
+            words.push(w)
         }
     }
 
-    throw Exception("Unknown operator '" + op + "'")
+    if (words.len() == 0) {
+        throw Exception("where() needs a column")
+    }
+
+    let name: string = words[0]
+    let op: string = "="
+    if (words.len() > 1) {
+        op = Str.join(words[1:], " ").toLower()
+    }
+
+    let col: dexqu.Expr = dexqu.col(columnName(name))
+    if (value.isArray() || value.isObject()) {
+        throw Exception("where() compares " + name + " with one value; whereIn() takes a list")
+    }
+
+    if (value.isNull()) {
+        if (op == "=") {
+            return col.isNull()
+        }
+
+        if (op == "!=" || op == "<>") {
+            return col.isNotNull()
+        }
+
+        throw Exception("null can only be compared with = or !=, not '" + op + "'")
+    }
+
+    let v: dexqu.Expr = literal(value)
+    switch (op) {
+        case "=": {
+            return col.eq(v)
+        }
+        case "!=", "<>": {
+            return col.neq(v)
+        }
+        case "<": {
+            return col.lt(v)
+        }
+        case "<=": {
+            return col.lte(v)
+        }
+        case ">": {
+            return col.gt(v)
+        }
+        case ">=": {
+            return col.gte(v)
+        }
+        case "like": {
+            return col.like(v)
+        }
+        case "not like": {
+            return col.notLike(v)
+        }
+        case "ilike": {
+            return col.ilike(v)
+        }
+        case "not ilike": {
+            return col.notIlike(v)
+        }
+    }
+
+    throw Exception("Unknown operator '" + op + "' in '" + column + "'")
+}
+
+// column IN (values), or nothing at all for an empty list.
+fn within(column: string, values: json.Value): dexqu.Expr throws Exception {
+    if (values.len() == 0) {
+        return dexqu.raw("1 = 0")
+    }
+
+    let items: dexqu.Expr[] = []
+    for (let i: int = 0; i < values.len(); i++) {
+        items.push(literal(values[i]))
+    }
+
+    return dexqu.col(columnName(column)).in(items)
+}
+
+private fn columnName(name: string): string throws Exception {
+    for (let i: int = 0; i < name.len(); i++) {
+        let c: string = name.substring(i, i + 1)
+        if (!c.isAlphanumeric() && c != "_" && c != ".") {
+            throw Exception("Invalid column name '" + name + "'")
+        }
+    }
+
+    return name
 }

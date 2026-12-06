@@ -468,7 +468,7 @@ fn user(req: http.HttpRequest): User? throws Exception {
         return null
     }
 
-    return User.where("api_token", "=", header.substring(7, header.len())).first()
+    return User.where("api_token", header.substring(7, header.len())).first()
 }</code></pre>
   <p>A guarded handler takes what the guard returned as its second argument, the way Laravel's <code>$request-&gt;user()</code> hands it over:</p>
 <pre><code>fn show(req: http.HttpRequest, me: User): http.HttpResponse {
@@ -630,7 +630,7 @@ let token: string = request.bearerToken(req)</code></pre>
   <h3>Partial updates</h3>
   <p><code>request.only</code> gives the keys named that the request sent, nulls included, and leaves out the rest, so a PATCH changes only what it was given:</p>
 <pre><code>let changes: json.Value = request.only(req, ["title", "description", "dueOn"])
-Task.where("id", "=", "${task.id}").update(changes)</code></pre>
+let task: Task = Task.updateOrFail(request.id(req, "task"), changes)</code></pre>
   <h3 id="requests-id">Ids from the path</h3>
   <p><code>request.id(req, "task")</code> reads the <code>:task</code> of <code>/tasks/:task</code> as a number. Anything that is not one is answered 404, as no row could have that key:</p>
 <pre><code>let task: Task = Task.findOrFail(request.id(req, "task"))</code></pre>
@@ -684,7 +684,7 @@ fn store(req: http.HttpRequest): http.HttpResponse throws Exception {
            "email":["The email field must be a valid email address."]}}</code></pre>
   <p>A field's input key is its <code>json</code> tag, or its name. The rules are <code>required</code>, <code>nullable</code>, <code>string</code>, <code>integer</code>, <code>numeric</code>, <code>boolean</code>, <code>email</code>, <code>url</code>, <code>date</code> (a real calendar date, written <code>YYYY-MM-DD</code>), <code>array</code>, <code>alpha</code>, <code>alpha_num</code>, <code>min</code>, <code>max</code>, <code>between</code> (a string's length, a number's value, an array's size), <code>in</code>, <code>not_in</code>, <code>confirmed</code>, <code>same</code>, <code>different</code>, and against the database, <code>unique:table,column</code> and <code>exists:table,column</code>. A key that is absent or empty fails only <code>required</code>; the other rules check what was sent. An unknown rule throws, so a typo cannot pass everything silently.</p>
   <p>For what a rule cannot know, such as a name another record already has, <code>validator.reject</code> refuses the request over one field with the same 422, from a controller or a service:</p>
-<pre><code>if (Tag.inTeam(teamId).where("name", "=", input.name).exists()) {
+<pre><code>if (Tag.inTeam(teamId).where("name", input.name).exists()) {
     validator.reject("name", "This team already has that tag.")
 }</code></pre>
   <p>Every other refusal is <code>response.abort(status, message)</code>, or <code>abortIf</code> and <code>abortUnless</code> with a condition. Both kinds throw, so a failure is never a value a handler has to pass back.</p>
@@ -709,8 +709,8 @@ DB_PASSWORD=secret</code></pre>
   <p>There are two ways to start a query. <code>DB.table</code> takes a table name, as Laravel's <code>DB::table</code> does, and reads plain rows: JSON objects with every column. They can be returned from a controller as they are:</p>
 <pre><code>import "savy/database/db" as "DB"
 
-let rows: json.Value = DB.table("users").where("is_admin", "=", "1").orderBy("name").get()
-let ada: json.Value = DB.table("users").where("email", "=", "ada@example.com").first()
+let rows: json.Value = DB.table("users").where("is_admin", true).orderBy("name").get()
+let ada: json.Value = DB.table("users").where("email", "ada@example.com").first()
 let name: string = ada["name"].asString()</code></pre>
   <p><code>first</code> and <code>find</code> give JSON <code>null</code> when no row matches (<code>ada.isNull()</code>). Integer, decimal and boolean columns arrive as numbers and booleans, everything else as strings. The table's columns are read from the database the first time it is named; a table that does not exist throws.</p>
   <p><code>DB.model</code> takes a struct instead and reads each row into it, as Eloquent does. The table is the struct's name in snake_case and plural, as Eloquent works it out: <code>User</code> is <code>users</code>, <code>BlogPost</code> is <code>blog_posts</code>, <code>Category</code> is <code>categories</code>. A second argument names any other table, as <code>$table</code> does. The struct's fields are the columns, each the snake_case of its name (<code>createdAt</code> is <code>created_at</code>), or its <code>db</code> tag:</p>
@@ -725,12 +725,19 @@ let users = DB.model(User {})
 let people = DB.model(User {}, "people")
 
 let all: User[] = users.orderBy("name").get()
-let ada: User? = users.where("email", "=", "ada@example.com").first()
+let ada: User? = users.where("email", "ada@example.com").first()
 let one: User? = users.find(1)
-let admins: long = users.where("is_admin", "=", "1").count()
+let admins: long = users.where("is_admin", true).count()
+let recent: User[] = users.where("created_at >=", since).where("id !=", me.id).get()
 let page: User[] = users.latest().limit(20).offset(40).get()</code></pre>
-  <p><code>where</code> takes the column, an operator (<code>= != &lt;&gt; &lt; &lt;= &gt; &gt;= like ilike</code>) and the value as a string, as request input arrives. The value is bound, never written into the SQL, and the database reads it as the column's type. There are also <code>whereIn</code>, <code>whereNull</code>, <code>whereNotNull</code>, <code>whereAny</code> (any of several columns matches), <code>orderBy</code>, <code>latest</code>, <code>oldest</code>, <code>limit</code>, <code>offset</code> and <code>exists</code>.</p>
-  <p><code>find</code> and <code>first</code> give <code>null</code> when no row matches. <code>findOrFail</code> and <code>firstOrFail</code> give the row itself, and when there is none the request is answered 404 with <code>{"message":"No query results for model [User] 7"}</code>, so a controller need not check:</p>
+  <p><code>where</code> takes a column and a value of any type: a <code>long</code>, an <code>int</code>, a <code>double</code>, a <code>bool</code> or a <code>string</code>, bound as that type and never written into the SQL. The comparison is <code>=</code> unless the column names another after it: <code>"due_on &lt;"</code>, <code>"title ilike"</code>, <code>"id !="</code>. The operators are <code>= != &lt;&gt; &lt; &lt;= &gt; &gt;= like ilike not like not ilike</code>; anything else after the column, or a column name with anything but letters, digits, <code>_</code> and <code>.</code>, throws rather than reaching the database. A null value, an optional that is absent, is <code>IS NULL</code> with <code>=</code> and <code>IS NOT NULL</code> with <code>!=</code>; for a column that should be null whatever the value, <code>whereNull</code> and <code>whereNotNull</code> say so.</p>
+<pre><code>let open: Task[] = Task.where("board_id", boardId).whereNull("completed_at").get()
+let dueBefore: Task[] = Task.where("due_on &lt;", today).where("priority", input.priority).get()
+let either: Task[] = Task.where("assignee_id", me.id).orWhere("created_by", me.id).get()
+let picked: Task[] = Task.whereIn("id", ids).get()
+let matching: User[] = User.whereAny(["name ilike", "email ilike"], "%" + term + "%").get()</code></pre>
+  <p><code>orWhere</code> matches the conditions before it or its own. <code>whereIn</code> takes an array of any of those types, and an empty one matches nothing. <code>whereAny</code> matches when any of its columns does, each with its own operator. There are also <code>orderBy</code>, <code>latest</code>, <code>oldest</code>, <code>limit</code>, <code>offset</code> and <code>exists</code>.</p>
+  <p><code>find</code> and <code>first</code> give <code>null</code> when no row matches. <code>findOrFail</code> and <code>firstOrFail</code> give the row itself, and when there is none the request is answered 404 with <code>{"message":"Not found."}</code>, which tells a client nothing about which tables exist, so a controller need not check:</p>
 <pre><code>let seven: User = users.findOrFail(7)
 let newest: User = users.latest().firstOrFail()</code></pre>
   <p>Both kinds of query take the same methods, and each returns a new query, so a base query can be kept and narrowed two ways without the two interfering.</p>
@@ -741,23 +748,31 @@ let newest: User = users.latest().firstOrFail()</code></pre>
     .leftJoin("drivers d", "a.subject_type = 'driver' AND d.id = a.subject_id")
     .selectRaw("c.charger_tag as chargerTag")
     .selectRaw("COALESCE(d.name, '') as subjectName")
-    .whereRaw("a.expires_at IS NULL OR a.expires_at > ?", [now])
+    .whereRaw("a.expires_at IS NULL OR a.expires_at > :now", { now: now })
     .orderByRaw("c.charger_tag, a.id")
     .get()</code></pre>
-  <p><code>selectRaw("&lt;expression&gt; as &lt;field&gt;")</code> reads one field of the struct from an expression, for a computed or joined column. <code>whereRaw</code> and <code>havingRaw</code> take SQL with <code>?</code> placeholders and their bindings. <code>groupBy</code> takes columns or expressions, and <code>count()</code> on a grouped query counts the groups.</p>
+  <p><code>selectRaw("&lt;expression&gt; as &lt;field&gt;")</code> reads one field of the struct from an expression, for a computed or joined column. <code>whereRaw</code> and <code>havingRaw</code> take SQL with <code>:name</code> placeholders and an object of bindings, as raw queries do. <code>groupBy</code> takes columns or expressions, and <code>count()</code> on a grouped query counts the groups.</p>
   <h3>Raw queries</h3>
-  <p>A query that is easier written as SQL, a report's aggregate for instance, goes through <code>DB.select</code>, Laravel's <code>DB::select</code>, which reads each row into the struct given, by column name. <code>?</code> placeholders are numbered as the database expects:</p>
+  <p>A query that is easier written as SQL, a report's aggregate for instance, goes through <code>DB.select</code>, Laravel's <code>DB::select</code>, which reads each row into the struct given, by column name. Each <code>:name</code> in the SQL is bound to that key of the bindings, typed as its value is, and a name may be written as often as the query needs it. An array value becomes one parameter per element, for <code>IN (:ids)</code>. Text in quotes and a <code>::type</code> cast are left as they are, and a name the bindings lack throws. A backtick string spans lines with nothing escaped, so the query is laid out as SQL is:</p>
 <pre><code>struct DailyEnergy {
     day: string
     wattHours: long
 }
 
-let days: DailyEnergy[] = DB.select(DailyEnergy {}, "SELECT started_at::date AS day, sum(energy_wh) AS watt_hours FROM sessions WHERE org_id = ? GROUP BY 1 ORDER BY 1", [org])
-let one: DailyEnergy? = DB.selectOne(DailyEnergy {}, "...", [org])
-let open: long = DB.scalar("SELECT count(*) FROM sessions WHERE ended_at IS NULL AND org_id = ?", [org])
-let closed: int = DB.affectingStatement("UPDATE chargers SET closed_at = now() WHERE org_id = ?", [org])</code></pre>
+let days: DailyEnergy[] = DB.select(
+    DailyEnergy {},
+    `SELECT started_at::date AS day, sum(energy_wh) AS watt_hours
+     FROM sessions
+     WHERE org_id = :org AND started_at::date BETWEEN :from AND :to
+       AND charger_id NOT IN (SELECT id FROM chargers WHERE org_id = :org AND retired)
+     GROUP BY 1 ORDER BY 1`,
+    { org: org, from: from, to: to }
+)
+let one: DailyEnergy? = DB.selectOne(DailyEnergy {}, "...", { org: org })
+let open: long = DB.scalar("SELECT count(*) FROM sessions WHERE ended_at IS NULL AND org_id = :org", { org: org })
+let closed: int = DB.affectingStatement("UPDATE chargers SET closed_at = now() WHERE id IN (:ids)", { ids: ids })</code></pre>
   <h3>Pagination</h3>
-  <p><code>paginate</code> reads one page in place of <code>get</code>, the page the request's <code>?page=</code> names, as Laravel's <code>paginate()</code>. It runs two queries, the count and the page, and loads the relationships <code>with()</code> named for that page's rows only:</p>
+  <p><code>paginate</code> reads one page in place of <code>get</code>, the page the request's <code>?page=</code> names, as Laravel's <code>paginate()</code>. The request's <code>?perPage=</code> picks how many rows a page holds, the second argument when it gives none, and never more than the third, 100 unless named, so a client cannot ask for the whole table at once. It runs two queries, the count and the page, and loads the relationships <code>with()</code> named for that page's rows only:</p>
 <pre><code>fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
     return response.ok(User.orderBy("name").paginate(req, 15))
 }</code></pre>
@@ -769,16 +784,19 @@ let closed: int = DB.affectingStatement("UPDATE chargers SET closed_at = now() W
   "firstPageUrl": "/api/users?page=1", "lastPageUrl": "/api/users?page=4",
   "nextPageUrl": "/api/users?page=3", "prevPageUrl": "/api/users?page=1"
 }</code></pre>
-  <p>A page past the last has no rows. A page that is not a number, or below 1, is page 1.</p>
+  <p>A page past the last has no rows. A page that is not a number, or below 1, is page 1, and a <code>perPage</code> that is not a number, or below 1, is the default.</p>
   <h3>Choosing columns</h3>
   <p><code>select</code> reads only the columns named, as Laravel's <code>select()</code>. The struct still comes back whole: a field whose column was not named is empty. A column no field maps to throws <code>Unknown column</code>.</p>
 <pre><code>let names: User[] = users.select(["id", "name"]).orderBy("name").get()</code></pre>
   <h3>Writing</h3>
 <pre><code>let id: long = users.insert({ name: "Ada", email: "ada@example.com" })
 let made: User = users.create({ name: "Grace", email: "grace@example.com", isAdmin: true })
-let changed: int = users.where("id", "=", "2").update({ name: "Grace Hopper" })
-let removed: int = users.where("id", "=", "2").delete()
+let grace: User = users.updateOrFail(made.id, { name: "Grace Hopper" })
+users.deleteOrFail(made.id)
+let archived: int = users.where("last_seen_at &lt;", cutoff).update({ archived: true })
+let removed: int = users.where("archived", true).delete()
 let written: int = users.upsert({ email: "ada@example.com", name: "Ada King" }, ["email"])</code></pre>
+  <p>One row is changed by its key: <code>updateOrFail</code> writes the values and returns the row as it now is, and <code>deleteOrFail</code> deletes it, both answering 404 as <code>findOrFail</code> does when there is no such row. A scope narrows them, so <code>Task.inTeam(teamId).updateOrFail(id, changes)</code> cannot reach another team's task. Many rows at once are a <code>where</code> and then <code>update</code> or <code>delete</code>, which return how many rows they changed.</p>
   <p>Keys are written as the struct's fields are, and each goes to its column: <code>isAdmin</code> writes <code>is_admin</code>, <code>boardId</code> writes <code>board_id</code>. A key already in snake_case is written as it is.</p>
   <p><code>create</code> inserts and reads the row back as the struct, so it returns <code>User</code>, not <code>User?</code>: an insert that fails, on a unique column for instance, throws. It fills <code>created_at</code> and <code>updated_at</code> when the struct has <code>createdAt</code> and <code>updatedAt</code> fields; <code>update</code> fills <code>updated_at</code>. <code>upsert</code> inserts a row, or each row of an array, and where one clashes with a row already there on the columns named, overwrites that row's other columns, or only those a third argument names.</p>
   <div class="note"><strong>A forgotten where is refused.</strong> <code>update</code> and <code>delete</code> on a query with no condition throw instead of changing every row.</div>
@@ -812,16 +830,26 @@ fn query(): builder.Query&lt;User&gt; {
 }
 
 forward query()</code></pre>
-  <p><code>forward query()</code> hands the model's query every call the model does not declare itself. Import the model under its name and it reads like Eloquent: <code>User.where(...)</code>, <code>User.findOrFail(1)</code>, <code>User.create({ ... })</code>, <code>User.with(["posts"]).paginate(req, 15)</code>, each of them <code>User.query()</code> and then the call. The model declares only its struct, its <code>query()</code> and its relationships: <code>find</code>, <code>first</code>, <code>get</code>, <code>paginate</code>, <code>count</code>, <code>create</code>, <code>update</code> and <code>delete</code> all come from the query. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for. A field tagged <code>db:"-"</code> is not a column: it holds a relationship.</p>
+  <p><code>forward query()</code> hands the model's query every call the model does not declare itself. Import the model under its name and it reads like Eloquent: <code>User.where(...)</code>, <code>User.findOrFail(1)</code>, <code>User.create({ ... })</code>, <code>User.with(["posts"]).paginate(req, 15)</code>, each of them <code>User.query()</code> and then the call. The model declares only its struct, its <code>query()</code> and its relationships: <code>find</code>, <code>first</code>, <code>get</code>, <code>paginate</code>, <code>count</code>, <code>create</code>, <code>updateOrFail</code> and the rest all come from the query. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for. A field tagged <code>db:"-"</code> is not a column: it holds a relationship.</p>
   <p>Each field reads the column named in snake_case: <code>isAdmin</code> is <code>is_admin</code>, <code>createdAt</code> is <code>created_at</code>. For any other name, tag the field: <code>isAdmin: bool `db:"admin_flag"`</code>. JSON responses use the field name, so the API returns <code>isAdmin</code>.</p>
+  <p>A column that may be <code>NULL</code> is an optional field: <code>dueOn: string?</code>, <code>goalId: long?</code>, <code>points: int?</code>. <code>NULL</code> reads as <code>null</code>, it encodes as JSON <code>null</code>, and an absent optional written back, in <code>create</code>, <code>update</code> or <code>updateOrFail</code>, stores <code>NULL</code>. A <code>belongsTo</code> through a null key leaves its relationship <code>null</code>.</p>
+<pre><code>struct Task {
+    id: long
+    title: string
+    dueOn: string?
+    goalId: long?
+    goal: Goal? `db:"-"`
+}
+
+let task: Task = Task.updateOrFail(id, { dueOn: input.dueOn })   // input.dueOn is a string?; null clears it</code></pre>
   <h3>Scopes</h3>
   <p>A function the model declares wins over the forwarded one, so a query the app asks for often is a function of the model's own:</p>
 <pre><code>fn byEmail(email: string): User? throws Exception {
-    return query().where("email", "=", email).first()
+    return query().where("email", email).first()
 }
 
 fn admins(): builder.Query&lt;User&gt; throws Exception {
-    return query().where("is_admin", "=", "1")
+    return query().where("is_admin", true)
 }
 
 // elsewhere
@@ -1052,7 +1080,7 @@ let form: Http.Response = Http.request().asForm().post(url, { name: "Ada" })</co
 import "savy/hashing/hash"
 
 // POST /api/login { email, password, deviceName }
-let found: Credentials? = DB.model(Credentials {}, "users").where("email", "=", input.email).first()
+let found: Credentials? = DB.model(Credentials {}, "users").where("email", input.email).first()
 if (found == null || !hash.check(input.password, found.password)) {
     return response.send(422, { message: "These credentials do not match our records." })
 }

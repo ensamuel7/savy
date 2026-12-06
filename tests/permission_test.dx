@@ -127,7 +127,7 @@ fn writes(): void throws Exception {
     let cards = DB.model(Card {})
     let made: Card = cards.create({ boardId: 3, title: "Camel keys" })
     assert(made.boardId == 3 && !made.createdAt.isEmpty())
-    cards.where("id", "=", "${made.id}").update({ boardId: 4 })
+    cards.where("id", made.id).update({ boardId: 4 })
     assert(cards.findOrFail(made.id).boardId == 4)
 
     let status: int = 0
@@ -135,7 +135,7 @@ fn writes(): void throws Exception {
         cards.findOrFail(999)
     } catch (e: response.HttpException) {
         status = e.status
-        assert(e.message == "No query results for model [Card] 999")
+        assert(e.message == "Not found.")
     }
 
     assert(status == 404)
@@ -152,12 +152,12 @@ fn writes(): void throws Exception {
     }
 
     assert(rolledBack)
-    assert(cards.where("board_id", "=", "5").count() == 0)
+    assert(cards.where("board_id", 5).count() == 0)
 
     let kept: Card = DB.transaction(fn(): Card {
         return DB.model(Card {}).create({ boardId: 6, title: "Kept" })
     })
-    assert(kept.boardId == 6 && cards.where("board_id", "=", "6").count() == 1)
+    assert(kept.boardId == 6 && cards.where("board_id", 6).count() == 1)
 }
 
 fn requests(): void throws Exception {

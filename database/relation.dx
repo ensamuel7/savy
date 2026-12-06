@@ -251,7 +251,14 @@ fn ownerOf<P, C>(
     foreignKey: string,
     ownerKey: string
 ): One<C> throws Exception {
-    let keys: string[] = distinct(keysOf(children, foreignKey))
+    // A child whose key is null belongs to nothing.
+    let keys: string[] = []
+    foreach (distinct(keysOf(children, foreignKey)) as k) {
+        if (!k.isEmpty()) {
+            keys.push(k)
+        }
+    }
+
     let rows: C[] = []
     if (keys.len() > 0) {
         rows = related.keeping(ownerKey).whereIn(ownerKey, keys).get()
@@ -278,8 +285,8 @@ fn throughPivot<P, C>(
 
     let words: string[] = related.from.trim().split(" ")
     let table: string = words[words.len() - 1]
-    let found: query.Along<C> = related
-        .join(pivot + " savy_pivot", "savy_pivot." + relatedPivotKey, "=", table + "." + relatedKey)
+    let found: query.Along<C> =
+        related.join(pivot + " savy_pivot", "savy_pivot." + relatedPivotKey, "=", table + "." + relatedKey)
         .whereIn("savy_pivot." + foreignPivotKey, keys)
         .getAlong("savy_pivot." + foreignPivotKey + " AS savy_pivot_owner")
 

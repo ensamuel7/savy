@@ -37,7 +37,7 @@ fn connect(): void throws Exception {
 }
 
 fn published(): builder.Query<BlogPost> throws Exception {
-    return DB.model(BlogPost {}).where("published", "=", "1").where("views", ">", "0")
+    return DB.model(BlogPost {}).where("published", true).where("views >", 0)
 }
 
 fn run(): void throws Exception {
@@ -76,7 +76,7 @@ fn run(): void throws Exception {
     // Two conditions, built in a function and returned, keep both.
     let both: string = published().toSql()
     assert(both.contains("published") && both.contains("views") && both.contains(" AND "))
-    let second: BlogPost? = posts.where("views", ">", "5").first()
+    let second: BlogPost? = posts.where("views >", 5).first()
     if (second == null) {
         throw Exception("No post has more than five views")
     }
@@ -92,9 +92,9 @@ fn run(): void throws Exception {
     assert(rows[1]["published"].isBool() && !rows[1]["published"].asBool())
     assert(rows[0]["created_at"].isString() && rows[0]["updated_at"].isNull())
 
-    let one: json.Value = DB.table("blog_posts").where("title", "=", "Second").first()
+    let one: json.Value = DB.table("blog_posts").where("title", "Second").first()
     assert(one["views"].asLong() == 10)
-    assert(DB.table("blog_posts").where("title", "=", "Nope").first().isNull())
+    assert(DB.table("blog_posts").where("title", "Nope").first().isNull())
     assert(DB.table("blog_posts").find(1)["title"].asString() == "First")
 
     let picked: json.Value = DB.table("blog_posts").select(["id", "title"]).orderBy("id").get()
@@ -102,9 +102,9 @@ fn run(): void throws Exception {
 
     let added: json.Value = DB.table("blog_posts").create({ title: "Third" })
     assert(added["title"].asString() == "Third" && added["created_at"].isString())
-    assert(DB.table("blog_posts").where("title", "=", "Third").update({ views: 7 }) == 1)
-    assert(DB.table("blog_posts").where("views", "=", "7").count() == 1)
-    assert(DB.table("blog_posts").where("title", "=", "Third").delete() == 1)
+    assert(DB.table("blog_posts").where("title", "Third").update({ views: 7 }) == 1)
+    assert(DB.table("blog_posts").where("views", 7).count() == 1)
+    assert(DB.table("blog_posts").where("title", "Third").delete() == 1)
 
     // A model can still name its table.
     let named = DB.model(Person {}, "blog_posts")
@@ -141,7 +141,7 @@ fn run(): void throws Exception {
 
     let busy: BlogPost[] = DB.model(BlogPost {}, "blog_posts p")
         .join("comments c", "c.blog_post_id", "=", "p.id")
-        .whereRaw("c.body <> ?", ["Hmm"])
+        .whereRaw("c.body <> :body", { body: "Hmm" })
         .groupBy(["p.id", "p.title", "p.views", "p.published", "p.created_at"])
         .havingRaw("count(*) > 1")
         .get()
@@ -155,9 +155,15 @@ fn run(): void throws Exception {
         .get()
     assert(counted.len() == 2 && counted[0].views == 2 && counted[1].views == 0)
     assert(
-        DB.model(BlogPost {}, "blog_posts p").join("comments c", "c.blog_post_id", "=", "p.id").groupBy(["p.id"]).count() == 2
+        DB.model(BlogPost {}, "blog_posts p")
+            .join("comments c", "c.blog_post_id", "=", "p.id")
+            .groupBy(["p.id"])
+            .count() ==
+        2
     )
-    let found: BlogPost? = DB.model(BlogPost {}, "blog_posts p").leftJoin("comments c", "c.blog_post_id", "=", "p.id").find(2)
+    let found: BlogPost? = DB.model(BlogPost {}, "blog_posts p")
+        .leftJoin("comments c", "c.blog_post_id", "=", "p.id")
+        .find(2)
     if (found == null) {
         throw Exception("A joined find found nothing")
     }
@@ -166,30 +172,44 @@ fn run(): void throws Exception {
 
     let joinedRows: json.Value = DB.table("comments c")
         .join("blog_posts p", "p.id", "=", "c.blog_post_id")
-        .whereRaw("p.title = ?", ["First"])
+        .whereRaw("p.title = :title", { title: "First" })
         .orderBy("c.id")
         .get()
     assert(joinedRows.len() == 2 && joinedRows[0]["body"].asString() == "Nice")
 
-    let raw: BlogPost[] = DB.select(BlogPost {}, "SELECT id, title, views, published, created_at FROM blog_posts WHERE views > ? ORDER BY id", ["5"])
+    let raw: BlogPost[] = DB.select(
+        BlogPost {},
+        "SELECT id, title, views, published, created_at FROM blog_posts WHERE views > :min ORDER BY id",
+        { min: 5 }
+    )
     assert(raw.len() == 1 && raw[0].title == "Second")
-    let none: BlogPost? = DB.selectOne(BlogPost {}, "SELECT id, title, views, published, created_at FROM blog_posts WHERE title = ?", ["Nope"])
+    let none: BlogPost? = DB.selectOne(
+        BlogPost {},
+        "SELECT id, title, views, published, created_at FROM blog_posts WHERE title = :title",
+        { title: "Nope" }
+    )
     assert(none == null)
-    assert(DB.scalar("SELECT count(*) FROM comments WHERE blog_post_id = ?", ["1"]) == 2)
-    assert(DB.affectingStatement("UPDATE comments SET body = ? WHERE body = ?", ["Sure", "Agreed"]) == 1)
-    assert(DB.model(BlogPost {}).whereAny(["title", "title"], "ilike", "%SEC%").count() == 1)
-    assert(DB.table("comments").whereAny(["body"], "like", "S%").count() == 1)
+    assert(DB.scalar("SELECT count(*) FROM comments WHERE blog_post_id = :post", { post: 1 }) == 2)
+    assert(
+        DB.affectingStatement("UPDATE comments SET body = :to WHERE body = :from", { to: "Sure", from: "Agreed" }) == 1
+    )
+    assert(DB.model(BlogPost {}).whereAny(["title ilike", "title ilike"], "%SEC%").count() == 1)
+    assert(DB.table("comments").whereAny(["body like"], "S%").count() == 1)
 
     DB.table("comments").upsert({ blog_post_id: 2, body: "Sure" }, ["body"])
-    DB.table("comments").upsert([{ blog_post_id: 9, body: "Fresh" }, { blog_post_id: 1, body: "Nice" }], ["body"], ["blog_post_id"])
-    assert(DB.table("comments").where("body", "=", "Sure").first()["blog_post_id"].asLong() == 2)
-    assert(DB.table("comments").where("body", "=", "Fresh").exists())
+    DB.table("comments").upsert(
+        [{ blog_post_id: 9, body: "Fresh" }, { blog_post_id: 1, body: "Nice" }],
+        ["body"],
+        ["blog_post_id"]
+    )
+    assert(DB.table("comments").where("body", "Sure").first()["blog_post_id"].asLong() == 2)
+    assert(DB.table("comments").where("body", "Fresh").exists())
     assert(DB.table("comments").count() == 4)
-    DB.table("comments").where("body", "=", "Fresh").setRaw("blog_post_id", "blog_post_id + 1").update({})
-    assert(DB.table("comments").where("body", "=", "Fresh").first()["blog_post_id"].asLong() == 10)
+    DB.table("comments").where("body", "Fresh").setRaw("blog_post_id", "blog_post_id + 1").update({})
+    assert(DB.table("comments").where("body", "Fresh").first()["blog_post_id"].asLong() == 10)
 
-    DB.table("blog_posts").where("title", "=", "Second").withoutTimestamps().update({ views: 11 })
-    assert(DB.table("blog_posts").where("title", "=", "Second").first()["updated_at"].isNull())
+    DB.table("blog_posts").where("title", "Second").withoutTimestamps().update({ views: 11 })
+    assert(DB.table("blog_posts").where("title", "Second").first()["updated_at"].isNull())
 
     let badJoin: bool = false
     try {

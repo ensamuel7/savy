@@ -1,3 +1,4 @@
+import "json"
 import "@/database/connection"
 import "@/database/query"
 
@@ -27,12 +28,13 @@ fn model<T>(sample: T, name: string = ""): query.Query<T> {
     return query.model(sample, name)
 }
 
-// Laravel's DB::select, with each row read into the struct given: DB.select(Driver {}, "SELECT ... WHERE org_id = ?", [org]).
-fn select<T>(sample: T, sql: string, bindings: string[] = []): T[] throws Exception {
+// Each row read into the struct given, with :name placeholders bound by name, each as often as it is written:
+// DB.select(Driver {}, `SELECT ... WHERE org_id = :org`, { org: orgId }).
+fn select<T>(sample: T, sql: string, bindings: json.Value = {}): T[] throws Exception {
     return query.rows(sample, sql, bindings)
 }
 
-fn selectOne<T>(sample: T, sql: string, bindings: string[] = []): T? throws Exception {
+fn selectOne<T>(sample: T, sql: string, bindings: json.Value = {}): T? throws Exception {
     let found: T[] = query.rows(sample, sql, bindings)
     if (found.len() == 0) {
         return null
@@ -41,11 +43,11 @@ fn selectOne<T>(sample: T, sql: string, bindings: string[] = []): T? throws Exce
     return found[0]
 }
 
-fn scalar(sql: string, bindings: string[] = []): long throws Exception {
+fn scalar(sql: string, bindings: json.Value = {}): long throws Exception {
     return connection.scalar(query.rawQuery(sql, bindings))
 }
 
 // An UPDATE or DELETE written by hand, answering how many rows it changed.
-fn affectingStatement(sql: string, bindings: string[] = []): int throws Exception {
+fn affectingStatement(sql: string, bindings: json.Value = {}): int throws Exception {
     return connection.run(query.rawQuery(sql, bindings))
 }

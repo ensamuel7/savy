@@ -63,7 +63,7 @@ fn findRole(id: long): Role throws Exception {
 
 // The roles a team can hand out, its own and the global ones, each with its permissions.
 fn rolesFor(teamId: long): Role[] throws Exception {
-    let found: Role[] = roles().whereRaw("team_id = ? OR team_id = 0", ["${teamId}"]).orderBy("id").get()
+    let found: Role[] = roles().whereIn("team_id", [teamId, everywhere]).orderBy("id").get()
 
     for (let i: int = 0; i < found.len(); i++) {
         found[i].permissions = grantedTo(found[i].id)
@@ -73,7 +73,7 @@ fn rolesFor(teamId: long): Role[] throws Exception {
 }
 
 fn deleteRole(id: long): void throws Exception {
-    roles().where("id", "=", "${id}").delete()
+    roles().where("id", id).delete()
     memo.forgetStartingWith("permission:")
 }
 
@@ -81,7 +81,7 @@ fn deleteRole(id: long): void throws Exception {
 fn syncPermissions(roleId: long, grants: string[]): void throws Exception {
     let ids: long[] = []
     foreach (grants as name) {
-        let found: Permission? = permissions().where("name", "=", name).first()
+        let found: Permission? = permissions().where("name", name).first()
         if (found == null) {
             throw Exception("There is no permission named [" + name + "]")
         }
@@ -89,7 +89,7 @@ fn syncPermissions(roleId: long, grants: string[]): void throws Exception {
         ids.push(found.id)
     }
 
-    query.table("permission_role").where("role_id", "=", "${roleId}").delete()
+    query.table("permission_role").where("role_id", roleId).delete()
     foreach (ids as id) {
         query.table("permission_role").upsert({ permissionId: id, roleId: roleId }, ["permission_id", "role_id"])
     }
@@ -107,38 +107,38 @@ fn assignRole(userId: long, roleId: long, teamId: long = everywhere): void throw
 
 fn removeRole(userId: long, roleId: long, teamId: long = everywhere): void throws Exception {
     query.table("role_user")
-        .where("user_id", "=", "${userId}")
-        .where("role_id", "=", "${roleId}")
-        .where("team_id", "=", "${teamId}")
+        .where("user_id", userId)
+        .where("role_id", roleId)
+        .where("team_id", teamId)
         .delete()
     memo.forgetStartingWith("permission:")
 }
 
 // Replaces whatever roles the user holds in the team with this one, as a member's role is changed.
 fn syncRole(userId: long, roleId: long, teamId: long): void throws Exception {
-    query.table("role_user").where("user_id", "=", "${userId}").where("team_id", "=", "${teamId}").delete()
+    query.table("role_user").where("user_id", userId).where("team_id", teamId).delete()
     assignRole(userId, roleId, teamId)
     memo.forgetStartingWith("permission:")
 }
 
 // Takes every role the user holds in the team away, as when they leave it, and forgets their permissions there at once.
 fn detach(userId: long, teamId: long): void throws Exception {
-    query.table("role_user").where("user_id", "=", "${userId}").where("team_id", "=", "${teamId}").delete()
+    query.table("role_user").where("user_id", userId).where("team_id", teamId).delete()
     memo.forget("permission:" + userId + ":" + teamId)
 }
 
 // Removes a team's roles and everyone's place in them, as when the team is deleted, and forgets what they granted.
 fn dropTeam(teamId: long): void throws Exception {
-    query.table("role_user").where("team_id", "=", "${teamId}").delete()
-    roles().where("team_id", "=", "${teamId}").delete()
+    query.table("role_user").where("team_id", teamId).delete()
+    roles().where("team_id", teamId).delete()
     memo.forgetStartingWith("permission:")
 }
 
 fn rolesOf(userId: long, teamId: long = everywhere): Role[] throws Exception {
     let held: Role[] = query.rows(
         Role {},
-        "SELECT r.id, r.team_id, r.name, r.description FROM roles r JOIN role_user ru ON ru.role_id = r.id WHERE ru.user_id = ? AND ru.team_id IN (?, 0) ORDER BY r.id",
-        ["${userId}", "${teamId}"]
+        "SELECT r.id, r.team_id, r.name, r.description FROM roles r JOIN role_user ru ON ru.role_id = r.id WHERE ru.user_id = :user AND ru.team_id IN (:team, 0) ORDER BY r.id",
+        { user: userId, team: teamId }
     )
 
     for (let i: int = 0; i < held.len(); i++) {
@@ -166,8 +166,8 @@ fn permissionsOf(userId: long, teamId: long = everywhere): string[] {
 private fn granted(userId: long, teamId: long): string[] throws Exception {
     let rows: Granted[] = query.rows(
         Granted {},
-        "SELECT DISTINCT p.name FROM role_user ru JOIN permission_role pr ON pr.role_id = ru.role_id JOIN permissions p ON p.id = pr.permission_id WHERE ru.user_id = ? AND ru.team_id IN (?, 0)",
-        ["${userId}", "${teamId}"]
+        "SELECT DISTINCT p.name FROM role_user ru JOIN permission_role pr ON pr.role_id = ru.role_id JOIN permissions p ON p.id = pr.permission_id WHERE ru.user_id = :user AND ru.team_id IN (:team, 0)",
+        { user: userId, team: teamId }
     )
 
     let names: string[] = []
@@ -219,8 +219,8 @@ fn allows(granted: string[], ability: string): bool {
 private fn grantedTo(roleId: long): string[] throws Exception {
     let granted: Granted[] = query.rows(
         Granted {},
-        "SELECT p.name FROM permission_role pr JOIN permissions p ON p.id = pr.permission_id WHERE pr.role_id = ? ORDER BY p.name",
-        ["${roleId}"]
+        "SELECT p.name FROM permission_role pr JOIN permissions p ON p.id = pr.permission_id WHERE pr.role_id = :role ORDER BY p.name",
+        { role: roleId }
     )
 
     let names: string[] = []
