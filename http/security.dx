@@ -1,5 +1,6 @@
 import "http"
 import "@/config/config"
+import "@/http/request"
 
 type Handler = fn(http.HttpRequest): http.HttpResponse
 
@@ -14,7 +15,7 @@ fn headers(req: http.HttpRequest, next: Handler): http.HttpResponse {
     res.headers = add(res.headers, "Cross-Origin-Opener-Policy", "same-origin")
     res.headers = add(res.headers, "Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 
-    if (req.headers.get("x-forwarded-proto") == "https") {
+    if (request.scheme(req) == "https") {
         res.headers = add(res.headers, "Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     }
 
@@ -43,8 +44,38 @@ fn cors(origins: string[]): fn(http.HttpRequest, Handler): http.HttpResponse {
     }
 }
 
+// Connections go to this origin and, when broadcasting.public_url names one, to the live server there; without it, as in
+// development where the live server is on another port, to any WebSocket.
 fn strictPolicy(): string {
-    return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+    let connect: string = "'self' ws: wss:"
+    let live: string = originOf(config.get("broadcasting.public_url"))
+    if (!live.isEmpty()) {
+        connect = "'self' " + live
+    }
+
+    return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src " +
+        connect +
+        "; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+}
+
+// The scheme, host and port of a URL, "wss://example.com" of "wss://example.com/live"; "" when it has none.
+fn originOf(url: string): string {
+    let marker: int = url.indexOf("://")
+    if (marker <= 0) {
+        return ""
+    }
+
+    let rest: string = url.substring(marker + 3, url.len())
+    let slash: int = rest.indexOf("/")
+    if (slash >= 0) {
+        rest = rest.substring(0, slash)
+    }
+
+    if (rest.isEmpty() || rest.contains(" ") || rest.contains(";") || rest.contains("'")) {
+        return ""
+    }
+
+    return url.substring(0, marker + 3) + rest
 }
 
 private fn allow(origin: string, headers: string): string {

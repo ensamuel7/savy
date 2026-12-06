@@ -1,0 +1,282 @@
+import "str"
+import "@/support/str" as "Str"
+
+// An address as numbers: four octets for IPv4, eight 16-bit groups for IPv6, and empty for text that is neither. An
+// IPv4-mapped IPv6 address (::ffff:10.0.0.1) reads as the IPv4 address it carries, so one machine has one spelling.
+fn parse(text: string): int[] {
+    let none: int[] = []
+    let t: string = text.trim().toLower()
+    if (t.startsWith("[") && t.endsWith("]")) {
+        t = t.substring(1, t.len() - 1)
+    }
+
+    let zone: int = t.indexOf("%")
+    if (zone >= 0) {
+        t = t.substring(0, zone)
+    }
+
+    if (!t.contains(":")) {
+        return v4(t)
+    }
+
+    let groups: int[] = v6(t)
+    if (groups.len() != 8) {
+        return none
+    }
+
+    if (groups[0] == 0 && groups[1] == 0 && groups[2] == 0 && groups[3] == 0 && groups[4] == 0 && groups[5] == 65535) {
+        return [groups[6] / 256, groups[6] % 256, groups[7] / 256, groups[7] % 256]
+    }
+
+    return groups
+}
+
+fn isAddress(text: string): bool {
+    return parse(text).len() > 0
+}
+
+// Whether the address is in the range, written as a CIDR block ("10.0.0.0/8", "fd00::/8") or a single address.
+fn inRange(address: string, range: string): bool {
+    let slash: int = range.indexOf("/")
+    let base: string = range
+    let bits: int = -1
+    if (slash >= 0) {
+        base = range.substring(0, slash)
+        let prefix: string = range.substring(slash + 1, range.len()).trim()
+        if (prefix.isEmpty() || !prefix.isDigit() || prefix.len() > 3) {
+            return false
+        }
+
+        bits = str.toInt(prefix)
+    }
+
+    let a: int[] = parse(address)
+    let b: int[] = parse(base)
+    if (a.len() == 0 || a.len() != b.len()) {
+        return false
+    }
+
+    let width: int = 8
+    if (a.len() == 8) {
+        width = 16
+    }
+
+    if (bits < 0 || bits > a.len() * width) {
+        bits = a.len() * width
+    }
+
+    return samePrefix(a, b, bits, width)
+}
+
+// Whether the address is out on the internet: not loopback, private, link-local, carrier-grade NAT, unique-local,
+// multicast, documentation, reserved or unspecified. Text that is not an address is not public.
+fn isPublic(address: string): bool {
+    let parts: int[] = parse(address)
+    if (parts.len() == 4) {
+        return !inAny(address, privateV4())
+    }
+
+    if (parts.len() != 8) {
+        return false
+    }
+
+    // NAT64 and 6to4 addresses carry an IPv4 address, which is what they reach.
+    if (inRange(address, "64:ff9b::/96")) {
+        return isPublic(joinedV4(parts[6], parts[7]))
+    }
+
+    if (inRange(address, "2002::/16")) {
+        return isPublic(joinedV4(parts[1], parts[2]))
+    }
+
+    return !inAny(address, privateV6())
+}
+
+fn inAny(address: string, ranges: string[]): bool {
+    foreach (ranges as r) {
+        if (inRange(address, r.trim())) {
+            return true
+        }
+    }
+
+    return false
+}
+
+private fn privateV4(): string[] {
+    return [
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4"
+    ]
+}
+
+private fn privateV6(): string[] {
+    return ["::/96", "::ffff:0:0/96", "100::/64", "2001:db8::/32", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8"]
+}
+
+private fn joinedV4(high: int, low: int): string {
+    return "" + (high / 256) + "." + (high % 256) + "." + (low / 256) + "." + (low % 256)
+}
+
+private fn samePrefix(a: int[], b: int[], bits: int, width: int): bool {
+    let left: int = bits
+    for (let i: int = 0; i < a.len() && left > 0; i++) {
+        let take: int = left
+        if (take > width) {
+            take = width
+        }
+
+        let drop: int = 1
+        for (let k: int = 0; k < width - take; k++) {
+            drop = drop * 2
+        }
+
+        if (a[i] / drop != b[i] / drop) {
+            return false
+        }
+
+        left = left - take
+    }
+
+    return true
+}
+
+private fn v4(text: string): int[] {
+    let none: int[] = []
+    let pieces: string[] = text.split(".")
+    if (pieces.len() != 4) {
+        return none
+    }
+
+    let out: int[] = []
+    foreach (pieces as p) {
+        if (p.isEmpty() || p.len() > 3 || !p.isDigit()) {
+            return none
+        }
+
+        let n: int = str.toInt(p)
+        if (n > 255) {
+            return none
+        }
+
+        out.push(n)
+    }
+
+    return out
+}
+
+private fn v6(text: string): int[] {
+    let none: int[] = []
+    let t: string = text
+    let tail: int[] = []
+    let lastColon: int = Str.lastIndexOf(t, ":")
+    if (t.substring(lastColon + 1, t.len()).contains(".")) {
+        let embedded: int[] = v4(t.substring(lastColon + 1, t.len()))
+        if (embedded.len() != 4) {
+            return none
+        }
+
+        tail = [embedded[0] * 256 + embedded[1], embedded[2] * 256 + embedded[3]]
+        t = t.substring(0, lastColon + 1) + "0"
+    }
+
+    let halves: string[] = t.split("::")
+    if (halves.len() > 2) {
+        return none
+    }
+
+    let head: int[] = groupsOf(halves[0])
+    let rest: int[] = []
+    if (halves.len() == 2) {
+        rest = groupsOf(halves[1])
+    }
+
+    if ((head.len() == 1 && head[0] < 0) || (rest.len() == 1 && rest[0] < 0)) {
+        return none
+    }
+
+    let out: int[] = []
+    foreach (head as g) {
+        out.push(g)
+    }
+
+    if (halves.len() == 2) {
+        let missing: int = 8 - head.len() - rest.len()
+        if (tail.len() > 0) {
+            missing = missing - 1
+        }
+
+        if (missing < 1) {
+            return none
+        }
+
+        for (let i: int = 0; i < missing; i++) {
+            out.push(0)
+        }
+    }
+
+    foreach (rest as g) {
+        out.push(g)
+    }
+
+    if (tail.len() > 0) {
+        out.remove(out.len() - 1)
+        out.push(tail[0])
+        out.push(tail[1])
+    }
+
+    if (out.len() != 8) {
+        return none
+    }
+
+    return out
+}
+
+// The groups of one side of "::", or [-1] when a group is not 1 to 4 hex digits.
+private fn groupsOf(text: string): int[] {
+    let out: int[] = []
+    if (text.isEmpty()) {
+        return out
+    }
+
+    foreach (text.split(":") as g) {
+        let n: int = hex(g)
+        if (n < 0) {
+            return [-1]
+        }
+
+        out.push(n)
+    }
+
+    return out
+}
+
+private fn hex(text: string): int {
+    if (text.isEmpty() || text.len() > 4) {
+        return -1
+    }
+
+    let n: int = 0
+    for (let i: int = 0; i < text.len(); i++) {
+        let c: char = text.charAt(i)
+        let digit: int = "0123456789abcdef".indexOf("" + c)
+        if (digit < 0) {
+            return -1
+        }
+
+        n = n * 16 + digit
+    }
+
+    return n
+}

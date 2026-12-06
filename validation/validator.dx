@@ -103,7 +103,7 @@ fn validate<T>(req: http.HttpRequest, sample: T): T throws Exception {
 
 // Refuses the request over one field, with the same 422 a broken rule gives: for what rules cannot know, such as a name
 // another record already has.
-fn reject(key: string, message: string): void throws Exception {
+fn reject(key: string, message: string): never throws Exception {
     let errs: Errors = none()
     errs.add(key, message)
     throw response.Invalid(errs.toJson())
@@ -362,14 +362,46 @@ private fn isNumber(text: string): bool {
     return t.isNumeric() && t.split(".").len() <= 2 && t != "."
 }
 
+// An address a mail server would take as written: one @, a local part of printable characters without quotes, angle
+// brackets, spaces or separators, and a domain of dotted labels of letters, digits and hyphens. Stricter than the RFC,
+// so an address can go into a header, a link or a page without escaping surprises.
 private fn isEmail(text: string): bool {
     let parts: string[] = text.split("@")
-    if (parts.len() != 2 || parts[0].isEmpty() || text.contains(" ")) {
+    if (parts.len() != 2 || parts[0].isEmpty() || parts[0].len() > 64 || parts[1].len() > 253) {
         return false
     }
 
-    let dot: int = parts[1].indexOf(".")
-    return dot > 0 && !parts[1].endsWith(".")
+    let local: string = parts[0]
+    let allowed: string = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.!#$%&'*+-/=?^_`{|}~"
+    for (let i: int = 0; i < local.len(); i++) {
+        if (allowed.indexOf("" + local.charAt(i)) < 0) {
+            return false
+        }
+    }
+
+    if (local.startsWith(".") || local.endsWith(".") || local.contains("..")) {
+        return false
+    }
+
+    let labels: string[] = parts[1].split(".")
+    if (labels.len() < 2) {
+        return false
+    }
+
+    foreach (labels as label) {
+        if (label.isEmpty() || label.len() > 63 || label.startsWith("-") || label.endsWith("-")) {
+            return false
+        }
+
+        for (let i: int = 0; i < label.len(); i++) {
+            let c: char = label.charAt(i)
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) {
+                return false
+            }
+        }
+    }
+
+    return labels[labels.len() - 1].len() >= 2
 }
 
 private fn none(): Errors {

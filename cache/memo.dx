@@ -4,10 +4,16 @@ import "time"
 let lock: mutex = mutex
 let values: map[string, string] = {}
 let expires: map[string, long] = {}
+let used: map[string, long] = {}
+let ticks: long = 0
+let sweptAt: long = 0
+let capacity: int = 10000
 
 // A value kept in this process for some seconds, worked out by compute when it is missing or has lapsed. For what every
 // request reads and rarely changes, such as a token's user or their permissions: no store to reach, so no round trip.
 // Each process keeps its own, so a change made elsewhere shows within the seconds given; forget clears it here at once.
+// An empty value is not kept: a miss, such as a token id that does not exist, is asked again, so made-up keys cannot
+// fill the memory. At most capacity values are kept; past that the least recently read go first.
 fn remember(key: string, seconds: int, compute: fn(): string): string {
     let now: long = time.unixNow()
     lock.lock()
@@ -15,6 +21,8 @@ fn remember(key: string, seconds: int, compute: fn(): string): string {
     let value: string = ""
     if (found) {
         value = values.get(key)
+        ticks = ticks + 1
+        used.set(key, ticks)
     }
 
     lock.unlock()
@@ -23,17 +31,26 @@ fn remember(key: string, seconds: int, compute: fn(): string): string {
     }
 
     value = compute()
+    if (value.isEmpty()) {
+        return value
+    }
+
     lock.lock()
+    ticks = ticks + 1
     values.set(key, value)
     expires.set(key, now + num.toLong(seconds))
+    used.set(key, ticks)
+    if (now - sweptAt >= 60 || values.len() > capacity) {
+        sweep(now)
+    }
+
     lock.unlock()
     return value
 }
 
 fn forget(key: string): void {
     lock.lock()
-    values.remove(key)
-    expires.remove(key)
+    drop(key)
     lock.unlock()
 }
 
@@ -48,9 +65,82 @@ fn forgetStartingWith(prefix: string): void {
     }
 
     foreach (gone as k) {
-        values.remove(k)
-        expires.remove(k)
+        drop(k)
     }
 
     lock.unlock()
+}
+
+// How many values are kept, for tests and diagnostics.
+fn size(): int {
+    lock.lock()
+    let n: int = values.len()
+    lock.unlock()
+    return n
+}
+
+// Sets how many values are kept at most, trimming at once if more are kept now.
+fn limit(most: int): void {
+    lock.lock()
+    capacity = most
+    sweep(time.unixNow())
+    lock.unlock()
+}
+
+// Drops what has lapsed and, while over capacity, the least recently read tenth. Called with the lock held.
+private fn sweep(now: long): void {
+    sweptAt = now
+    let lapsed: string[] = []
+    foreach (values.keys() as k) {
+        if (expires.get(k) <= now) {
+            lapsed.push(k)
+        }
+    }
+
+    foreach (lapsed as k) {
+        drop(k)
+    }
+
+    if (values.len() <= capacity) {
+        return
+    }
+
+    let keep: int = capacity - capacity / 10
+    let excess: int = values.len() - keep
+    let cutoff: long = oldestUse(excess)
+    let stale: string[] = []
+    foreach (values.keys() as k) {
+        if (used.get(k) <= cutoff && stale.len() < excess) {
+            stale.push(k)
+        }
+    }
+
+    foreach (stale as k) {
+        drop(k)
+    }
+}
+
+// The use count at or below which the given number of keys were last read.
+private fn oldestUse(count: int): long {
+    let marks: long[] = []
+    foreach (values.keys() as k) {
+        marks.push(used.get(k))
+    }
+
+    marks.sort("asc")
+    if (count <= 0 || marks.len() == 0) {
+        return 0
+    }
+
+    if (count > marks.len()) {
+        return marks[marks.len() - 1]
+    }
+
+    return marks[count - 1]
+}
+
+private fn drop(key: string): void {
+    values.remove(key)
+    expires.remove(key)
+    used.remove(key)
 }

@@ -2,16 +2,22 @@ import "http"
 import "json"
 import "num"
 import "str"
+import "@/config/config"
 import "@/http/response"
+import "@/support/ip" as "IP"
 import "@/support/str" as "Str"
 
 fn all(req: http.HttpRequest): json.Value {
+    let body: json.Value = parsedBody(req)
+    if (req.query.isEmpty() && body.isObject()) {
+        return body
+    }
+
     let out = StringBuilder()
     out.append("{")
     let first: bool = true
     let seen: string[] = []
 
-    let body: json.Value = parsedBody(req)
     if (body.isObject()) {
         foreach (body.keys() as k) {
             if (!first) {
@@ -154,6 +160,44 @@ fn file(req: http.HttpRequest): UploadedFile? {
     return UploadedFile { name: base, contentType: type, contents: req.body }
 }
 
+// The address of whoever sent the request. That is the connection's own peer, unless the peer is one of the proxies
+// app.trusted_proxies names (addresses or CIDR blocks, comma separated): then the X-Forwarded-For hop nearest the
+// server that is not itself a trusted proxy, as anything further left the client could have written.
+fn ip(req: http.HttpRequest): string {
+    let peer: string = req.remoteAddr
+    if (!fromTrustedProxy(req) || !req.headers.has("x-forwarded-for")) {
+        return peer
+    }
+
+    let hops: string[] = req.headers.get("x-forwarded-for").split(",")
+    let trusted: string[] = trustedProxies()
+    for (let i: int = hops.len() - 1; i >= 0; i--) {
+        let hop: string = hops[i].trim()
+        if (!IP.isAddress(hop)) {
+            return peer
+        }
+
+        if (!IP.inAny(hop, trusted)) {
+            return hop
+        }
+    }
+
+    return hops[0].trim()
+}
+
+// "https" when a trusted proxy says the client connected over TLS, otherwise "http": the server itself speaks plain HTTP.
+fn scheme(req: http.HttpRequest): string {
+    if (fromTrustedProxy(req) && req.headers.get("x-forwarded-proto").trim().toLower() == "https") {
+        return "https"
+    }
+
+    return "http"
+}
+
+fn fromTrustedProxy(req: http.HttpRequest): bool {
+    return !req.remoteAddr.isEmpty() && IP.inAny(req.remoteAddr, trustedProxies())
+}
+
 fn bearerToken(req: http.HttpRequest): string {
     let header: string = req.headers.get("authorization")
     if (!header.startsWith("Bearer ")) {
@@ -189,6 +233,17 @@ fn parsedBody(req: http.HttpRequest): json.Value {
     }
 
     return json.decode(req.body)
+}
+
+private fn trustedProxies(): string[] {
+    let out: string[] = []
+    foreach (config.get("app.trusted_proxies").split(",") as p) {
+        if (!p.trim().isEmpty()) {
+            out.push(p.trim())
+        }
+    }
+
+    return out
 }
 
 private fn lastIndex(s: string, c: char): int {

@@ -62,19 +62,32 @@ fn createToken(userId: long, name: string, abilities: string[] = ["*"], expiresI
         throw Exception("Could not create the token")
     }
 
-    let t: Token = Token { id: id, userId: userId, name: name, abilities: abilities, lastUsedAt: 0, expiresAt: expires, createdAt: now }
+    let t: Token = Token {
+        id: id,
+        userId: userId,
+        name: name,
+        abilities: abilities,
+        lastUsedAt: 0,
+        expiresAt: expires,
+        createdAt: now
+    }
     return NewToken { token: t, plainText: "" + id + "|" + secret }
 }
 
 fn find(plainText: string): Token? throws Exception {
     let bar: int = plainText.indexOf("|")
-    if (bar <= 0) {
+    if (bar <= 0 || bar > 18) {
         return null
     }
 
-    let id: long = str.toLong(plainText.substring(0, bar))
+    let idText: string = plainText.substring(0, bar)
     let secret: string = plainText.substring(bar + 1, plainText.len())
-    if (id <= 0 || secret.isEmpty()) {
+    if (!idText.isDigit() || !wellFormed(secret)) {
+        return null
+    }
+
+    let id: long = str.toLong(idText)
+    if (id <= 0) {
         return null
     }
 
@@ -101,7 +114,12 @@ fn find(plainText: string): Token? throws Exception {
     }
 
     if (now - lastUsed >= 60) {
-        connection.run(dexqu.update("personal_access_tokens").set("last_used_at", dexqu.bigint(now)).where(dexqu.col("id").eq(dexqu.bigint(id))).build(connection.grammar()))
+        connection.run(
+            dexqu.update("personal_access_tokens")
+                .set("last_used_at", dexqu.bigint(now))
+                .where(dexqu.col("id").eq(dexqu.bigint(id)))
+                .build(connection.grammar())
+        )
         memo.forget("warden:token:" + id)
         lastUsed = now
     }
@@ -112,7 +130,15 @@ fn find(plainText: string): Token? throws Exception {
         list.push(parsed[i].asString())
     }
 
-    return Token { id: id, userId: userId, name: name, abilities: list, lastUsedAt: lastUsed, expiresAt: expires, createdAt: created }
+    return Token {
+        id: id,
+        userId: userId,
+        name: name,
+        abilities: list,
+        lastUsedAt: lastUsed,
+        expiresAt: expires,
+        createdAt: created
+    }
 }
 
 fn getToken(req: http.HttpRequest): Token? throws Exception {
@@ -146,7 +172,17 @@ fn getTokens(userId: long): Token[] throws Exception {
             list.push(parsed[i].asString())
         }
 
-        out.push(Token { id: id, userId: userId, name: name, abilities: list, lastUsedAt: lastUsed, expiresAt: expires, createdAt: created })
+        out.push(
+            Token {
+                id: id,
+                userId: userId,
+                name: name,
+                abilities: list,
+                lastUsedAt: lastUsed,
+                expiresAt: expires,
+                createdAt: created
+            }
+        )
     }
 
     connection.finalize(st)
@@ -154,12 +190,34 @@ fn getTokens(userId: long): Token[] throws Exception {
 }
 
 fn revoke(tokenId: long): void throws Exception {
-    connection.run(dexqu.deleteFrom("personal_access_tokens").where(dexqu.col("id").eq(dexqu.bigint(tokenId))).build(connection.grammar()))
+    connection.run(
+        dexqu.deleteFrom("personal_access_tokens")
+            .where(dexqu.col("id").eq(dexqu.bigint(tokenId)))
+            .build(connection.grammar())
+    )
     memo.forget("warden:token:" + tokenId)
 }
 
+// Revokes every token of the user but one, such as the one changing their password, and answers the ids revoked.
+fn revokeAllExcept(userId: long, keep: long): long[] throws Exception {
+    let gone: long[] = []
+    foreach (getTokens(userId) as t) {
+        if (t.id != keep) {
+            revoke(t.id)
+            gone.push(t.id)
+        }
+    }
+
+    return gone
+}
+
 fn revokeAll(userId: long): int throws Exception {
-    let gone: int = connection.run(dexqu.deleteFrom("personal_access_tokens").where(dexqu.col("tokenable_id").eq(dexqu.bigint(userId))).build(connection.grammar()))
+    let gone: int =
+        connection.run(
+            dexqu.deleteFrom("personal_access_tokens")
+                .where(dexqu.col("tokenable_id").eq(dexqu.bigint(userId)))
+                .build(connection.grammar())
+        )
     memo.forgetStartingWith("warden:token:")
     return gone
 }
@@ -168,7 +226,9 @@ fn pruneExpired(): int throws Exception {
     let now: long = time.unixNow()
     return connection.run(
         dexqu.deleteFrom("personal_access_tokens")
-            .where(dexqu.and([dexqu.col("expires_at").gt(dexqu.bigint(0)), dexqu.col("expires_at").lte(dexqu.bigint(now))]))
+            .where(
+                dexqu.and([dexqu.col("expires_at").gt(dexqu.bigint(0)), dexqu.col("expires_at").lte(dexqu.bigint(now))])
+            )
             .build(connection.grammar())
     )
 }
@@ -213,6 +273,22 @@ fn abilitiesText(t: Token): string {
     return "[" + Str.join(quoted, ",") + "]"
 }
 
+// A secret as createToken makes it: forty lower-case hex digits. Anything else is refused before any lookup.
+private fn wellFormed(secret: string): bool {
+    if (secret.len() != 40) {
+        return false
+    }
+
+    for (let i: int = 0; i < secret.len(); i++) {
+        let c: char = secret.charAt(i)
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            return false
+        }
+    }
+
+    return true
+}
+
 // A token's row as JSON, or "" when there is none.
 private fn stored(id: long): string throws Exception {
     let st: int = connection.prepare(
@@ -234,5 +310,13 @@ private fn stored(id: long): string throws Exception {
     let expires: long = db.col(st, 5)
     let created: long = db.col(st, 6)
     connection.finalize(st)
-    return json.encode({ userId: userId, name: name, token: hashed, abilities: abilities, lastUsed: lastUsed, expires: expires, created: created })
+    return json.encode({
+        userId: userId,
+        name: name,
+        token: hashed,
+        abilities: abilities,
+        lastUsed: lastUsed,
+        expires: expires,
+        created: created
+    })
 }

@@ -114,7 +114,7 @@ struct HttpException(message: string, status: int) {}
 struct Invalid(message: string) {}
 
 // Stops the request wherever it is, and the router answers with the status and { message }.
-fn abort(status: int, message: string = ""): void throws HttpException {
+fn abort(status: int, message: string = ""): never throws HttpException {
     let text: string = message
     if (text.isEmpty()) {
         text = reason(status)

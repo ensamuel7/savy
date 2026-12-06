@@ -1,9 +1,10 @@
-import "crypto"
 import "http"
 import "num"
 import "str"
 import "time"
+import "@/auth/warden"
 import "@/cache/cache"
+import "@/http/request"
 
 type Handler = fn(http.HttpRequest): http.HttpResponse
 type Middleware = fn(http.HttpRequest, Handler): http.HttpResponse
@@ -47,9 +48,10 @@ fn clear(key: string): void throws Exception {
     cache.forget("limiter:" + key)
 }
 
+// Each limit counts on its own, so a route behind a tighter one as well as the app's does not spend one budget twice.
 fn throttle(maxAttempts: int, decaySeconds: int = 60): Middleware {
     return fn(req: http.HttpRequest, next: Handler): http.HttpResponse {
-        let key: string = "throttle:" + caller(req)
+        let key: string = "throttle:" + maxAttempts + "/" + decaySeconds + ":" + caller(req)
         let limit: long = num.toLong(maxAttempts)
         let allowed: bool = true
         let left: long = limit
@@ -79,20 +81,21 @@ fn throttle(maxAttempts: int, decaySeconds: int = 60): Middleware {
     }
 }
 
+// Whose budget a request spends: a signed-in user's own, by the user their token verifies as, so a header made up for
+// each request cannot buy a fresh one; anyone else's by the address they connect from (request.ip).
 fn caller(req: http.HttpRequest): string {
-    if (req.headers.has("authorization")) {
-        return crypto.sha256Hex(req.headers.get("authorization"))
+    let t: warden.Token? = null
+    try {
+        t = warden.getToken(req)
+    } catch (e: Exception) {
+        t = null
     }
 
-    if (req.headers.has("x-forwarded-for")) {
-        return req.headers.get("x-forwarded-for").split(",")[0].trim()
+    if (t != null) {
+        return "user:" + t.userId
     }
 
-    if (req.headers.has("x-real-ip")) {
-        return req.headers.get("x-real-ip")
-    }
-
-    return "anonymous"
+    return "ip:" + request.ip(req)
 }
 
 private fn limitHeaders(headers: string, maxAttempts: int, left: long): string {

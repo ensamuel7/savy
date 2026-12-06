@@ -63,7 +63,40 @@ fn afterResponse(task: fn(): void): void {
     }
 }
 
+// Works the queue named, or each of a comma-separated list with workers of its own, so a slow queue such as outbound
+// webhooks cannot hold up the rest.
 fn work(onQueue: string, stopWhenEmpty: bool): void throws Exception {
+    let names: string[] = []
+    foreach (onQueue.split(",") as n) {
+        if (!n.trim().isEmpty()) {
+            names.push(n.trim())
+        }
+    }
+
+    if (names.len() > 1) {
+        if (stopWhenEmpty) {
+            foreach (names as n) {
+                work(n, true)
+            }
+
+            return
+        }
+
+        for (let i: int = 0; i < names.len() - 1; i++) {
+            let name: string = names[i]
+            spawn {
+                try {
+                    work(name, false)
+                } catch (e: Exception) {
+                    fmt.println("  Worker for [" + name + "] stopped: " + e.message)
+                }
+            }
+        }
+
+        work(names[names.len() - 1], false)
+        return
+    }
+
     let workers: int = config.integer("queue.workers", 1)
     fmt.println("  Processing jobs from the [" + onQueue + "] queue on the " + driver() + " driver.")
     if (stopWhenEmpty || workers <= 1) {

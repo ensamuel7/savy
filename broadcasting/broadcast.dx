@@ -52,9 +52,38 @@ fn event(channel: string, name: string, payload: json.Value): void throws Except
         case "log": {
             fmt.println("  [broadcast] " + channel + " " + name + " " + json.encode(payload))
         }
-        default: {
-        }
+        default: {}
     }
+}
+
+// Takes a user off channels they may no longer hear, such as a team's and its boards' when they leave it: their open
+// connections are kicked from each, and asking to subscribe again is refused by the channel's own check. Only the
+// livething connection serving in this process can; answers how many subscriptions it ended.
+fn kick(user: long, from: string[], reason: string = "removed"): int {
+    if (driver != "livething" || !serving) {
+        return 0
+    }
+
+    return livethingDriver.kick(user, from, reason)
+}
+
+// Closes the live connections signed in with these tokens, as they are revoked; the client must sign in again.
+fn disconnectTokens(tokenIds: long[]): int {
+    if (driver != "livething" || !serving) {
+        return 0
+    }
+
+    return livethingDriver.disconnect(tokenIds)
+}
+
+// Closes every live connection the user has, as when they are signed out everywhere.
+fn disconnectUser(user: long): int {
+    if (driver != "livething" || !serving) {
+        return 0
+    }
+
+    let none: long[] = []
+    return livethingDriver.disconnect(none, user: user)
 }
 
 fn serve(): void {
@@ -110,7 +139,7 @@ fn eventsEndpoint(req: http.HttpRequest): http.HttpResponse {
         given = req.headers.get("x-savy-signature")
     }
 
-    if (secret.isEmpty() || given != crypto.hmacSha256Hex(secret, req.body)) {
+    if (secret.isEmpty() || !crypto.secureEquals(given, crypto.hmacSha256Hex(secret, req.body))) {
         return response.forbidden()
     }
 
@@ -128,9 +157,17 @@ fn eventsEndpoint(req: http.HttpRequest): http.HttpResponse {
 }
 
 fn relay(channel: string, name: string, payload: json.Value): void throws Exception {
-    let body: string = "{\"channel\":" + Str.quoted(channel) + ",\"event\":" + Str.quoted(name) + ",\"data\":" + json.encode(payload) + "}"
+    let body: string =
+        "{\"channel\":" +
+        Str.quoted(channel) +
+        ",\"event\":" +
+        Str.quoted(name) +
+        ",\"data\":" +
+        json.encode(payload) +
+        "}"
     let secret: string = config.get("broadcasting.secret")
-    let url: string = config.get("broadcasting.relay", "http://127.0.0.1:" + config.get("app.port", "8000")) + "/broadcasting/events"
+    let url: string =
+        config.get("broadcasting.relay", "http://127.0.0.1:" + config.get("app.port", "8000")) + "/broadcasting/events"
     let headers: string = "Content-Type: application/json\nX-Savy-Signature: " + crypto.hmacSha256Hex(secret, body)
     let res: http.HttpResponse = http.post(url, body, headers)
     if (res.statusCode != 200) {

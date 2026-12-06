@@ -93,6 +93,21 @@ fn before(s: string, search: string): string {
     return s.substring(0, at)
 }
 
+// Where the last occurrence of search starts, -1 when there is none.
+fn lastIndexOf(s: string, search: string): int {
+    if (search.isEmpty()) {
+        return -1
+    }
+
+    for (let i: int = s.len() - search.len(); i >= 0; i--) {
+        if (s.substring(i, i + search.len()) == search) {
+            return i
+        }
+    }
+
+    return -1
+}
+
 fn between(s: string, from: string, to: string): string {
     return before(after(s, from), to)
 }

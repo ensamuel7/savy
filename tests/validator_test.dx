@@ -64,6 +64,33 @@ fn run(): void throws Exception {
     assert(errs.first("password") == "The password field confirmation does not match.")
     assert(errs.first("plan") == "The selected plan is invalid.")
 
+    let addresses: string[] = ["ada@example.com", "a.b+tag@mail.example.co.uk", "o'neil@example.ie"]
+    foreach (addresses as a) {
+        let ok: json.Value = { name: "Ada", email: a, password: "x", password_confirmation: "x" }
+        assert(!validator.check(ok, Signup {}).has("email"))
+    }
+
+    let refused: string[] = [
+        "\"ada\"@example.com",
+        "ada <ada@example.com>",
+        "ada@exa mple.com",
+        "a@b@example.com",
+        "ada@localhost",
+        "ada@example.c",
+        "ada@-example.com",
+        ".ada@example.com",
+        "ada..b@example.com",
+        "ada@example..com",
+        "ada@exam_ple.com",
+        "ada;drop@example.com",
+        "ada,bob@example.com",
+        "ada\\@example.com"
+    ]
+    foreach (refused as r) {
+        let no: json.Value = { name: "Ada", email: r, password: "x", password_confirmation: "x" }
+        assert(validator.check(no, Signup {}).has("email"))
+    }
+
     let empty: json.Value = {}
     let missing: validator.Errors = validator.check(empty, Signup {})
     assert(missing.first("name") == "The name field is required.")

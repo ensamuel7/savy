@@ -1,7 +1,9 @@
 import "http"
 import "json"
+import "net"
 import "num"
 import "time"
+import "@/support/ip"
 import "@/support/str" as "Str"
 
 struct Response {
@@ -51,11 +53,19 @@ struct PendingRequest {
     tries: int
     sleepMs: int
     form: bool
+    onlyPublic: bool
 
     fn withHeader(name: string, value: string): PendingRequest {
         let all: string[] = headers[:]
         all.push(name + ": " + value)
-        return PendingRequest { headers: all, timeoutMs: timeoutMs, tries: tries, sleepMs: sleepMs, form: form }
+        return PendingRequest {
+            headers: all,
+            timeoutMs: timeoutMs,
+            tries: tries,
+            sleepMs: sleepMs,
+            form: form,
+            onlyPublic: onlyPublic
+        }
     }
 
     fn withToken(token: string): PendingRequest {
@@ -72,16 +82,45 @@ struct PendingRequest {
             timeoutMs: seconds * 1000,
             tries: tries,
             sleepMs: sleepMs,
-            form: form
+            form: form,
+            onlyPublic: onlyPublic
         }
     }
 
     fn retry(times: int, sleepMs: int = 0): PendingRequest {
-        return PendingRequest { headers: headers, timeoutMs: timeoutMs, tries: times, sleepMs: sleepMs, form: form }
+        return PendingRequest {
+            headers: headers,
+            timeoutMs: timeoutMs,
+            tries: times,
+            sleepMs: sleepMs,
+            form: form,
+            onlyPublic: onlyPublic
+        }
     }
 
     fn asForm(): PendingRequest {
-        return PendingRequest { headers: headers, timeoutMs: timeoutMs, tries: tries, sleepMs: sleepMs, form: true }
+        return PendingRequest {
+            headers: headers,
+            timeoutMs: timeoutMs,
+            tries: tries,
+            sleepMs: sleepMs,
+            form: true,
+            onlyPublic: onlyPublic
+        }
+    }
+
+    // Sends only to a host on the internet, for a URL someone else gave, such as a webhook's: the host is resolved once,
+    // every address checked with isPublic, and the request pinned to the address checked, so a name that resolves
+    // elsewhere a moment later cannot point it at this network. A refused request answers status 0 without being sent.
+    fn publicOnly(): PendingRequest {
+        return PendingRequest {
+            headers: headers,
+            timeoutMs: timeoutMs,
+            tries: tries,
+            sleepMs: sleepMs,
+            form: form,
+            onlyPublic: true
+        }
     }
 
     fn get(url: string): Response {
@@ -115,6 +154,15 @@ struct PendingRequest {
         }
 
         let options: http.HttpOptions = http.HttpOptions { timeoutMs: timeoutMs }
+        if (onlyPublic) {
+            let address: string = publicAddress(url)
+            if (address.isEmpty()) {
+                return Response { status: 0, body: "Refused: " + hostOf(url) + " is not a public address", headers: "" }
+            }
+
+            options.connectTo = address
+        }
+
         let attempts: int = tries
         if (attempts < 1) {
             attempts = 1
@@ -148,7 +196,99 @@ struct PendingRequest {
 
 fn request(): PendingRequest {
     let none: string[] = []
-    return PendingRequest { headers: none, timeoutMs: 0, tries: 1, sleepMs: 0, form: false }
+    return PendingRequest { headers: none, timeoutMs: 0, tries: 1, sleepMs: 0, form: false, onlyPublic: false }
+}
+
+// Whether a URL's host is on the internet: every address it resolves to is public (support/ip), and the name is not one
+// that only means something inside a network, such as localhost, a Kubernetes service or a name with no dot.
+fn isPublic(url: string): bool {
+    return !publicAddress(url).isEmpty()
+}
+
+// The host of an http or https URL, lower-cased and without brackets or port; "" when the URL is not one.
+fn hostOf(url: string): string {
+    let lower: string = url.trim().toLower()
+    let rest: string = ""
+    if (lower.startsWith("http://")) {
+        rest = lower.substring(7, lower.len())
+    } else if (lower.startsWith("https://")) {
+        rest = lower.substring(8, lower.len())
+    } else {
+        return ""
+    }
+
+    let authority: string = rest
+    foreach (["/", "?", "#"] as stop) {
+        let at: int = authority.indexOf(stop)
+        if (at >= 0) {
+            authority = authority.substring(0, at)
+        }
+    }
+
+    let userinfo: int = Str.lastIndexOf(authority, "@")
+    if (userinfo >= 0) {
+        authority = authority.substring(userinfo + 1, authority.len())
+    }
+
+    if (authority.startsWith("[")) {
+        let close: int = authority.indexOf("]")
+        if (close < 0) {
+            return ""
+        }
+
+        return authority.substring(1, close)
+    }
+
+    let colon: int = authority.indexOf(":")
+    if (colon >= 0) {
+        authority = authority.substring(0, colon)
+    }
+
+    return authority
+}
+
+// The address a request to the URL may go to, every address its host resolves to having been checked; "" to refuse.
+private fn publicAddress(url: string): string {
+    let host: string = hostOf(url)
+    if (host.isEmpty() || internalName(host)) {
+        return ""
+    }
+
+    let addresses: string[] = net.resolve(host)
+    if (addresses.len() == 0) {
+        return ""
+    }
+
+    foreach (addresses as a) {
+        if (!ip.isPublic(a)) {
+            return ""
+        }
+    }
+
+    return addresses[0]
+}
+
+private fn internalName(host: string): bool {
+    if (ip.isAddress(host)) {
+        return false
+    }
+
+    let name: string = host
+    if (name.endsWith(".")) {
+        name = name.substring(0, name.len() - 1)
+    }
+
+    if (!name.contains(".") || name == "localhost") {
+        return true
+    }
+
+    foreach ([".localhost", ".local", ".internal", ".svc", ".cluster.local", ".home.arpa"] as suffix) {
+        if (name.endsWith(suffix)) {
+            return true
+        }
+    }
+
+    return false
 }
 
 fn get(url: string): Response {

@@ -1,7 +1,14 @@
 import "http"
 import "json"
 import "github.com/ensamuel7/dex-modules/livething"
+import "@/auth/warden"
 import "@/broadcasting/channels"
+
+// Who each subscribed connection is signed in as, and with which token, so a user removed from a team or a token
+// revoked can be taken off the channels it no longer may hear.
+let lock: mutex = mutex
+let owners: map[string, string] = {}
+let tokens: map[string, string] = {}
 
 struct Broadcasts {
     #[allow(unused-param)]
@@ -23,11 +30,16 @@ struct Broadcasts {
             return "forbidden"
         }
 
+        note(c)
         return ""
     }
 
-    #[allow(unused-param)]
-    fn closed(c: livething.Conn): void {}
+    fn closed(c: livething.Conn): void {
+        lock.lock()
+        owners.remove(c.id)
+        tokens.remove(c.id)
+        lock.unlock()
+    }
 }
 
 fn serve(port: int): void {
@@ -36,6 +48,84 @@ fn serve(port: int): void {
 
 fn publish(channel: string, event: string, payload: json.Value): int {
     return livething.broadcast(channel, event, payload)
+}
+
+// Takes the user's connections off each of the channels, telling them why; answers how many it took off.
+fn kick(user: long, from: string[], reason: string): int {
+    let n: int = 0
+    foreach (from as channel) {
+        foreach (livething.membersOf(channel) as connId) {
+            if (ownerOf(connId) == "${user}" && livething.kick(connId, channel, reason)) {
+                n++
+            }
+        }
+    }
+
+    return n
+}
+
+// Closes every connection signed in with one of the tokens, or, with user given, every connection of that user.
+fn disconnect(tokenIds: long[], user: long = 0): int {
+    let wanted: string[] = []
+    foreach (tokenIds as id) {
+        wanted.push("${id}")
+    }
+
+    let closing: string[] = []
+    lock.lock()
+    foreach (owners.keys() as connId) {
+        if (
+            (user > 0 && owners.get(connId) == "${user}") || (tokens.has(connId) && wanted.contains(tokens.get(connId)))
+        ) {
+            closing.push(connId)
+        }
+    }
+
+    lock.unlock()
+    let n: int = 0
+    foreach (closing as connId) {
+        if (livething.disconnect(connId)) {
+            n++
+        }
+    }
+
+    return n
+}
+
+private fn note(c: livething.Conn): void {
+    lock.lock()
+    let known: bool = owners.has(c.id)
+    lock.unlock()
+    if (known || c.token.isEmpty()) {
+        return
+    }
+
+    let t: warden.Token? = null
+    try {
+        t = warden.find(c.token)
+    } catch (e: Exception) {
+        t = null
+    }
+
+    if (t == null) {
+        return
+    }
+
+    lock.lock()
+    owners.set(c.id, "${t.userId}")
+    tokens.set(c.id, "${t.id}")
+    lock.unlock()
+}
+
+private fn ownerOf(connId: string): string {
+    lock.lock()
+    let user: string = ""
+    if (owners.has(connId)) {
+        user = owners.get(connId)
+    }
+
+    lock.unlock()
+    return user
 }
 
 fn requestOf(c: livething.Conn): http.HttpRequest {

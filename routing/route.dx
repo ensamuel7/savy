@@ -16,7 +16,14 @@ struct Group {
     middleware: Middleware[]
 }
 
+struct BodyLimit {
+    method: string
+    path: string
+    bytes: int
+}
+
 let routes: Route[] = []
+let bodyLimits: BodyLimit[] = []
 let groups: Group[] = []
 let fallbacks: Handler[] = []
 let everywhere: Middleware[] = []
@@ -88,6 +95,12 @@ fn wrap(mw: Middleware, next: Handler): Handler {
     }
 }
 
+// Lets one route take bodies up to maxBytes, such as an upload, while every other keeps app.max_body. The server
+// refuses a larger body with 413 from its headers alone, before reading any of it.
+fn bodyLimit(method: string, path: string, maxBytes: int): void {
+    bodyLimits.push(BodyLimit { method: method, path: joined(path), bytes: maxBytes })
+}
+
 // Answers what no route matched, such as a single-page app's own paths.
 fn fallback(handler: Handler): void {
     fallbacks.push(handler)
@@ -100,6 +113,10 @@ fn serve(port: int): void {
 
     if (fallbacks.len() > 0) {
         http.notFound(rescued(through(everywhere, fallbacks[fallbacks.len() - 1])))
+    }
+
+    foreach (bodyLimits as b) {
+        http.bodyLimit(b.method, b.path, b.bytes)
     }
 
     http.listen(port)
@@ -178,9 +195,19 @@ struct Guarded<C> {
         return register("DELETE", path, handler)
     }
 
-    private fn register(method: string, path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): GuardedRoute<C> {
+    private fn register(
+        method: string,
+        path: string,
+        handler: fn(http.HttpRequest, C): http.HttpResponse
+    ): GuardedRoute<C> {
         add(method, base + path, through(stack, guarded(check, handler)))
-        return GuardedRoute<C> { at: routes.len() - 1, method: method, path: base + path, from: Guarded<C> { check: check, base: base, stack: stack, gate: gate }, handler: handler }
+        return GuardedRoute<C> {
+            at: routes.len() - 1,
+            method: method,
+            path: base + path,
+            from: Guarded<C> { check: check, base: base, stack: stack, gate: gate },
+            handler: handler
+        }
     }
 }
 
@@ -189,7 +216,7 @@ struct GuardedRoute<C> {
     at: int
     method: string
     path: string
-    from: Guarded<C>
+    from: Guarded < C >
     handler: fn(http.HttpRequest, C): http.HttpResponse
 
     // The guard's gate must allow the ability, or the request is refused before the handler runs.
