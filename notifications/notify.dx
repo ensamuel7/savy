@@ -51,7 +51,12 @@ fn newNotification(kind: string): Notification {
     let none: string[] = []
     let empty: string[] = []
     let nothing: json.Value = json.decode("{}")
-    return Notification { kind: kind, channels: none, message: mail.Message { recipients: empty, title: "", plain: "", rich: "", sender: "" }, payload: nothing }
+    return Notification {
+        kind: kind,
+        channels: none,
+        message: mail.Message { recipients: empty, title: "", plain: "", rich: "", sender: "" },
+        payload: nothing
+    }
 }
 
 fn send(n: Notifiable, note: Notification): void throws Exception {
@@ -59,18 +64,21 @@ fn send(n: Notifiable, note: Notification): void throws Exception {
 }
 
 fn queue(n: Notifiable, note: Notification): void throws Exception {
-    queue.dispatch("savy:send-notification", {
-        id: n.id,
-        email: n.email,
-        channel: n.channel,
-        kind: note.kind,
-        via: note.channels,
-        to: note.message.recipients,
-        subject: note.message.title,
-        text: note.message.plain,
-        html: note.message.rich,
-        data: note.payload
-    })
+    queue.dispatch(
+        "savy:send-notification",
+        {
+            id: n.id,
+            email: n.email,
+            channel: n.channel,
+            kind: note.kind,
+            via: note.channels,
+            to: note.message.recipients,
+            subject: note.message.title,
+            text: note.message.plain,
+            html: note.message.rich,
+            data: note.payload
+        }
+    )
 }
 
 fn register(): void {
@@ -86,14 +94,24 @@ fn all(userId: long): Stored[] throws Exception {
 }
 
 fn markAsRead(id: string): void throws Exception {
-    connection.run(dexqu.update("notifications").set("read_at", dexqu.bigint(time.unixNow())).where(dexqu.col("id").eq(dexqu.text(id))).build(connection.grammar()))
+    connection.run(
+        dexqu.update("notifications")
+            .set("read_at", dexqu.bigint(time.unixNow()))
+            .where(dexqu.col("id").eq(dexqu.text(id)))
+            .build(connection.grammar())
+    )
 }
 
 fn markAllAsRead(userId: long): int throws Exception {
     return connection.run(
         dexqu.update("notifications")
             .set("read_at", dexqu.bigint(time.unixNow()))
-            .where(dexqu.and([dexqu.col("notifiable_id").eq(dexqu.bigint(userId)), dexqu.col("read_at").eq(dexqu.bigint(0))]))
+            .where(
+                dexqu.and([
+                    dexqu.col("notifiable_id").eq(dexqu.bigint(userId)),
+                    dexqu.col("read_at").eq(dexqu.bigint(0))
+                ])
+            )
             .build(connection.grammar())
     )
 }
@@ -157,8 +175,15 @@ private fn sendQueued(data: json.Value): void throws Exception {
         recipients.push(list[i].asString())
     }
 
-    let m: mail.Message = mail.Message { recipients: recipients, title: data["subject"].asString(), plain: data["text"].asString(), rich: data["html"].asString(), sender: "" }
-    let n: Notifiable = Notifiable { id: data["id"].asLong(), email: data["email"].asString(), channel: data["channel"].asString() }
+    let m: mail.Message = mail.Message {
+        recipients: recipients,
+        title: data["subject"].asString(),
+        plain: data["text"].asString(),
+        rich: data["html"].asString(),
+        sender: ""
+    }
+    let n: Notifiable =
+        Notifiable { id: data["id"].asLong(), email: data["email"].asString(), channel: data["channel"].asString() }
     deliver(n, Notification { kind: data["kind"].asString(), channels: channels, message: m, payload: data["data"] })
 }
 
@@ -168,7 +193,13 @@ private fn getStored(userId: long, onlyUnread: bool): Stored[] throws Exception 
         cond = dexqu.and([cond, dexqu.col("read_at").eq(dexqu.bigint(0))])
     }
 
-    let st: int = connection.prepare(dexqu.from("notifications").columns(["id", "type", "data", "read_at", "created_at"]).where(cond).orderBy("created_at DESC").build(connection.grammar()))
+    let st: int = connection.prepare(
+        dexqu.from("notifications")
+            .columns(["id", "type", "data", "read_at", "created_at"])
+            .where(cond)
+            .orderBy("created_at DESC")
+            .build(connection.grammar())
+    )
     let out: Stored[] = []
     while (db.next(st)) {
         let id: string = db.col(st, 0)

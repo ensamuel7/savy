@@ -27,7 +27,14 @@ fn serve(key: string, secret: string, port: int): void {
 }
 
 fn publish(channel: string, event: string, payload: json.Value): int {
-    let frame: string = "{\"event\":" + Str.quoted(event) + ",\"channel\":" + Str.quoted(channel) + ",\"data\":" + Str.quoted(json.encode(payload)) + "}"
+    let frame: string =
+        "{\"event\":" +
+        Str.quoted(event) +
+        ",\"channel\":" +
+        Str.quoted(channel) +
+        ",\"data\":" +
+        Str.quoted(json.encode(payload)) +
+        "}"
     return sendTo(channel, frame, -1)
 }
 
@@ -87,7 +94,14 @@ fn received(sock: ws.Conn, msg: string): void {
 
     let channel: string = m["channel"].asString()
     if (event.startsWith("client-") && authorized(channel) && isMember(sock.fd, channel)) {
-        let frame: string = "{\"event\":" + Str.quoted(event) + ",\"channel\":" + Str.quoted(channel) + ",\"data\":" + json.encode(m["data"]) + "}"
+        let frame: string =
+            "{\"event\":" +
+            Str.quoted(event) +
+            ",\"channel\":" +
+            Str.quoted(channel) +
+            ",\"data\":" +
+            json.encode(m["data"]) +
+            "}"
         sendTo(channel, frame, sock.fd)
     }
 }
@@ -136,13 +150,33 @@ fn subscribe(sock: ws.Conn, data: json.Value): void {
 
     let firstOfUser: bool = join(sock.fd, channel, channelData)
     if (!channel.startsWith("presence-")) {
-        ws.send(sock, "{\"event\":\"pusher_internal:subscription_succeeded\",\"channel\":" + Str.quoted(channel) + ",\"data\":\"{}\"}")
+        ws.send(
+            sock,
+            "{\"event\":\"pusher_internal:subscription_succeeded\",\"channel\":" +
+            Str.quoted(channel) +
+            ",\"data\":\"{}\"}"
+        )
         return
     }
 
-    ws.send(sock, "{\"event\":\"pusher_internal:subscription_succeeded\",\"channel\":" + Str.quoted(channel) + ",\"data\":" + Str.quoted(presenceData(channel)) + "}")
+    ws.send(
+        sock,
+        "{\"event\":\"pusher_internal:subscription_succeeded\",\"channel\":" +
+        Str.quoted(channel) +
+        ",\"data\":" +
+        Str.quoted(presenceData(channel)) +
+        "}"
+    )
     if (firstOfUser) {
-        sendTo(channel, "{\"event\":\"pusher_internal:member_added\",\"channel\":" + Str.quoted(channel) + ",\"data\":" + Str.quoted(channelData) + "}", sock.fd)
+        sendTo(
+            channel,
+            "{\"event\":\"pusher_internal:member_added\",\"channel\":" +
+            Str.quoted(channel) +
+            ",\"data\":" +
+            Str.quoted(channelData) +
+            "}",
+            sock.fd
+        )
     }
 }
 
@@ -193,7 +227,15 @@ fn leave(fd: int, channel: string, unlist: bool): void {
     mu.unlock()
 
     if (lastOfUser) {
-        sendTo(channel, "{\"event\":\"pusher_internal:member_removed\",\"channel\":" + Str.quoted(channel) + ",\"data\":" + Str.quoted("{\"user_id\":" + Str.quoted(user) + "}") + "}", fd)
+        sendTo(
+            channel,
+            "{\"event\":\"pusher_internal:member_removed\",\"channel\":" +
+            Str.quoted(channel) +
+            ",\"data\":" +
+            Str.quoted("{\"user_id\":" + Str.quoted(user) + "}") +
+            "}",
+            fd
+        )
     }
 }
 
@@ -220,7 +262,13 @@ fn presenceData(channel: string): string {
         hash.push(Str.quoted(ids[i]) + ":" + infos[i])
     }
 
-    return "{\"presence\":{\"ids\":[" + Str.join(idList, ",") + "],\"hash\":{" + Str.join(hash, ",") + "},\"count\":" + ids.len() + "}}"
+    return "{\"presence\":{\"ids\":[" +
+        Str.join(idList, ",") +
+        "],\"hash\":{" +
+        Str.join(hash, ",") +
+        "},\"count\":" +
+        ids.len() +
+        "}}"
 }
 
 fn sendTo(channel: string, frame: string, except: int): int {
@@ -276,7 +324,9 @@ private fn userOf(channelData: string): string {
 }
 
 private fn errorFrame(code: int, message: string): string {
-    return "{\"event\":\"pusher:error\",\"data\":" + Str.quoted("{\"code\":" + code + ",\"message\":" + Str.quoted(message) + "}") + "}"
+    return "{\"event\":\"pusher:error\",\"data\":" +
+        Str.quoted("{\"code\":" + code + ",\"message\":" + Str.quoted(message) + "}") +
+        "}"
 }
 
 private fn textAt(m: map[string, string], key: string): string {

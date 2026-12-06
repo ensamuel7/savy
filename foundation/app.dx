@@ -75,7 +75,16 @@ struct Application {
             }
             case "queue:failed": {
                 foreach (queue.failedJobs() as f) {
-                    fmt.println("  " + f.id + "  " + time.format(f.failedAt, "%Y-%m-%d %H:%M:%S") + "  " + f.queue + "  " + f.exception)
+                    fmt.println(
+                        "  " +
+                        f.id +
+                        "  " +
+                        time.format(f.failedAt, "%Y-%m-%d %H:%M:%S") +
+                        "  " +
+                        f.queue +
+                        "  " +
+                        f.exception
+                    )
                 }
             }
             case "queue:retry": {
@@ -113,7 +122,9 @@ struct Application {
             }
             default: {
                 fmt.println("  Unknown command '" + command + "'")
-                fmt.println("  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, cache:clear, event:list, key:generate, schedule:run, schedule:work, schedule:list")
+                fmt.println(
+                    "  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, cache:clear, event:list, key:generate, schedule:run, schedule:work, schedule:list"
+                )
                 os.exit(1)
             }
         }
@@ -132,40 +143,130 @@ struct Builder {
     middleware: route.Middleware[]
 
     fn withConfig(files: Step[]): Builder {
-        return Builder { configs: files, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: events, middleware: middleware }
+        return Builder {
+            configs: files,
+            routes: routes,
+            migrations: migrations,
+            seeders: seeders,
+            jobs: jobs,
+            schedules: schedules,
+            channels: channels,
+            events: events,
+            middleware: middleware
+        }
     }
 
     fn withRouting(files: Step[]): Builder {
-        return Builder { configs: configs, routes: files, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: events, middleware: middleware }
+        return Builder {
+            configs: configs,
+            routes: files,
+            migrations: migrations,
+            seeders: seeders,
+            jobs: jobs,
+            schedules: schedules,
+            channels: channels,
+            events: events,
+            middleware: middleware
+        }
     }
 
     fn withMigrations(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: files, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: events, middleware: middleware }
+        return Builder {
+            configs: configs,
+            routes: routes,
+            migrations: files,
+            seeders: seeders,
+            jobs: jobs,
+            schedules: schedules,
+            channels: channels,
+            events: events,
+            middleware: middleware
+        }
     }
 
     fn withSeeders(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: files, jobs: jobs, schedules: schedules, channels: channels, events: events, middleware: middleware }
+        return Builder {
+            configs: configs,
+            routes: routes,
+            migrations: migrations,
+            seeders: files,
+            jobs: jobs,
+            schedules: schedules,
+            channels: channels,
+            events: events,
+            middleware: middleware
+        }
     }
 
     fn withJobs(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: files, schedules: schedules, channels: channels, events: events, middleware: middleware }
+        return Builder {
+            configs: configs,
+            routes: routes,
+            migrations: migrations,
+            seeders: seeders,
+            jobs: files,
+            schedules: schedules,
+            channels: channels,
+            events: events,
+            middleware: middleware
+        }
     }
 
     fn withSchedule(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: files, channels: channels, events: events, middleware: middleware }
+        return Builder {
+            configs: configs,
+            routes: routes,
+            migrations: migrations,
+            seeders: seeders,
+            jobs: jobs,
+            schedules: files,
+            channels: channels,
+            events: events,
+            middleware: middleware
+        }
     }
 
     fn withBroadcasting(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: files, events: events, middleware: middleware }
+        return Builder {
+            configs: configs,
+            routes: routes,
+            migrations: migrations,
+            seeders: seeders,
+            jobs: jobs,
+            schedules: schedules,
+            channels: files,
+            events: events,
+            middleware: middleware
+        }
     }
 
     fn withEvents(files: Step[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: files, middleware: middleware }
+        return Builder {
+            configs: configs,
+            routes: routes,
+            migrations: migrations,
+            seeders: seeders,
+            jobs: jobs,
+            schedules: schedules,
+            channels: channels,
+            events: files,
+            middleware: middleware
+        }
     }
 
     // Middleware the app adds around every request, after the defaults (security.headers).
     fn withMiddleware(around: route.Middleware[]): Builder {
-        return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: events, middleware: around }
+        return Builder {
+            configs: configs,
+            routes: routes,
+            migrations: migrations,
+            seeders: seeders,
+            jobs: jobs,
+            schedules: schedules,
+            channels: channels,
+            events: events,
+            middleware: around
+        }
     }
 
     fn create(): Application throws Exception {
@@ -221,7 +322,17 @@ struct Builder {
 fn configure(): Builder {
     let none: Step[] = []
     let around: route.Middleware[] = []
-    return Builder { configs: none, routes: none, migrations: none, seeders: none, jobs: none, schedules: none, channels: none, events: none, middleware: around }
+    return Builder {
+        configs: none,
+        routes: none,
+        migrations: none,
+        seeders: none,
+        jobs: none,
+        schedules: none,
+        channels: none,
+        events: none,
+        middleware: around
+    }
 }
 
 // A key in use is never replaced: what it encrypted could not be read again.

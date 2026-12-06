@@ -106,11 +106,7 @@ fn assignRole(userId: long, roleId: long, teamId: long = everywhere): void throw
 }
 
 fn removeRole(userId: long, roleId: long, teamId: long = everywhere): void throws Exception {
-    query.table("role_user")
-        .where("user_id", userId)
-        .where("role_id", roleId)
-        .where("team_id", teamId)
-        .delete()
+    query.table("role_user").where("user_id", userId).where("role_id", roleId).where("team_id", teamId).delete()
     memo.forgetStartingWith("permission:")
 }
 
