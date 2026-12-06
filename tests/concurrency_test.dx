@@ -1,0 +1,48 @@
+import "fmt"
+import "time"
+import "@/support/concurrency"
+
+struct Count {
+    n: long
+}
+
+fn slowCount(n: long): Count {
+    time.sleep(150)
+    return Count { n: n }
+}
+
+fn failing(): Count throws Exception {
+    throw Exception("no rows")
+}
+
+fn main(): void {
+    let began: long = time.nowNs()
+    let a = concurrency.start(fn(): Count {
+        return slowCount(1)
+    })
+    let b = concurrency.start(fn(): Count {
+        return slowCount(2)
+    })
+
+    try {
+        assert(a.wait().n + b.wait().n == 3)
+    } catch (e: Exception) {
+        assert(false)
+    }
+
+    let took: long = (time.nowNs() - began) / 1000000
+    assert(took < 290)
+
+    let broken = concurrency.start(fn(): Count {
+        return failing()
+    })
+    let message: string = ""
+    try {
+        broken.wait()
+    } catch (e: Exception) {
+        message = e.message
+    }
+
+    assert(message == "no rows")
+    fmt.println("ok")
+}

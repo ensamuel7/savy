@@ -698,6 +698,7 @@ DB_PORT=5432
 DB_DATABASE=myapp
 DB_USERNAME=myapp
 DB_PASSWORD=secret</code></pre>
+  <p>A database on the same machine is reached without TLS, since encrypting a connection that never leaves it costs every query; one on another machine uses TLS when the server offers it. Set <code>DB_SSLMODE</code> to <code>disable</code>, <code>prefer</code> or <code>require</code> to choose; use <code>require</code> for a managed database.</p>
   <p>Savy keeps a pool of up to <code>DB_POOL</code> connections, 10 by default and 15 at most. Each query takes a free one and gives it back when its rows are read, so requests on different threads query at once rather than waiting in line behind one connection. A connection is only ever used by one thread at a time. When all of them are busy, a query waits for one to come back. On SQLite, Savy turns on WAL, so reads go on beside a write, and writes take turns, waiting up to <code>busy_timeout</code> (5 seconds) rather than failing.</p>
   <p>Queries are built with <a href="https://github.com/ensamuel7/dex-modules/tree/main/dexqu">dexqu</a>, so every name is quoted, every value is bound, and the SQL is written for the connection's dialect.</p>
 </section>
@@ -1233,6 +1234,18 @@ Str.uuid()
 Str.join(["a", "b"], ", ")             // "a, b"
 Str.plural("category")                 // "categories"
 Str.table("BlogPost")                  // "blog_posts", the table a model reads</code></pre>
+  <h3>Work side by side</h3>
+  <p><code>savy/support/concurrency</code> starts work on a thread of its own and hands back its result when it is wanted, so a page that needs several independent queries waits for the slowest rather than for all of them in turn. Each query takes its own connection from the pool. <code>wait()</code> throws what the work threw.</p>
+<pre><code>import "savy/support/concurrency"
+
+let totals = concurrency.start(fn(): Totals {
+    return Analytics.totals(range)
+})
+let velocity = concurrency.start(fn(): Week[] {
+    return Analytics.velocity(range)
+})
+
+return response.ok({ totals: totals.wait(), velocity: velocity.wait() })</code></pre>
   <h3>JSON objects</h3>
   <p><code>savy/support/arr</code> builds one object from others, such as the values a write takes:</p>
 <pre><code>import "savy/support/arr"

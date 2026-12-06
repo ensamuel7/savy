@@ -46,6 +46,15 @@ fn connect(): void throws Exception {
         ) + " user=" + config.get(base + "username") + " password=" + config.get(base + "password")
     }
 
+    if (driver == "postgres") {
+        let sslmode: string = config.get(base + "sslmode")
+        if (sslmode.isEmpty()) {
+            sslmode = localSslMode(config.get(base + "host", "127.0.0.1"))
+        }
+
+        dsn = dsn + " sslmode=" + sslmode
+    }
+
     conn = open()
     if (conn < 0) {
         throw Exception("Could not open the " + name + " database connection")
@@ -302,4 +311,14 @@ fn run(q: dexqu.Query): int throws Exception {
     let n: int = db.affected(st)
     finalize(st)
     return n
+}
+
+// Encrypting a connection that never leaves the machine costs every query a TLS round of its own, so a local database
+// is reached without it; a remote one gets libpq's usual "prefer".
+private fn localSslMode(host: string): string {
+    if (host == "127.0.0.1" || host == "localhost" || host == "::1" || host.startsWith("/")) {
+        return "disable"
+    }
+
+    return "prefer"
 }

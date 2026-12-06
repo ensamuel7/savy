@@ -96,6 +96,7 @@ Each part of Savy matches a Laravel component and is imported by its path.
 - `savy/config/config` Settings by dotted key.
 - `savy/support/env` Reads `.env`.
 - `savy/support/str` String helpers.
+- `savy/support/concurrency` Independent work side by side, such as a page's queries.
 - `savy/support/arr` Merges and picks keys of JSON objects.
 
 Where a part has more than one backend, each lives in its `drivers/` folder, such as `cache/drivers/redisDriver.dx`. Your app talks to the part; configuration picks the driver.

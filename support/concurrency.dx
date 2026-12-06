@@ -1,0 +1,34 @@
+struct Outcome<T> {
+    value: T
+    failed: bool
+    message: string
+}
+
+// Work started on a thread of its own; wait() gives its result, or throws what the work threw.
+struct Pending<T> {
+    outcome: chan Outcome<T>
+
+    fn wait(): T throws Exception {
+        let done: Outcome<T> = receive(outcome)
+        if (done.failed) {
+            throw Exception(done.message)
+        }
+
+        return done.value
+    }
+}
+
+// Starts work now, beside whatever the caller does next, such as independent queries a page needs, each on its own
+// pooled connection.
+fn start<T>(work: fn(): T): Pending<T> {
+    let outcome = channel(Outcome<T>)
+    spawn {
+        try {
+            send(outcome, Outcome<T> { value: work(), failed: false, message: "" })
+        } catch (e: Exception) {
+            send(outcome, Outcome<T> { failed: true, message: e.message })
+        }
+    }
+
+    return Pending<T> { outcome: outcome }
+}

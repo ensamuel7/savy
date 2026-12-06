@@ -88,8 +88,13 @@ private fn deliver(m: Message): void throws Exception {
             sentMessages.push(m)
         }
         default: {
+            // The whole text, so a link in it, such as a password reset, can be followed while developing.
             foreach (m.recipients as address) {
                 fmt.println("  [mail] to " + address + ": " + m.title)
+            }
+
+            if (!m.plain.isEmpty()) {
+                fmt.println(m.plain)
             }
         }
     }

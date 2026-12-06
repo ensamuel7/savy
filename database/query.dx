@@ -715,6 +715,11 @@ struct Query<T> {
     }
 
     fn update(values: json.Value): int throws Exception {
+        // Nothing to change changes no rows, rather than failing: a PATCH may send only keys it is not allowed to set.
+        if (values.keys().len() == 0 && clauses.sets.len() == 0) {
+            return 0
+        }
+
         let changes: json.Value = stamped(snaked(values), false, reader.updated)
         // dexqu refuses an UPDATE or DELETE with no where(), so a forgotten where cannot rewrite the table.
         let up: dexqu.Update = dexqu.update(from)
