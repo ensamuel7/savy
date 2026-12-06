@@ -8,7 +8,7 @@ import "@/broadcasting/broadcast"
 import "@/database/connection"
 import "@/mail/mail"
 import "@/queue/queue"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 struct Notifiable {
     id: long
@@ -124,7 +124,7 @@ private fn deliver(n: Notifiable, note: Notification): void throws Exception {
             }
             case "broadcast": {
                 let body: string = json.encode(note.payload)
-                let fields: string = "\"id\":" + strings.quoted(id) + ",\"type\":" + strings.quoted(note.kind)
+                let fields: string = "\"id\":" + Str.quoted(id) + ",\"type\":" + Str.quoted(note.kind)
                 if (body.len() > 2) {
                     fields = fields + "," + body.substring(1, body.len() - 1)
                 }

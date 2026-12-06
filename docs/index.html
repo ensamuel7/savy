@@ -1201,15 +1201,13 @@ if (!rateLimiter.attempt("send-code:" + user.id, 3, 60)) {
 
 <section id="security-headers">
   <h2>Security headers and CORS</h2>
-  <p><code>savy/http/security</code> closes off the browser attacks a response can invite. Turn it on for every request, routes and the fallback alike, in <code>bootstrap/app.dx</code>:</p>
-<pre><code>import "savy/http/security"
-
-let builder: app.Builder = app.configure()
-    .withMiddleware([security.headers])
+  <p><code>savy/http/security</code> closes off the browser attacks a response can invite. Its <code>headers</code> middleware runs on every request by default, routes and the fallback alike; there is nothing to turn on. Middleware an app wants around every request goes after it, in <code>bootstrap/app.dx</code>:</p>
+<pre><code>let builder: app.Builder = app.configure()
+    .withMiddleware([audit.record])
     .withRouting([api.register])</code></pre>
   <p>Every response gets <code>X-Content-Type-Options: nosniff</code>, <code>X-Frame-Options: DENY</code>, <code>Referrer-Policy</code>, <code>Cross-Origin-Opener-Policy</code> and <code>Permissions-Policy</code>, and <code>Strict-Transport-Security</code> when the proxy in front reports HTTPS. An HTML page also gets a strict <code>Content-Security-Policy</code>: scripts, styles, images and connections only from the app itself, so an injected script has nowhere to load from or send to. Set <code>security.csp</code> in config for another policy. A header the handler set itself is kept.</p>
   <p>When another site needs to call the API from a browser, <code>security.cors</code> lets the origins named in and answers their preflight requests:</p>
-<pre><code>.withMiddleware([security.headers, security.cors(["https://tools.example.com"])])</code></pre>
+<pre><code>.withMiddleware([security.cors(["https://tools.example.com"])])</code></pre>
   <div class="note"><strong>CSRF.</strong> A token sent in the <code>Authorization</code> header is never attached by the browser on its own, so a page on another site cannot make a request in your user's name: an API authenticated with Warden tokens needs no CSRF token. Output is escaped where it is shown, not when it is stored, so input is kept as it was sent.</div>
 </section>
 
@@ -1228,7 +1226,10 @@ Str.limit("A long sentence", 6)        // "A long..."
 Str.after("ada@example.com", "@")      // "example.com"
 Str.mask("4242424242424242", "*", 4)   // "4242************"
 Str.random(32)                         // 32 letters and digits, from a secure source
-Str.uuid()</code></pre>
+Str.uuid()
+Str.join(["a", "b"], ", ")             // "a, b"
+Str.plural("category")                 // "categories"
+Str.table("BlogPost")                  // "blog_posts", the table a model reads</code></pre>
   <h3>JSON objects</h3>
   <p><code>savy/support/arr</code> builds one object from others, such as the values a write takes:</p>
 <pre><code>import "savy/support/arr"

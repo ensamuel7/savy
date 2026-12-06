@@ -2,7 +2,7 @@ import "crypto"
 import "http"
 import "num"
 import "time"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 struct Bucket {
     name: string
@@ -85,7 +85,7 @@ fn request(b: Bucket, method: string, path: string, body: string, contentType: s
     }
 
     let res: http.HttpResponse =
-        http.requestWith(method, target, body, strings.join(headers, "\n"), http.HttpOptions { timeoutMs: 30000 })
+        http.requestWith(method, target, body, Str.join(headers, "\n"), http.HttpOptions { timeoutMs: 30000 })
     return Reply { status: res.statusCode, body: res.body, headers: res.headers }
 }
 
@@ -108,7 +108,7 @@ fn encodePath(path: string): string {
         parts.push(encodePart(part))
     }
 
-    return strings.join(parts, "/")
+    return Str.join(parts, "/")
 }
 
 private fn encodePart(s: string): string {

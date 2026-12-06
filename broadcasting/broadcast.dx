@@ -6,7 +6,7 @@ import "@/config/config"
 import "@/http/request"
 import "@/http/response"
 import "@/routing/route"
-import "@/support/strings"
+import "@/support/str" as "Str"
 import "@/broadcasting/channels"
 import "@/broadcasting/drivers/pusherDriver"
 import "@/broadcasting/drivers/livethingDriver"
@@ -128,7 +128,7 @@ fn eventsEndpoint(req: http.HttpRequest): http.HttpResponse {
 }
 
 fn relay(channel: string, name: string, payload: json.Value): void throws Exception {
-    let body: string = "{\"channel\":" + strings.quoted(channel) + ",\"event\":" + strings.quoted(name) + ",\"data\":" + json.encode(payload) + "}"
+    let body: string = "{\"channel\":" + Str.quoted(channel) + ",\"event\":" + Str.quoted(name) + ",\"data\":" + json.encode(payload) + "}"
     let secret: string = config.get("broadcasting.secret")
     let url: string = config.get("broadcasting.relay", "http://127.0.0.1:" + config.get("app.port", "8000")) + "/broadcasting/events"
     let headers: string = "Content-Type: application/json\nX-Savy-Signature: " + crypto.hmacSha256Hex(secret, body)

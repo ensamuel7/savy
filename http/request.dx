@@ -3,7 +3,7 @@ import "json"
 import "num"
 import "str"
 import "@/http/response"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 fn all(req: http.HttpRequest): json.Value {
     let out = StringBuilder()
@@ -18,7 +18,7 @@ fn all(req: http.HttpRequest): json.Value {
                 out.append(",")
             }
 
-            out.append(strings.quoted(k) + ":" + json.encode(body[k]))
+            out.append(Str.quoted(k) + ":" + json.encode(body[k]))
             seen.push(k)
             first = false
         }
@@ -34,7 +34,7 @@ fn all(req: http.HttpRequest): json.Value {
             out.append(",")
         }
 
-        out.append(strings.quoted(pairs[i]) + ":" + strings.quoted(pairs[i + 1]))
+        out.append(Str.quoted(pairs[i]) + ":" + Str.quoted(pairs[i + 1]))
         seen.push(pairs[i])
         first = false
     }
@@ -81,7 +81,7 @@ fn only(req: http.HttpRequest, keys: string[]): json.Value {
             out.append(",")
         }
 
-        out.append(strings.quoted(k) + ":" + json.encode(sent[k]))
+        out.append(Str.quoted(k) + ":" + json.encode(sent[k]))
     }
 
     out.append("}")
@@ -181,7 +181,7 @@ fn parsedBody(req: http.HttpRequest): json.Value {
                 out.append(",")
             }
 
-            out.append(strings.quoted(pairs[i]) + ":" + strings.quoted(pairs[i + 1]))
+            out.append(Str.quoted(pairs[i]) + ":" + Str.quoted(pairs[i + 1]))
         }
 
         out.append("}")

@@ -7,7 +7,7 @@ import "@/database/query" as "builder"
 import "@/database/schema"
 import "@/queue/drivers/databaseDriver"
 import "@/support/env"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 struct BlogPost {
     id: long
@@ -41,12 +41,12 @@ fn published(): builder.Query<BlogPost> throws Exception {
 }
 
 fn run(): void throws Exception {
-    assert(strings.table("BlogPost") == "blog_posts")
-    assert(strings.table("Category") == "categories")
-    assert(strings.table("Day") == "days")
-    assert(strings.table("Status") == "statuses")
-    assert(strings.table("Person") == "people")
-    assert(strings.table("NewsItem") == "news_items")
+    assert(Str.table("BlogPost") == "blog_posts")
+    assert(Str.table("Category") == "categories")
+    assert(Str.table("Day") == "days")
+    assert(Str.table("Status") == "statuses")
+    assert(Str.table("Person") == "people")
+    assert(Str.table("NewsItem") == "news_items")
 
     connect()
     schema.dropIfExists("blog_posts")

@@ -2,7 +2,7 @@ import "crypto"
 import "json"
 import "str"
 import "ws"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 let mu: mutex = mutex
 let appKey: string = ""
@@ -27,7 +27,7 @@ fn serve(key: string, secret: string, port: int): void {
 }
 
 fn publish(channel: string, event: string, payload: json.Value): int {
-    let frame: string = "{\"event\":" + strings.quoted(event) + ",\"channel\":" + strings.quoted(channel) + ",\"data\":" + strings.quoted(json.encode(payload)) + "}"
+    let frame: string = "{\"event\":" + Str.quoted(event) + ",\"channel\":" + Str.quoted(channel) + ",\"data\":" + Str.quoted(json.encode(payload)) + "}"
     return sendTo(channel, frame, -1)
 }
 
@@ -63,8 +63,8 @@ fn opened(sock: ws.Conn, path: string): void {
         return
     }
 
-    let data: string = "{\"socket_id\":" + strings.quoted(socketId) + ",\"activity_timeout\":30}"
-    ws.send(sock, "{\"event\":\"pusher:connection_established\",\"data\":" + strings.quoted(data) + "}")
+    let data: string = "{\"socket_id\":" + Str.quoted(socketId) + ",\"activity_timeout\":30}"
+    ws.send(sock, "{\"event\":\"pusher:connection_established\",\"data\":" + Str.quoted(data) + "}")
 }
 
 fn received(sock: ws.Conn, msg: string): void {
@@ -87,7 +87,7 @@ fn received(sock: ws.Conn, msg: string): void {
 
     let channel: string = m["channel"].asString()
     if (event.startsWith("client-") && authorized(channel) && isMember(sock.fd, channel)) {
-        let frame: string = "{\"event\":" + strings.quoted(event) + ",\"channel\":" + strings.quoted(channel) + ",\"data\":" + json.encode(m["data"]) + "}"
+        let frame: string = "{\"event\":" + Str.quoted(event) + ",\"channel\":" + Str.quoted(channel) + ",\"data\":" + json.encode(m["data"]) + "}"
         sendTo(channel, frame, sock.fd)
     }
 }
@@ -136,13 +136,13 @@ fn subscribe(sock: ws.Conn, data: json.Value): void {
 
     let firstOfUser: bool = join(sock.fd, channel, channelData)
     if (!channel.startsWith("presence-")) {
-        ws.send(sock, "{\"event\":\"pusher_internal:subscription_succeeded\",\"channel\":" + strings.quoted(channel) + ",\"data\":\"{}\"}")
+        ws.send(sock, "{\"event\":\"pusher_internal:subscription_succeeded\",\"channel\":" + Str.quoted(channel) + ",\"data\":\"{}\"}")
         return
     }
 
-    ws.send(sock, "{\"event\":\"pusher_internal:subscription_succeeded\",\"channel\":" + strings.quoted(channel) + ",\"data\":" + strings.quoted(presenceData(channel)) + "}")
+    ws.send(sock, "{\"event\":\"pusher_internal:subscription_succeeded\",\"channel\":" + Str.quoted(channel) + ",\"data\":" + Str.quoted(presenceData(channel)) + "}")
     if (firstOfUser) {
-        sendTo(channel, "{\"event\":\"pusher_internal:member_added\",\"channel\":" + strings.quoted(channel) + ",\"data\":" + strings.quoted(channelData) + "}", sock.fd)
+        sendTo(channel, "{\"event\":\"pusher_internal:member_added\",\"channel\":" + Str.quoted(channel) + ",\"data\":" + Str.quoted(channelData) + "}", sock.fd)
     }
 }
 
@@ -193,7 +193,7 @@ fn leave(fd: int, channel: string, unlist: bool): void {
     mu.unlock()
 
     if (lastOfUser) {
-        sendTo(channel, "{\"event\":\"pusher_internal:member_removed\",\"channel\":" + strings.quoted(channel) + ",\"data\":" + strings.quoted("{\"user_id\":" + strings.quoted(user) + "}") + "}", fd)
+        sendTo(channel, "{\"event\":\"pusher_internal:member_removed\",\"channel\":" + Str.quoted(channel) + ",\"data\":" + Str.quoted("{\"user_id\":" + Str.quoted(user) + "}") + "}", fd)
     }
 }
 
@@ -216,11 +216,11 @@ fn presenceData(channel: string): string {
     let idList: string[] = []
     let hash: string[] = []
     for (let i: int = 0; i < ids.len(); i++) {
-        idList.push(strings.quoted(ids[i]))
-        hash.push(strings.quoted(ids[i]) + ":" + infos[i])
+        idList.push(Str.quoted(ids[i]))
+        hash.push(Str.quoted(ids[i]) + ":" + infos[i])
     }
 
-    return "{\"presence\":{\"ids\":[" + strings.join(idList, ",") + "],\"hash\":{" + strings.join(hash, ",") + "},\"count\":" + ids.len() + "}}"
+    return "{\"presence\":{\"ids\":[" + Str.join(idList, ",") + "],\"hash\":{" + Str.join(hash, ",") + "},\"count\":" + ids.len() + "}}"
 }
 
 fn sendTo(channel: string, frame: string, except: int): int {
@@ -276,7 +276,7 @@ private fn userOf(channelData: string): string {
 }
 
 private fn errorFrame(code: int, message: string): string {
-    return "{\"event\":\"pusher:error\",\"data\":" + strings.quoted("{\"code\":" + code + ",\"message\":" + strings.quoted(message) + "}") + "}"
+    return "{\"event\":\"pusher:error\",\"data\":" + Str.quoted("{\"code\":" + code + ",\"message\":" + Str.quoted(message) + "}") + "}"
 }
 
 private fn textAt(m: map[string, string], key: string): string {
@@ -316,5 +316,5 @@ private fn remove(list: string, item: string): string {
         }
     }
 
-    return strings.join(kept, "\n")
+    return Str.join(kept, "\n")
 }

@@ -1,6 +1,6 @@
 import "crypto"
 import "num"
-import "@/support/strings"
+import "json"
 
 fn slug(s: string, separator: string = "-"): string {
     let out: StringBuilder = StringBuilder()
@@ -24,11 +24,7 @@ fn slug(s: string, separator: string = "-"): string {
 }
 
 fn kebab(s: string): string {
-    return strings.snake(s).replace("_", "-")
-}
-
-fn snake(s: string): string {
-    return strings.snake(s)
+    return snake(s).replace("_", "-")
 }
 
 fn camel(s: string): string {
@@ -68,7 +64,7 @@ fn title(s: string): string {
         }
     }
 
-    return strings.join(words, " ")
+    return join(words, " ")
 }
 
 fn limit(s: string, n: int, end: string = "..."): string {
@@ -141,4 +137,89 @@ private fn hexDigit(c: char): int {
     }
 
     return n - num.toInt('a') + 10
+}
+
+fn quoted(s: string): string {
+    let one: string[] = [s]
+    let text: string = json.encode(one)
+    return text.substring(1, text.len() - 1)
+}
+
+fn snake(name: string): string {
+    let out = StringBuilder()
+    for (let i: int = 0; i < name.len(); i++) {
+        let c: string = name.substring(i, i + 1)
+        let lower: string = c.toLower()
+        if (c != lower && i > 0) {
+            out.append("_")
+        }
+
+        out.append(lower)
+    }
+
+    return out.toString()
+}
+
+fn words(key: string): string {
+    return snake(key).replace("_", " ")
+}
+
+fn join(parts: string[], sep: string): string {
+    let out = StringBuilder()
+    for (let i: int = 0; i < parts.len(); i++) {
+        if (i > 0) {
+            out.append(sep)
+        }
+
+        out.append(parts[i])
+    }
+
+    return out.toString()
+}
+
+// A model's table: BlogPost is blog_posts, Category is categories.
+fn table(model: string): string {
+    let parts: string[] = snake(model).split("_")
+    let last: int = parts.len() - 1
+    parts[last] = plural(parts[last])
+    return join(parts, "_")
+}
+
+fn plural(word: string): string {
+    let same: string[] = [
+        "data",
+        "equipment",
+        "feedback",
+        "fish",
+        "information",
+        "media",
+        "metadata",
+        "money",
+        "news",
+        "series",
+        "sheep",
+        "species",
+        "staff"
+    ]
+    if (same.contains(word)) {
+        return word
+    }
+
+    let singular: string[] = ["person", "man", "woman", "child", "foot", "tooth", "mouse", "goose", "ox"]
+    let plurals: string[] = ["people", "men", "women", "children", "feet", "teeth", "mice", "geese", "oxen"]
+    let at: int = singular.indexOf(word)
+    if (at >= 0) {
+        return plurals[at]
+    }
+
+    let n: int = word.len()
+    if (n > 1 && word.endsWith("y") && !"aeiou".contains(word.substring(n - 2, n - 1))) {
+        return word.substring(0, n - 1) + "ies"
+    }
+
+    if (word.endsWith("s") || word.endsWith("x") || word.endsWith("z") || word.endsWith("ch") || word.endsWith("sh")) {
+        return word + "es"
+    }
+
+    return word + "s"
 }

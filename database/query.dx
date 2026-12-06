@@ -9,7 +9,7 @@ import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 import "@/http/request"
 import "@/http/response"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 struct Page<T> {
     data: T[]
@@ -274,7 +274,7 @@ struct Query<T> {
         let picked: string[] = tags[:]
         let found: bool = false
         for (let i: int = 0; i < fields.len(); i++) {
-            if (fields[i].toLower() == name || strings.snake(fields[i]) == name) {
+            if (fields[i].toLower() == name || Str.snake(fields[i]) == name) {
                 picked[i] = expr
                 found = true
             }
@@ -611,7 +611,7 @@ struct Query<T> {
     fn insert(values: json.Value): long throws Exception {
         let ins: dexqu.Insert = dexqu.insertInto(from)
         foreach (values.keys() as c) {
-            ins = ins.set(strings.snake(c), literal(values[c]))
+            ins = ins.set(Str.snake(c), literal(values[c]))
         }
 
         if (connection.grammar() != dexqu.Dialect.MySQL) {
@@ -641,7 +641,7 @@ struct Query<T> {
         let keys: string[] = rows[0].keys()
         let columns: string[] = []
         foreach (keys as k) {
-            columns.push(strings.snake(k))
+            columns.push(Str.snake(k))
         }
 
         let ins: dexqu.Insert = dexqu.insertInto(from).columns(columns)
@@ -781,7 +781,7 @@ struct Query<T> {
             for (let i: int = 0; i < fields.len(); i++) {
                 let column: string = tags[i]
                 if (column.isEmpty()) {
-                    column = strings.snake(fields[i])
+                    column = Str.snake(fields[i])
                 }
 
                 known.push(column)
@@ -808,7 +808,7 @@ struct Query<T> {
             reads = []
             for (let i: int = 0; i < fields.len(); i++) {
                 if (picked[i].isEmpty()) {
-                    reads.push(own(strings.snake(fields[i])))
+                    reads.push(own(Str.snake(fields[i])))
                 } else {
                     reads.push(picked[i])
                 }
@@ -859,7 +859,7 @@ fn model<T>(sample: T, name: string = ""): Query<T> {
 
     let from: string = name
     if (from.isEmpty()) {
-        from = strings.table(model)
+        from = Str.table(model)
     }
 
     let read: fn(int, string[]): T = fn(st: int, picked: string[]): T {
@@ -1059,7 +1059,7 @@ fn table(name: string): Table throws Exception {
                 out.append(",")
             }
 
-            out.append(strings.quoted(names[i]) + ":")
+            out.append(Str.quoted(names[i]) + ":")
             if (db.isNull(st, i)) {
                 out.append("null")
             } else if (kinds[i] == "int") {
@@ -1077,7 +1077,7 @@ fn table(name: string): Table throws Exception {
                 }
             } else {
                 let v: string = db.col(st, i)
-                out.append(strings.quoted(v))
+                out.append(Str.quoted(v))
             }
         }
 
@@ -1167,7 +1167,7 @@ private fn shapeOf(name: string): string[] throws Exception {
     }
 
     shapesLock.lock()
-    shapes.set(name, strings.join(found, "\t"))
+    shapes.set(name, Str.join(found, "\t"))
     shapesLock.unlock()
     return found
 }
@@ -1212,7 +1212,7 @@ fn snaked(values: json.Value): json.Value {
             out.append(",")
         }
 
-        out.append(quoted(strings.snake(k)) + ":" + json.encode(values[k]))
+        out.append(quoted(Str.snake(k)) + ":" + json.encode(values[k]))
     }
 
     out.append("}")

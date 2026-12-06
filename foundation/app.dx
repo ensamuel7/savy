@@ -6,6 +6,7 @@ import "time"
 import "@/support/env"
 import "@/config/config"
 import "@/routing/route"
+import "@/http/security"
 import "@/database/connection"
 import "@/database/migrator"
 import "@/queue/queue"
@@ -156,14 +157,19 @@ struct Builder {
         return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: files, middleware: middleware }
     }
 
-    // Middleware that runs on every request, around every route and the fallback alike.
+    // Middleware the app adds around every request, after the defaults (security.headers).
     fn withMiddleware(around: route.Middleware[]): Builder {
         return Builder { configs: configs, routes: routes, migrations: migrations, seeders: seeders, jobs: jobs, schedules: schedules, channels: channels, events: events, middleware: around }
     }
 
     fn create(): Application throws Exception {
         env.load(".env")
-        route.aroundEverything(middleware)
+        let stack: route.Middleware[] = [security.headers]
+        foreach (middleware as m) {
+            stack.push(m)
+        }
+
+        route.aroundEverything(stack)
         foreach (configs as step) {
             step()
         }

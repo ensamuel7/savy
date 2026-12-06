@@ -4,7 +4,7 @@ import "str"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 import "@/database/query"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 struct Many<C> {
     items: C[]
@@ -122,7 +122,7 @@ fn belongsTo<P, C>(
 
     let fk: string = foreignKey
     if (fk.isEmpty()) {
-        fk = strings.snake(name) + "_id"
+        fk = Str.snake(name) + "_id"
     }
 
     let one: One<C> = ownerOf(r.rows, related.constrained(r.constraint), fk, ownerKey)
@@ -218,7 +218,7 @@ fn modelName<P>(sample: P): string {
         name = name.substring(dot + 1, name.len())
     }
 
-    return strings.snake(name)
+    return Str.snake(name)
 }
 
 fn modelKey<P>(sample: P): string {
@@ -343,7 +343,7 @@ fn keysOf<T>(rows: T[], column: string): string[] {
 fn fieldFor<T>(sample: T, column: string): int {
     for (let i: int = 0; i < reflect.fieldCount(sample); i++) {
         let tagged: string = reflect.fieldTag(sample, i, "db")
-        if (tagged == column || tagged.isEmpty() && strings.snake(reflect.fieldName(sample, i)) == column) {
+        if (tagged == column || tagged.isEmpty() && Str.snake(reflect.fieldName(sample, i)) == column) {
             return i
         }
     }

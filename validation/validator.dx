@@ -6,7 +6,7 @@ import "str"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 import "@/http/request"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 struct Errors {
     keys: string[]
@@ -50,7 +50,7 @@ struct Errors {
             summary = summary + " (and " + more + " more errors)"
         }
 
-        out.append("{\"message\":" + strings.quoted(summary) + ",\"errors\":{")
+        out.append("{\"message\":" + Str.quoted(summary) + ",\"errors\":{")
         let done: string[] = []
         foreach (keys as key) {
             if (done.contains(key)) {
@@ -61,7 +61,7 @@ struct Errors {
                 out.append(",")
             }
 
-            out.append(strings.quoted(key) + ":[")
+            out.append(Str.quoted(key) + ":[")
             let n: int = 0
             for (let i: int = 0; i < keys.len(); i++) {
                 if (keys[i] == key) {
@@ -69,7 +69,7 @@ struct Errors {
                         out.append(",")
                     }
 
-                    out.append(strings.quoted(messages[i]))
+                    out.append(Str.quoted(messages[i]))
                     n++
                 }
             }
@@ -128,7 +128,7 @@ fn check<T>(input: json.Value, sample: T): Errors throws Exception {
 fn field(errs: &Errors, input: json.Value, key: string, rules: string): void throws Exception {
     let value: json.Value = input[key]
     let list: string[] = rules.split("|")
-    let name: string = strings.words(key)
+    let name: string = Str.words(key)
 
     if (!present(value)) {
         if (list.contains("required")) {
@@ -260,12 +260,12 @@ private fn failure(
         }
         case "same": {
             if (input[arg].asString() != text) {
-                return "The " + name + " field must match " + strings.words(arg) + "."
+                return "The " + name + " field must match " + Str.words(arg) + "."
             }
         }
         case "different": {
             if (input[arg].asString() == text) {
-                return "The " + name + " field and " + strings.words(arg) + " must be different."
+                return "The " + name + " field and " + Str.words(arg) + " must be different."
             }
         }
         case "unique": {

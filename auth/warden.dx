@@ -8,7 +8,7 @@ import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 import "@/http/request"
 import "@/http/response"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 type Handler = fn(http.HttpRequest): http.HttpResponse
 type Middleware = fn(http.HttpRequest, Handler): http.HttpResponse
@@ -205,8 +205,8 @@ fn ability(abilities: string[]): Middleware {
 fn abilitiesText(t: Token): string {
     let quoted: string[] = []
     foreach (t.abilities as a) {
-        quoted.push(strings.quoted(a))
+        quoted.push(Str.quoted(a))
     }
 
-    return "[" + strings.join(quoted, ",") + "]"
+    return "[" + Str.join(quoted, ",") + "]"
 }

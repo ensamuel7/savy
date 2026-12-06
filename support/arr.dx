@@ -1,5 +1,5 @@
 import "json"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 // Every key of both objects, with b's value where both have one.
 fn merge(a: json.Value, b: json.Value): json.Value {
@@ -50,5 +50,5 @@ private fn field(out: StringBuilder, key: string, value: json.Value): void {
         out.append(",")
     }
 
-    out.append(strings.quoted(key) + ":" + json.encode(value))
+    out.append(Str.quoted(key) + ":" + json.encode(value))
 }

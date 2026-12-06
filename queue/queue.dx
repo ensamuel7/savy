@@ -7,7 +7,7 @@ import "@/config/config"
 import "@/database/connection"
 import "@/queue/drivers/databaseDriver"
 import "@/queue/drivers/redisDriver"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 type Handler = fn(json.Value): void
 
@@ -282,7 +282,7 @@ private fn report(job: string, started: long, status: string, detail: string): v
 }
 
 private fn envelope(job: string, data: string, attempts: int): string {
-    return "{\"job\":" + strings.quoted(job) + ",\"data\":" + data + ",\"attempts\":" + attempts + "}"
+    return "{\"job\":" + Str.quoted(job) + ",\"data\":" + data + ",\"attempts\":" + attempts + "}"
 }
 
 private fn find(job: string): int {

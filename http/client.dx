@@ -2,7 +2,7 @@ import "http"
 import "json"
 import "num"
 import "time"
-import "@/support/strings"
+import "@/support/str" as "Str"
 
 struct Response {
     status: int
@@ -120,13 +120,13 @@ struct PendingRequest {
             attempts = 1
         }
 
-        let res: http.HttpResponse = http.requestWith(method, url, body, strings.join(all, "\n"), options)
+        let res: http.HttpResponse = http.requestWith(method, url, body, Str.join(all, "\n"), options)
         for (let i: int = 1; i < attempts && (res.statusCode == 0 || res.statusCode >= 500); i++) {
             if (sleepMs > 0) {
                 time.sleep(sleepMs)
             }
 
-            res = http.requestWith(method, url, body, strings.join(all, "\n"), options)
+            res = http.requestWith(method, url, body, Str.join(all, "\n"), options)
         }
 
         return Response { status: res.statusCode, body: res.body, headers: res.headers }
@@ -142,7 +142,7 @@ struct PendingRequest {
             parts.push(escape(k) + "=" + escape(data[k].asString()))
         }
 
-        return strings.join(parts, "&")
+        return Str.join(parts, "&")
     }
 }
 
