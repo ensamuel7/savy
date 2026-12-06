@@ -1,0 +1,54 @@
+import "json"
+import "@/support/strings"
+
+// Every key of both objects, with b's value where both have one.
+fn merge(a: json.Value, b: json.Value): json.Value {
+    let out = StringBuilder()
+    out.append("{")
+    foreach (a.keys() as k) {
+        if (!b.has(k)) {
+            field(out, k, a[k])
+        }
+    }
+
+    foreach (b.keys() as k) {
+        field(out, k, b[k])
+    }
+
+    out.append("}")
+    return json.decode(out.toString())
+}
+
+fn only(v: json.Value, keys: string[]): json.Value {
+    let out = StringBuilder()
+    out.append("{")
+    foreach (keys as k) {
+        if (v.has(k)) {
+            field(out, k, v[k])
+        }
+    }
+
+    out.append("}")
+    return json.decode(out.toString())
+}
+
+fn except(v: json.Value, keys: string[]): json.Value {
+    let out = StringBuilder()
+    out.append("{")
+    foreach (v.keys() as k) {
+        if (!keys.contains(k)) {
+            field(out, k, v[k])
+        }
+    }
+
+    out.append("}")
+    return json.decode(out.toString())
+}
+
+private fn field(out: StringBuilder, key: string, value: json.Value): void {
+    if (out.len() > 1) {
+        out.append(",")
+    }
+
+    out.append(strings.quoted(key) + ":" + json.encode(value))
+}

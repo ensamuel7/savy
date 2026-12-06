@@ -9,9 +9,12 @@ let listeners: Listener[] = []
 let queuedNames: string[] = []
 let queuedJobs: string[] = []
 
-fn listen(name: string, listener: Listener): void {
-    names.push(name)
-    listeners.push(listener)
+// Everything that hears an event, in the order it runs.
+fn listen(name: string, heard: Listener[]): void {
+    foreach (heard as listener) {
+        names.push(name)
+        listeners.push(listener)
+    }
 }
 
 fn listenQueued(name: string, jobName: string): void {

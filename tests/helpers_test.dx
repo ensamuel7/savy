@@ -1,3 +1,5 @@
+import "json"
+import "@/support/arr"
 import "@/support/str" as "Str"
 import "@/encryption/crypt"
 import "@/hashing/hash"
@@ -6,6 +8,11 @@ import "@/http/client"
 import "@/broadcasting/channels"
 
 fn main(): void {
+    let a: json.Value = json.decode("{\"x\":1,\"y\":2}")
+    let b: json.Value = json.decode("{\"y\":null,\"z\":\"three\"}")
+    assert(json.encode(arr.merge(a, b)) == "{\"x\":1,\"y\":null,\"z\":\"three\"}")
+    assert(json.encode(arr.only(a, ["y", "missing"])) == "{\"y\":2}")
+    assert(json.encode(arr.except(a, ["y"])) == "{\"x\":1}")
     assert(Str.slug("Hello World, Again!") == "hello-world-again")
     assert(Str.slug("  Ünïcode -- spaces  ", "_") == "n_code_spaces")
     assert(Str.camel("user_name") == "userName")

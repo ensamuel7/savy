@@ -199,6 +199,16 @@ private fn failure(
                 return "The " + name + " field must be a valid URL."
             }
         }
+        case "date": {
+            if (!isDate(text)) {
+                return "The " + name + " field must be a valid date."
+            }
+        }
+        case "array": {
+            if (!value.isArray()) {
+                return "The " + name + " field must be an array."
+            }
+        }
         case "alpha": {
             if (!text.isAlpha()) {
                 return "The " + name + " field must only contain letters."
@@ -363,4 +373,32 @@ private fn none(): Errors {
     let keys: string[] = []
     let messages: string[] = []
     return Errors { keys: keys, messages: messages }
+}
+
+// A calendar date written YYYY-MM-DD, as an HTML date input sends it.
+private fn isDate(text: string): bool {
+    if (text.len() != 10 || text.charAt(4) != '-' || text.charAt(7) != '-') {
+        return false
+    }
+
+    for (let i: int = 0; i < 10; i++) {
+        if (i != 4 && i != 7 && (text.charAt(i) < '0' || text.charAt(i) > '9')) {
+            return false
+        }
+    }
+
+    let year: int = str.toInt(text.substring(0, 4))
+    let month: int = str.toInt(text.substring(5, 7))
+    let day: int = str.toInt(text.substring(8, 10))
+    let days: int[] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    if (month < 1 || month > 12 || day < 1) {
+        return false
+    }
+
+    let most: int = days[month - 1]
+    if (month == 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) {
+        most = 29
+    }
+
+    return day <= most
 }

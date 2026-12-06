@@ -10,7 +10,7 @@ fn put(path: string, contents: string): bool {
 }
 
 fn get(path: string): string {
-    return file.read(path)
+    return file.readBytes(path)
 }
 
 fn exists(path: string): bool {

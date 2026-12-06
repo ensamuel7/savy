@@ -1,6 +1,8 @@
 import "http"
 import "json"
 import "num"
+import "str"
+import "@/http/response"
 import "@/support/strings"
 
 fn all(req: http.HttpRequest): json.Value {
@@ -65,6 +67,93 @@ fn has(req: http.HttpRequest, key: string): bool {
     return all(req).has(key)
 }
 
+// The keys named that the request sent, null ones included, so a PATCH changes only what it was given.
+fn only(req: http.HttpRequest, keys: string[]): json.Value {
+    let sent: json.Value = all(req)
+    let out = StringBuilder()
+    out.append("{")
+    foreach (keys as k) {
+        if (!sent.has(k)) {
+            continue
+        }
+
+        if (out.len() > 1) {
+            out.append(",")
+        }
+
+        out.append(strings.quoted(k) + ":" + json.encode(sent[k]))
+    }
+
+    out.append("}")
+    return json.decode(out.toString())
+}
+
+// A numeric route parameter, /tasks/:task read as id(req, "task"). Anything else is a 404, as no row could have that key.
+fn id(req: http.HttpRequest, name: string): long throws Exception {
+    let text: string = req.params.get(name)
+    let valid: bool = text.len() > 0 && text.len() < 19
+    for (let i: int = 0; i < text.len(); i++) {
+        let c: char = text.charAt(i)
+        if (c < '0' || c > '9') {
+            valid = false
+        }
+    }
+
+    if (!valid) {
+        response.abort(404)
+    }
+
+    return str.toLong(text)
+}
+
+struct UploadedFile {
+    name: string
+    contentType: string
+    contents: string
+
+    fn size(): int {
+        return contents.len()
+    }
+
+    fn extension(): string {
+        let dot: int = lastIndex(name, '.')
+        if (dot < 0) {
+            return ""
+        }
+
+        return name.substring(dot + 1, name.len()).toLower()
+    }
+}
+
+// The file a request carries as its whole body, named by ?name= or an X-File-Name header, as a browser's fetch(url, { body: file }) sends it. The body is read as bytes, so any file arrives whole.
+fn file(req: http.HttpRequest): UploadedFile? {
+    if (req.body.isEmpty()) {
+        return null
+    }
+
+    let name: string = query(req, "name")
+    if (name.isEmpty()) {
+        name = decode(req.headers.get("x-file-name"))
+    }
+
+    let base: string = name.replace("\\", "/")
+    let slash: int = lastIndex(base, '/')
+    if (slash >= 0) {
+        base = base.substring(slash + 1, base.len())
+    }
+
+    if (base.isEmpty()) {
+        base = "upload"
+    }
+
+    let type: string = req.headers.get("content-type")
+    if (type.isEmpty()) {
+        type = "application/octet-stream"
+    }
+
+    return UploadedFile { name: base, contentType: type, contents: req.body }
+}
+
 fn bearerToken(req: http.HttpRequest): string {
     let header: string = req.headers.get("authorization")
     if (!header.startsWith("Bearer ")) {
@@ -100,6 +189,16 @@ fn parsedBody(req: http.HttpRequest): json.Value {
     }
 
     return json.decode(req.body)
+}
+
+private fn lastIndex(s: string, c: char): int {
+    for (let i: int = s.len() - 1; i >= 0; i--) {
+        if (s.charAt(i) == c) {
+            return i
+        }
+    }
+
+    return -1
 }
 
 private fn pairsOf(text: string): string[] {
