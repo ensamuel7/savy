@@ -1,5 +1,6 @@
 import "@/config/config"
 import "@/mail/mail"
+import "@/notifications/notify"
 
 fn main(): void {
     config.set("mail.default", "array")
@@ -14,6 +15,20 @@ fn main(): void {
         assert(sent[0].recipients.len() == 1 && sent[0].title == "Hi" && sent[0].rich == "<p>rich</p>")
         assert(sent[1].recipients.len() == 2 && sent[1].recipients[1] == "grace@example.com")
         assert(base.plain.isEmpty())
+        assert(mail.to("").recipients.len() == 0)
+
+        // A notification's mail names no one; sent now or through the queue, it goes to the notified user.
+        config.set("queue.default", "sync")
+        notify.register()
+        let paid: notify.Notification = notify.newNotification("InvoicePaid")
+            .via(["mail"])
+            .mail(mail.subject("Invoice paid").text("Thanks."))
+        notify.send(notify.to(1, "ada@example.com"), paid)
+        notify.queue(notify.to(2, "grace@example.com"), paid)
+        let all: mail.Message[] = mail.sent()
+        assert(all.len() == 4)
+        assert(all[2].recipients.len() == 1 && all[2].recipients[0] == "ada@example.com")
+        assert(all[3].recipients.len() == 1 && all[3].recipients[0] == "grace@example.com")
     } catch (e: Exception) {
         assert(false)
     }

@@ -1309,7 +1309,7 @@ mail.queue(welcome)    // from a queue worker, so the request does not wait on t
 fn make(invoice: Invoice): notify.Notification {
     return notify.newNotification("InvoicePaid")
         .via(["mail", "database", "broadcast"])
-        .mail(mail.to("").subject("Invoice paid").text("Thanks for your payment."))
+        .mail(mail.subject("Invoice paid").text("Thanks for your payment."))
         .with({ invoiceId: invoice.id, amount: invoice.amount })
 }
 

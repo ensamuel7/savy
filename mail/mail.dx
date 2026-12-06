@@ -13,7 +13,10 @@ struct Message {
 
     fn to(address: string): Message {
         let all: string[] = recipients[:]
-        all.push(address)
+        if (!address.trim().isEmpty()) {
+            all.push(address.trim())
+        }
+
         return Message { recipients: all, title: title, plain: plain, rich: rich, sender: sender }
     }
 
@@ -47,7 +50,14 @@ fn connect(): void throws Exception {
 }
 
 fn to(address: string): Message {
-    return Message { recipients: [address], title: "", plain: "", rich: "", sender: "" }
+    let blank: Message = Message { recipients: [], title: "", plain: "", rich: "", sender: "" }
+    return blank.to(address)
+}
+
+// A message with no recipient yet, as a notification's mail is: it goes to whoever is notified.
+fn subject(text: string): Message {
+    let blank: Message = Message { recipients: [], title: "", plain: "", rich: "", sender: "" }
+    return blank.subject(text)
 }
 
 fn send(m: Message): void throws Exception {
