@@ -1,0 +1,95 @@
+import "file"
+import "fmt"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/database/query" as "builder"
+import "@/database/relation"
+import "@/database/schema"
+import "@/support/env"
+
+struct Genre {
+    id: long
+    name: string
+}
+
+struct Book {
+    id: long
+    title: string
+    genres: Genre[] `db:"-"`
+}
+
+fn genres(): builder.Query<Genre> {
+    return DB.model(Genre {}).orderBy("name")
+}
+
+fn books(): builder.Query<Book> {
+    return DB.model(Book {}).relations(relations)
+}
+
+fn relations(r: builder.Relations<Book>): void throws Exception {
+    relation.belongsToMany(r, "genres", genres())
+}
+
+fn connect(): void throws Exception {
+    let name: string = env.get("DB_CONNECTION", "sqlite")
+    if (name == "sqlite") {
+        file.remove("build/pivot-test.sqlite")
+    }
+
+    let base: string = "database.connections." + name + "."
+    config.set("database.default", name)
+    config.set(base + "driver", name)
+    config.set(base + "database", env.get("DB_DATABASE", "build/pivot-test.sqlite"))
+    config.set(base + "host", env.get("DB_HOST", "127.0.0.1"))
+    config.set(base + "port", env.get("DB_PORT", "5432"))
+    config.set(base + "username", env.get("DB_USERNAME", ""))
+    config.set(base + "password", env.get("DB_PASSWORD", ""))
+    DB.connect()
+}
+
+fn run(): void throws Exception {
+    connect()
+    foreach (["book_genre", "books", "genres"] as t) {
+        schema.dropIfExists(t)
+    }
+
+    schema.create("genres", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("name")
+    })
+    schema.create("books", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("title")
+    })
+    schema.create("book_genre", fn(t: &schema.Blueprint): void {
+        t.foreignId("book_id").constrained().cascadeOnDelete()
+        t.foreignId("genre_id").constrained().cascadeOnDelete()
+        t.unique(["book_id", "genre_id"])
+    })
+
+    let scifi: Genre = genres().create({ name: "Science fiction" })
+    let classic: Genre = genres().create({ name: "Classic" })
+    let dune: Book = books().create({ title: "Dune" })
+    let emma: Book = books().create({ title: "Emma" })
+    let blank: Book = books().create({ title: "Blank" })
+    DB.table("book_genre").insert({ bookId: dune.id, genreId: scifi.id })
+    DB.table("book_genre").insert({ bookId: dune.id, genreId: classic.id })
+    DB.table("book_genre").insert({ bookId: emma.id, genreId: classic.id })
+
+    let shelf: Book[] = books().with(["genres"]).orderBy("id").get()
+    assert(shelf.len() == 3)
+    assert(shelf[0].genres.len() == 2)
+    assert(shelf[0].genres[0].name == "Classic" && shelf[0].genres[1].name == "Science fiction")
+    assert(shelf[1].genres.len() == 1 && shelf[1].genres[0].id == classic.id)
+    assert(shelf[2].genres.len() == 0)
+    assert(blank.id > 0)
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+}

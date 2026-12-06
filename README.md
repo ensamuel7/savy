@@ -104,7 +104,7 @@ Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/mai
 
 ## Requirements
 
-dex 0.9.58. Savy is a dependency in the app's `dex.mod`. Its own dependencies are listed too, marked `// indirect`, because Dex reads only the app's `dex.mod`:
+dex 0.9.59. Savy is a dependency in the app's `dex.mod`. Its own dependencies are listed too, marked `// indirect`, because Dex reads only the app's `dex.mod`:
 
 ```
 require github.com/ensamuel7/savy v0.1.0 as savy

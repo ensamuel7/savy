@@ -260,6 +260,7 @@ fn ownerOf<P, C>(
     return indexed(rows, keysOf(rows, ownerKey))
 }
 
+// The related rows and which parent each belongs to, in one query: the related table joined to the pivot, the pivot's parent key read beside each row. A row two parents share comes back once for each.
 fn throughPivot<P, C>(
     parents: P[],
     related: query.Query<C>,
@@ -270,56 +271,24 @@ fn throughPivot<P, C>(
     relatedKey: string
 ): Many<C> throws Exception {
     let keys: string[] = keysOf(parents, parentKey)
-    let empty: int[] = []
-    let none: C[] = []
     if (keys.len() == 0) {
+        let none: C[] = []
         return grouped(none, keys)
     }
 
-    let ins: dexqu.Expr[] = []
-    foreach (keys as k) {
-        ins.push(dexqu.text(k))
+    let words: string[] = related.from.trim().split(" ")
+    let table: string = words[words.len() - 1]
+    let found: query.Along<C> = related
+        .join(pivot + " savy_pivot", "savy_pivot." + relatedPivotKey, "=", table + "." + relatedKey)
+        .whereIn("savy_pivot." + foreignPivotKey, keys)
+        .getAlong("savy_pivot." + foreignPivotKey + " AS savy_pivot_owner")
+
+    let positions: int[] = []
+    for (let i: int = 0; i < found.rows.len(); i++) {
+        positions.push(i)
     }
 
-    let st: int = connection.prepare(
-        dexqu.from(pivot)
-            .columns([foreignPivotKey, relatedPivotKey])
-            .where(dexqu.col(foreignPivotKey).in(ins))
-            .build(connection.grammar())
-    )
-    let owners: string[] = []
-    let targets: string[] = []
-    while (db.next(st)) {
-        let owner: string = db.col(st, 0)
-        let target: string = db.col(st, 1)
-        owners.push(owner)
-        targets.push(target)
-    }
-
-    connection.finalize(st)
-
-    let rows: C[] = []
-    let ids: string[] = distinct(targets)
-    if (ids.len() > 0) {
-        rows = related.keeping(relatedKey).whereIn(relatedKey, ids).get()
-    }
-
-    let at: map[string, int] = {}
-    let rowKeys: string[] = keysOf(rows, relatedKey)
-    for (let i: int = 0; i < rowKeys.len(); i++) {
-        at.set(rowKeys[i], i)
-    }
-
-    let memberOwners: string[] = []
-    let memberRows: int[] = empty
-    for (let i: int = 0; i < owners.len(); i++) {
-        if (at.has(targets[i])) {
-            memberOwners.push(owners[i])
-            memberRows.push(at.get(targets[i]))
-        }
-    }
-
-    return groupedBy(rows, memberOwners, memberRows)
+    return groupedBy(found.rows, found.values, positions)
 }
 
 fn keysOf<T>(rows: T[], column: string): string[] {

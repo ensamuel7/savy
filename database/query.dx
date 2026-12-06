@@ -26,6 +26,12 @@ struct Page<T> {
     prevPageUrl: string?
 }
 
+// Rows read with one more value beside each, which their struct has no field for.
+struct Along<T> {
+    rows: T[]
+    values: string[]
+}
+
 struct Constraint {
     columns: string[]
     conds: dexqu.Expr[]
@@ -477,6 +483,26 @@ struct Query<T> {
         }
     }
 
+    // The rows, each with the value of one more expression the struct has no field for, such as the pivot key a relationship groups its rows by.
+    fn getAlong(expression: string): Along<T> throws Exception {
+        let picked: string[] = projection()
+        let extra: dexqu.Expr[] = [dexqu.raw(expression)]
+        let st: int = connection.prepare(built(picked).select(extra).build(connection.grammar()))
+        let rows: T[] = []
+        let values: string[] = []
+        let read: fn(int, string[]): T = reader.read
+        let at: int = fields.len()
+        while (db.next(st)) {
+            rows.push(read(st, picked))
+            let value: string = db.col(st, at)
+            values.push(value)
+        }
+
+        connection.finalize(st)
+        fill(rows)
+        return Along<T> { rows: rows, values: values }
+    }
+
     fn get(): T[] throws Exception {
         let picked: string[] = projection()
         let st: int = connection.prepare(built(picked).build(connection.grammar()))
@@ -612,6 +638,15 @@ struct Query<T> {
         let ins: dexqu.Insert = dexqu.insertInto(from)
         foreach (values.keys() as c) {
             ins = ins.set(Str.snake(c), literal(values[c]))
+        }
+
+        // A table without an id, such as a pivot, has nothing to hand back but whether the row went in.
+        if (!fields.contains("id")) {
+            if (connection.run(ins.build(connection.grammar())) < 1) {
+                throw Exception("Could not insert into " + from)
+            }
+
+            return 0
         }
 
         if (connection.grammar() != dexqu.Dialect.MySQL) {
