@@ -5,6 +5,7 @@ import "json"
 import "str"
 import "time"
 import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/cache/memo"
 import "@/database/connection"
 import "@/http/request"
 import "@/http/response"
@@ -77,25 +78,22 @@ fn find(plainText: string): Token? throws Exception {
         return null
     }
 
-    let st: int = connection.prepare(
-        dexqu.from("personal_access_tokens")
-            .columns(["tokenable_id", "name", "token", "abilities", "last_used_at", "expires_at", "created_at"])
-            .where(dexqu.col("id").eq(dexqu.bigint(id)))
-            .build(connection.grammar())
-    )
-    if (!db.next(st)) {
-        connection.finalize(st)
+    // The row is kept for a few seconds, as every request reads it; the secret and expiry are still checked each time.
+    let row: string = memo.remember("warden:token:" + id, 30, fn(): string {
+        return stored(id)
+    })
+    if (row.isEmpty()) {
         return null
     }
 
-    let userId: long = db.col(st, 0)
-    let name: string = db.col(st, 1)
-    let hashed: string = db.col(st, 2)
-    let abilities: string = db.col(st, 3)
-    let lastUsed: long = db.col(st, 4)
-    let expires: long = db.col(st, 5)
-    let created: long = db.col(st, 6)
-    connection.finalize(st)
+    let fields: json.Value = json.decode(row)
+    let userId: long = fields["userId"].asLong()
+    let name: string = fields["name"].asString()
+    let hashed: string = fields["token"].asString()
+    let abilities: string = fields["abilities"].asString()
+    let lastUsed: long = fields["lastUsed"].asLong()
+    let expires: long = fields["expires"].asLong()
+    let created: long = fields["created"].asLong()
 
     let now: long = time.unixNow()
     if (!crypto.secureEquals(hashed, crypto.sha256Hex(secret)) || (expires > 0 && expires <= now)) {
@@ -104,6 +102,7 @@ fn find(plainText: string): Token? throws Exception {
 
     if (now - lastUsed >= 60) {
         connection.run(dexqu.update("personal_access_tokens").set("last_used_at", dexqu.bigint(now)).where(dexqu.col("id").eq(dexqu.bigint(id))).build(connection.grammar()))
+        memo.forget("warden:token:" + id)
         lastUsed = now
     }
 
@@ -156,10 +155,13 @@ fn getTokens(userId: long): Token[] throws Exception {
 
 fn revoke(tokenId: long): void throws Exception {
     connection.run(dexqu.deleteFrom("personal_access_tokens").where(dexqu.col("id").eq(dexqu.bigint(tokenId))).build(connection.grammar()))
+    memo.forget("warden:token:" + tokenId)
 }
 
 fn revokeAll(userId: long): int throws Exception {
-    return connection.run(dexqu.deleteFrom("personal_access_tokens").where(dexqu.col("tokenable_id").eq(dexqu.bigint(userId))).build(connection.grammar()))
+    let gone: int = connection.run(dexqu.deleteFrom("personal_access_tokens").where(dexqu.col("tokenable_id").eq(dexqu.bigint(userId))).build(connection.grammar()))
+    memo.forgetStartingWith("warden:token:")
+    return gone
 }
 
 fn pruneExpired(): int throws Exception {
@@ -209,4 +211,28 @@ fn abilitiesText(t: Token): string {
     }
 
     return "[" + Str.join(quoted, ",") + "]"
+}
+
+// A token's row as JSON, or "" when there is none.
+private fn stored(id: long): string throws Exception {
+    let st: int = connection.prepare(
+        dexqu.from("personal_access_tokens")
+            .columns(["tokenable_id", "name", "token", "abilities", "last_used_at", "expires_at", "created_at"])
+            .where(dexqu.col("id").eq(dexqu.bigint(id)))
+            .build(connection.grammar())
+    )
+    if (!db.next(st)) {
+        connection.finalize(st)
+        return ""
+    }
+
+    let userId: long = db.col(st, 0)
+    let name: string = db.col(st, 1)
+    let hashed: string = db.col(st, 2)
+    let abilities: string = db.col(st, 3)
+    let lastUsed: long = db.col(st, 4)
+    let expires: long = db.col(st, 5)
+    let created: long = db.col(st, 6)
+    connection.finalize(st)
+    return json.encode({ userId: userId, name: name, token: hashed, abilities: abilities, lastUsed: lastUsed, expires: expires, created: created })
 }

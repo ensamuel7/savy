@@ -1,0 +1,56 @@
+import "num"
+import "time"
+
+let lock: mutex = mutex
+let values: map[string, string] = {}
+let expires: map[string, long] = {}
+
+// A value kept in this process for some seconds, worked out by compute when it is missing or has lapsed. For what every
+// request reads and rarely changes, such as a token's user or their permissions: no store to reach, so no round trip.
+// Each process keeps its own, so a change made elsewhere shows within the seconds given; forget clears it here at once.
+fn remember(key: string, seconds: int, compute: fn(): string): string {
+    let now: long = time.unixNow()
+    lock.lock()
+    let found: bool = values.has(key) && expires.get(key) > now
+    let value: string = ""
+    if (found) {
+        value = values.get(key)
+    }
+
+    lock.unlock()
+    if (found) {
+        return value
+    }
+
+    value = compute()
+    lock.lock()
+    values.set(key, value)
+    expires.set(key, now + num.toLong(seconds))
+    lock.unlock()
+    return value
+}
+
+fn forget(key: string): void {
+    lock.lock()
+    values.remove(key)
+    expires.remove(key)
+    lock.unlock()
+}
+
+// Forgets every key that starts with the prefix, such as every user's permissions when a role changes.
+fn forgetStartingWith(prefix: string): void {
+    lock.lock()
+    let gone: string[] = []
+    foreach (values.keys() as k) {
+        if (k.startsWith(prefix)) {
+            gone.push(k)
+        }
+    }
+
+    foreach (gone as k) {
+        values.remove(k)
+        expires.remove(k)
+    }
+
+    lock.unlock()
+}

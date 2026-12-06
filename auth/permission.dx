@@ -1,3 +1,5 @@
+import "@/cache/memo"
+import "@/support/str" as "Str"
 import "@/database/query"
 import "@/http/response"
 
@@ -72,6 +74,7 @@ fn rolesFor(teamId: long): Role[] throws Exception {
 
 fn deleteRole(id: long): void throws Exception {
     roles().where("id", "=", "${id}").delete()
+    memo.forgetStartingWith("permission:")
 }
 
 // Gives the role exactly these permissions. A name the app never defined is refused, so a typo cannot grant nothing silently.
@@ -90,6 +93,7 @@ fn syncPermissions(roleId: long, grants: string[]): void throws Exception {
     foreach (ids as id) {
         query.table("permission_role").upsert({ permissionId: id, roleId: roleId }, ["permission_id", "role_id"])
     }
+    memo.forgetStartingWith("permission:")
 }
 
 fn assignRole(userId: long, roleId: long, teamId: long = everywhere): void throws Exception {
@@ -97,6 +101,7 @@ fn assignRole(userId: long, roleId: long, teamId: long = everywhere): void throw
         { roleId: roleId, userId: userId, teamId: teamId },
         ["user_id", "team_id", "role_id"]
     )
+    memo.forgetStartingWith("permission:")
 }
 
 fn removeRole(userId: long, roleId: long, teamId: long = everywhere): void throws Exception {
@@ -105,12 +110,14 @@ fn removeRole(userId: long, roleId: long, teamId: long = everywhere): void throw
         .where("role_id", "=", "${roleId}")
         .where("team_id", "=", "${teamId}")
         .delete()
+    memo.forgetStartingWith("permission:")
 }
 
 // Replaces whatever roles the user holds in the team with this one, as a member's role is changed.
 fn syncRole(userId: long, roleId: long, teamId: long): void throws Exception {
     query.table("role_user").where("user_id", "=", "${userId}").where("team_id", "=", "${teamId}").delete()
     assignRole(userId, roleId, teamId)
+    memo.forgetStartingWith("permission:")
 }
 
 fn rolesOf(userId: long, teamId: long = everywhere): Role[] throws Exception {
@@ -127,27 +134,41 @@ fn rolesOf(userId: long, teamId: long = everywhere): Role[] throws Exception {
     return held
 }
 
-// Every permission the user holds in the team, through any role: the team's own and the global ones.
-fn permissionsOf(userId: long, teamId: long = everywhere): string[] throws Exception {
-    let granted: Granted[] = query.rows(
+// Every permission the user holds in the team, through any role: the team's own and the global ones. Kept for a few
+// seconds, as every authorized request asks; any change to roles here forgets them at once.
+fn permissionsOf(userId: long, teamId: long = everywhere): string[] {
+    let joined: string = memo.remember("permission:" + userId + ":" + teamId, 30, fn(): string {
+        return Str.join(granted(userId, teamId), "\n")
+    })
+
+    let names: string[] = []
+    if (!joined.isEmpty()) {
+        names = joined.split("\n")
+    }
+
+    return names
+}
+
+private fn granted(userId: long, teamId: long): string[] throws Exception {
+    let rows: Granted[] = query.rows(
         Granted {},
         "SELECT DISTINCT p.name FROM role_user ru JOIN permission_role pr ON pr.role_id = ru.role_id JOIN permissions p ON p.id = pr.permission_id WHERE ru.user_id = ? AND ru.team_id IN (?, 0)",
         ["${userId}", "${teamId}"]
     )
 
     let names: string[] = []
-    foreach (granted as g) {
+    foreach (rows as g) {
         names.push(g.name)
     }
 
     return names
 }
 
-fn can(userId: long, ability: string, teamId: long = everywhere): bool throws Exception {
+fn can(userId: long, ability: string, teamId: long = everywhere): bool {
     return allows(permissionsOf(userId, teamId), ability)
 }
 
-fn cannot(userId: long, ability: string, teamId: long = everywhere): bool throws Exception {
+fn cannot(userId: long, ability: string, teamId: long = everywhere): bool {
     return !can(userId, ability, teamId)
 }
 

@@ -145,16 +145,20 @@ fn quoted(s: string): string {
     return text.substring(1, text.len() - 1)
 }
 
+// Reads characters rather than slicing a string for each: every query names its columns through it.
 fn snake(name: string): string {
     let out = StringBuilder()
     for (let i: int = 0; i < name.len(); i++) {
-        let c: string = name.substring(i, i + 1)
-        let lower: string = c.toLower()
-        if (c != lower && i > 0) {
-            out.append("_")
-        }
+        let c: char = name.charAt(i)
+        if (c >= 'A' && c <= 'Z') {
+            if (i > 0) {
+                out.append('_')
+            }
 
-        out.append(lower)
+            out.append(num.toChar(num.toInt(c) + 32))
+        } else {
+            out.append(c)
+        }
     }
 
     return out.toString()
