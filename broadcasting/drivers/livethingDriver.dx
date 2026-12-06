@@ -1,5 +1,6 @@
 import "http"
 import "json"
+import "ws"
 import "github.com/ensamuel7/dex-modules/livething"
 import "@/auth/warden"
 import "@/broadcasting/channels"
@@ -55,13 +56,28 @@ fn kick(user: long, from: string[], reason: string): int {
     let n: int = 0
     foreach (from as channel) {
         foreach (livething.membersOf(channel) as connId) {
-            if (ownerOf(connId) == "${user}" && livething.kick(connId, channel, reason)) {
+            if (ownerOf(connId) == "${user}" && kicked(connId, channel, reason)) {
                 n++
             }
         }
     }
 
     return n
+}
+
+// livething.kick (v0.2.0) reads the channel's family after the connection has left it, and the last member leaving
+// forgets the family, so a lone subscriber's __kicked__ named none and @livething/client never handed it to onKicked.
+private fn kicked(connId: string, channel: string, reason: string): bool {
+    let fd: int = livething.fdOfId(connId)
+    let family: string = livething.familyOf(channel)
+    if (fd < 0 || !livething.leave(fd, channel)) {
+        return false
+    }
+
+    let detail: json.Value = { reason: reason }
+    let text: string = livething.frame("__kicked__", detail, livething.channelMeta(channel, family))
+    ws.send(livething.socketOf(fd), text)
+    return true
 }
 
 // Closes every connection signed in with one of the tokens, or, with user given, every connection of that user.
