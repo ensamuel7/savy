@@ -1,0 +1,64 @@
+import "http"
+import "@/config/config"
+
+type Handler = fn(http.HttpRequest): http.HttpResponse
+
+// Headers that close off the browser attacks a response can invite: content sniffing, framing (clickjacking), leaking the
+// page address to other sites, and, on HTML, any script, style or connection from somewhere the app did not choose.
+// A header the handler set itself is left as it is.
+fn headers(req: http.HttpRequest, next: Handler): http.HttpResponse {
+    let res: http.HttpResponse = next(req)
+    res.headers = add(res.headers, "X-Content-Type-Options", "nosniff")
+    res.headers = add(res.headers, "X-Frame-Options", "DENY")
+    res.headers = add(res.headers, "Referrer-Policy", "strict-origin-when-cross-origin")
+    res.headers = add(res.headers, "Cross-Origin-Opener-Policy", "same-origin")
+    res.headers = add(res.headers, "Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+
+    if (req.headers.get("x-forwarded-proto") == "https") {
+        res.headers = add(res.headers, "Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    }
+
+    if (res.contentType.startsWith("text/html")) {
+        res.headers = add(res.headers, "Content-Security-Policy", config.get("security.csp", strictPolicy()))
+    }
+
+    return res
+}
+
+// Lets the origins named call the API from a browser, a token sent as a header. A preflight is answered here, before any route.
+fn cors(origins: string[]): fn(http.HttpRequest, Handler): http.HttpResponse {
+    return fn(req: http.HttpRequest, next: Handler): http.HttpResponse {
+        let origin: string = req.headers.get("origin")
+        let allowed: bool = origins.contains("*") || origins.contains(origin)
+        if (req.method == "OPTIONS" && allowed) {
+            return http.responseWith(204, "", "text/plain", allow(origin, ""))
+        }
+
+        let res: http.HttpResponse = next(req)
+        if (allowed && !origin.isEmpty()) {
+            res.headers = allow(origin, res.headers)
+        }
+
+        return res
+    }
+}
+
+fn strictPolicy(): string {
+    return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+}
+
+private fn allow(origin: string, headers: string): string {
+    let out: string = add(headers, "Access-Control-Allow-Origin", origin)
+    out = add(out, "Vary", "Origin")
+    out = add(out, "Access-Control-Allow-Headers", "Authorization, Content-Type, X-File-Name")
+    out = add(out, "Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+    return add(out, "Access-Control-Max-Age", "600")
+}
+
+private fn add(headers: string, name: string, value: string): string {
+    if (headers.toLower().contains(name.toLower() + ":")) {
+        return headers
+    }
+
+    return http.header(headers, name, value)
+}

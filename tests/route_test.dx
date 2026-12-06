@@ -1,0 +1,80 @@
+import "fmt"
+import "http"
+import "@/http/response"
+import "@/http/security"
+import "@/routing/route"
+
+struct Person {
+    id: long
+}
+
+fn who(req: http.HttpRequest): Person? {
+    if (req.headers.get("authorization").isEmpty()) {
+        return null
+    }
+
+    return Person { id: 7 }
+}
+
+fn gate(req: http.HttpRequest, me: Person, ability: string): void throws Exception {
+    response.abortUnless(ability == "boards.view", 403)
+}
+
+fn show(req: http.HttpRequest, me: Person): http.HttpResponse {
+    return response.ok({ id: me.id })
+}
+
+fn main(): void {
+    let api = route.guard(who).prefix("/api").authorizeWith(gate)
+    api.get("/open", show)
+    api.get("/boards/:board", show).can("boards.view")
+    api.delete("/boards/:board", show).can("boards.delete")
+    assert(route.registered().len() == 3)
+    assert(route.registered()[1].path == "/api/boards/:board")
+
+    let headers: map[string, string] = {}
+    headers["authorization"] = "Bearer x"
+    let params: map[string, string] = {}
+    let req: http.HttpRequest = http.HttpRequest { method: "GET", path: "", body: "", query: "", params: params, headers: headers }
+
+    let allowed: route.Handler = route.registered()[1].handler
+    assert(allowed(req).statusCode == 200)
+
+    let refused: bool = false
+    try {
+        let denied: route.Handler = route.registered()[2].handler
+        denied(req)
+    } catch (e: response.HttpException) {
+        refused = e.status == 403
+    }
+
+    assert(refused)
+
+    let page: route.Handler = fn(r: http.HttpRequest): http.HttpResponse {
+        return http.response(200, "<p>hi</p>", "text/html; charset=utf-8")
+    }
+
+    let jsonApi: route.Handler = fn(r: http.HttpRequest): http.HttpResponse {
+        return http.responseWith(200, "{}", "application/json", http.header("", "X-Frame-Options", "SAMEORIGIN"))
+    }
+
+    let html: http.HttpResponse = security.headers(req, page)
+    assert(html.headers.contains("Content-Security-Policy: default-src 'self'"))
+    assert(html.headers.contains("X-Content-Type-Options: nosniff"))
+
+    let json: http.HttpResponse = security.headers(req, jsonApi)
+    assert(!json.headers.contains("Content-Security-Policy"))
+    assert(json.headers.contains("X-Frame-Options: SAMEORIGIN") && !json.headers.contains("DENY"))
+
+    let preflight: map[string, string] = {}
+    preflight["origin"] = "https://tools.example.com"
+    let options: http.HttpRequest = http.HttpRequest { method: "OPTIONS", path: "", body: "", query: "", params: params, headers: preflight }
+    let cors = security.cors(["https://tools.example.com"])
+    let answered: http.HttpResponse = cors(options, jsonApi)
+    assert(answered.statusCode == 204 && answered.headers.contains("Access-Control-Allow-Origin: https://tools.example.com"))
+
+    preflight["origin"] = "https://evil.example.com"
+    let other: http.HttpRequest = http.HttpRequest { method: "GET", path: "", body: "", query: "", params: params, headers: preflight }
+    assert(!cors(other, jsonApi).headers.contains("Access-Control-Allow-Origin"))
+    fmt.println("ok")
+}

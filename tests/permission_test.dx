@@ -1,0 +1,227 @@
+import "crypto"
+import "file"
+import "fmt"
+import "http"
+import "json"
+import "@/auth/permission"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/database/schema"
+import "@/http/request"
+import "@/http/response"
+import "@/support/env"
+
+struct Card {
+    id: long
+    boardId: long
+    title: string
+    createdAt: string
+    updatedAt: string
+}
+
+fn connect(): void throws Exception {
+    let name: string = env.get("DB_CONNECTION", "sqlite")
+    if (name == "sqlite") {
+        file.remove("build/permission-test.sqlite")
+    }
+
+    let base: string = "database.connections." + name + "."
+    config.set("database.default", name)
+    config.set(base + "driver", name)
+    config.set(base + "database", env.get("DB_DATABASE", "build/permission-test.sqlite"))
+    config.set(base + "host", env.get("DB_HOST", "127.0.0.1"))
+    config.set(base + "port", env.get("DB_PORT", "5432"))
+    config.set(base + "username", env.get("DB_USERNAME", ""))
+    config.set(base + "password", env.get("DB_PASSWORD", ""))
+    DB.connect()
+}
+
+fn tables(): void throws Exception {
+    foreach (["role_user", "permission_role", "roles", "permissions", "cards"] as t) {
+        schema.dropIfExists(t)
+    }
+
+    schema.create("permissions", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("name").unique()
+        t.string("description").default("")
+    })
+    schema.create("roles", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.bigInteger("team_id").default("0")
+        t.string("name")
+        t.string("description").default("")
+        t.unique(["team_id", "name"])
+    })
+    schema.create("permission_role", fn(t: &schema.Blueprint): void {
+        t.foreignId("permission_id").constrained().cascadeOnDelete()
+        t.foreignId("role_id").constrained().cascadeOnDelete()
+        t.unique(["permission_id", "role_id"])
+        t.index(["role_id"])
+    })
+    schema.create("role_user", fn(t: &schema.Blueprint): void {
+        t.foreignId("role_id").constrained().cascadeOnDelete()
+        t.bigInteger("user_id")
+        t.bigInteger("team_id").default("0")
+        t.unique(["user_id", "team_id", "role_id"])
+    })
+    schema.create("cards", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.bigInteger("board_id")
+        t.string("title")
+        t.timestamps()
+        t.index(["board_id", "title"])
+    })
+}
+
+fn rbac(): void throws Exception {
+    permission.define(["tasks.create", "tasks.delete", "boards.manage", "team.manage"])
+    permission.define(["tasks.create"])
+    assert(permission.permissions().count() == 4)
+
+    let owner = permission.createRole("Owner", ["team.manage", "boards.manage"], 0)
+    let editor = permission.createRole("Editor", ["tasks.create"], 7)
+    assert(editor.permissions.len() == 1 && editor.teamId == 7)
+
+    permission.assignRole(1, editor.id, 7)
+    permission.assignRole(1, editor.id, 7)
+    assert(permission.can(1, "tasks.create", 7))
+    assert(permission.cannot(1, "tasks.create", 8))
+    assert(permission.cannot(1, "tasks.delete", 7))
+    assert(permission.hasRole(1, "Editor", 7))
+
+    permission.assignRole(2, owner.id)
+    assert(permission.can(2, "boards.manage", 99))
+    assert(permission.rolesFor(7).len() == 2)
+
+    permission.syncPermissions(editor.id, ["tasks.create", "tasks.delete"])
+    assert(permission.can(1, "tasks.delete", 7))
+
+    let refused: bool = false
+    try {
+        permission.syncPermissions(editor.id, ["tasks.fly"])
+    } catch (e: Exception) {
+        refused = e.message.contains("tasks.fly")
+    }
+
+    assert(refused)
+
+    let status: int = 0
+    try {
+        permission.authorize(1, "team.manage", 7)
+    } catch (e: response.HttpException) {
+        status = e.status
+    }
+
+    assert(status == 403)
+
+    permission.syncRole(1, owner.id, 7)
+    assert(!permission.hasRole(1, "Editor", 7) && permission.can(1, "team.manage", 7))
+
+    assert(permission.allows(["*"], "anything"))
+    assert(permission.allows(["tasks.*"], "tasks.move"))
+    assert(!permission.allows(["tasks.*"], "taskset.move"))
+}
+
+fn writes(): void throws Exception {
+    let cards = DB.model(Card {})
+    let made: Card = cards.create({ boardId: 3, title: "Camel keys" })
+    assert(made.boardId == 3 && !made.createdAt.isEmpty())
+    cards.where("id", "=", "${made.id}").update({ boardId: 4 })
+    assert(cards.findOrFail(made.id).boardId == 4)
+
+    let status: int = 0
+    try {
+        cards.findOrFail(999)
+    } catch (e: response.HttpException) {
+        status = e.status
+        assert(e.message == "No query results for model [Card] 999")
+    }
+
+    assert(status == 404)
+
+    let rolledBack: bool = false
+    try {
+        DB.transaction(fn(): Card {
+            let card: Card = DB.model(Card {}).create({ boardId: 5, title: "Never kept" })
+            response.abort(409, "Stop")
+            return card
+        })
+    } catch (e: response.HttpException) {
+        rolledBack = e.status == 409
+    }
+
+    assert(rolledBack)
+    assert(cards.where("board_id", "=", "5").count() == 0)
+
+    let kept: Card = DB.transaction(fn(): Card {
+        return DB.model(Card {}).create({ boardId: 6, title: "Kept" })
+    })
+    assert(kept.boardId == 6 && cards.where("board_id", "=", "6").count() == 1)
+}
+
+fn requests(): void throws Exception {
+    let params: map[string, string] = {}
+    params["task"] = "42"
+    let headers: map[string, string] = {}
+    headers["content-type"] = "application/json"
+    let req: http.HttpRequest = http.HttpRequest {
+        method: "PATCH",
+        path: "/tasks/42",
+        body: "{\"title\":\"New\",\"dueOn\":null,\"extra\":1}",
+        query: "",
+        params: params,
+        headers: headers
+    }
+
+    let picked: json.Value = request.only(req, ["title", "dueOn", "points"])
+    assert(picked.keys().len() == 2 && picked["dueOn"].isNull())
+
+    try {
+        assert(request.id(req, "task") == 42)
+    } catch (e: Exception) {
+        assert(false)
+    }
+
+    let bad: map[string, string] = {}
+    bad["task"] = "4x"
+    let status: int = 0
+    try {
+        request.id(
+            http.HttpRequest { method: "GET", path: "", body: "", query: "", params: bad, headers: headers },
+            "task"
+        )
+    } catch (e: response.HttpException) {
+        status = e.status
+    }
+
+    assert(status == 404)
+
+    let upload: map[string, string] = {}
+    upload["content-type"] = "image/png"
+    upload["x-file-name"] = "my%20photo.PNG"
+    let png: string = crypto.base64Decode("iVBORwAAZGF0YQ==")
+    let f: request.UploadedFile? = request.file(
+        http.HttpRequest { method: "POST", path: "", body: png, query: "", params: params, headers: upload }
+    )
+    if (f == null) {
+        assert(false)
+        return
+    }
+
+    assert(f.name == "my photo.PNG" && f.extension() == "png" && f.contentType == "image/png")
+    assert(f.size() == png.len())
+}
+
+fn main(): void {
+    try {
+        connect()
+        tables()
+        rbac()
+        writes()
+        requests()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+}

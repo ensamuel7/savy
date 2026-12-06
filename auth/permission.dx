@@ -1,0 +1,197 @@
+import "@/database/query"
+import "@/http/response"
+
+struct Role {
+    id: long
+    teamId: long
+    name: string
+    description: string
+    permissions: string[] `db:"-"`
+}
+
+struct Permission {
+    id: long
+    name: string
+    description: string
+}
+
+struct Granted {
+    name: string
+}
+
+struct Assigned {
+    roleId: long
+    teamId: long
+}
+
+// The scope of a role given to no team in particular: it applies in every team.
+let everywhere: long = 0
+
+fn roles(): query.Query<Role> {
+    return query.model(Role {}, "roles")
+}
+
+fn permissions(): query.Query<Permission> {
+    return query.model(Permission {}, "permissions")
+}
+
+// Registers the permissions the app checks, so roles can be given them. Names already known are left as they are.
+fn define(names: string[]): void throws Exception {
+    foreach (names as name) {
+        permissions().upsert({ name: name, description: "" }, ["name"], ["name"])
+    }
+}
+
+fn createRole(
+    name: string,
+    grants: string[],
+    teamId: long = everywhere,
+    description: string = ""
+): Role throws Exception {
+    let id: long = roles().insert({ teamId: teamId, name: name, description: description })
+    syncPermissions(id, grants)
+    return findRole(id)
+}
+
+fn findRole(id: long): Role throws Exception {
+    let role: Role = roles().findOrFail(id)
+    role.permissions = grantedTo(id)
+    return role
+}
+
+// The roles a team can hand out, its own and the global ones, each with its permissions.
+fn rolesFor(teamId: long): Role[] throws Exception {
+    let found: Role[] = roles().whereRaw("team_id = ? OR team_id = 0", ["${teamId}"]).orderBy("id").get()
+
+    for (let i: int = 0; i < found.len(); i++) {
+        found[i].permissions = grantedTo(found[i].id)
+    }
+
+    return found
+}
+
+fn deleteRole(id: long): void throws Exception {
+    roles().where("id", "=", "${id}").delete()
+}
+
+// Gives the role exactly these permissions. A name the app never defined is refused, so a typo cannot grant nothing silently.
+fn syncPermissions(roleId: long, grants: string[]): void throws Exception {
+    let ids: long[] = []
+    foreach (grants as name) {
+        let found: Permission? = permissions().where("name", "=", name).first()
+        if (found == null) {
+            throw Exception("There is no permission named [" + name + "]")
+        }
+
+        ids.push(found.id)
+    }
+
+    query.table("permission_role").where("role_id", "=", "${roleId}").delete()
+    foreach (ids as id) {
+        query.table("permission_role").upsert({ permissionId: id, roleId: roleId }, ["permission_id", "role_id"])
+    }
+}
+
+fn assignRole(userId: long, roleId: long, teamId: long = everywhere): void throws Exception {
+    query.table("role_user").upsert(
+        { roleId: roleId, userId: userId, teamId: teamId },
+        ["user_id", "team_id", "role_id"]
+    )
+}
+
+fn removeRole(userId: long, roleId: long, teamId: long = everywhere): void throws Exception {
+    query.table("role_user")
+        .where("user_id", "=", "${userId}")
+        .where("role_id", "=", "${roleId}")
+        .where("team_id", "=", "${teamId}")
+        .delete()
+}
+
+// Replaces whatever roles the user holds in the team with this one, as a member's role is changed.
+fn syncRole(userId: long, roleId: long, teamId: long): void throws Exception {
+    query.table("role_user").where("user_id", "=", "${userId}").where("team_id", "=", "${teamId}").delete()
+    assignRole(userId, roleId, teamId)
+}
+
+fn rolesOf(userId: long, teamId: long = everywhere): Role[] throws Exception {
+    let held: Role[] = query.rows(
+        Role {},
+        "SELECT r.id, r.team_id, r.name, r.description FROM roles r JOIN role_user ru ON ru.role_id = r.id WHERE ru.user_id = ? AND ru.team_id IN (?, 0) ORDER BY r.id",
+        ["${userId}", "${teamId}"]
+    )
+
+    for (let i: int = 0; i < held.len(); i++) {
+        held[i].permissions = grantedTo(held[i].id)
+    }
+
+    return held
+}
+
+// Every permission the user holds in the team, through any role: the team's own and the global ones.
+fn permissionsOf(userId: long, teamId: long = everywhere): string[] throws Exception {
+    let granted: Granted[] = query.rows(
+        Granted {},
+        "SELECT DISTINCT p.name FROM role_user ru JOIN permission_role pr ON pr.role_id = ru.role_id JOIN permissions p ON p.id = pr.permission_id WHERE ru.user_id = ? AND ru.team_id IN (?, 0)",
+        ["${userId}", "${teamId}"]
+    )
+
+    let names: string[] = []
+    foreach (granted as g) {
+        names.push(g.name)
+    }
+
+    return names
+}
+
+fn can(userId: long, ability: string, teamId: long = everywhere): bool throws Exception {
+    return allows(permissionsOf(userId, teamId), ability)
+}
+
+fn cannot(userId: long, ability: string, teamId: long = everywhere): bool throws Exception {
+    return !can(userId, ability, teamId)
+}
+
+// Answers 403 unless the user holds the permission.
+fn authorize(userId: long, ability: string, teamId: long = everywhere): void throws Exception {
+    response.abortUnless(can(userId, ability, teamId), 403)
+}
+
+fn hasRole(userId: long, name: string, teamId: long = everywhere): bool throws Exception {
+    foreach (rolesOf(userId, teamId) as r) {
+        if (r.name == name) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a set of granted names covers an ability: "*" covers everything, "tasks.*" every ability under tasks.
+fn allows(granted: string[], ability: string): bool {
+    foreach (granted as g) {
+        if (g == "*" || g == ability) {
+            return true
+        }
+
+        if (g.endsWith(".*") && ability.startsWith(g.substring(0, g.len() - 1))) {
+            return true
+        }
+    }
+
+    return false
+}
+
+private fn grantedTo(roleId: long): string[] throws Exception {
+    let granted: Granted[] = query.rows(
+        Granted {},
+        "SELECT p.name FROM permission_role pr JOIN permissions p ON p.id = pr.permission_id WHERE pr.role_id = ? ORDER BY p.name",
+        ["${roleId}"]
+    )
+
+    let names: string[] = []
+    foreach (granted as g) {
+        names.push(g.name)
+    }
+
+    return names
+}

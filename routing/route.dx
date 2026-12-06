@@ -1,5 +1,6 @@
 import "fmt"
 import "http"
+import "@/http/response"
 
 type Handler = fn(http.HttpRequest): http.HttpResponse
 type Middleware = fn(http.HttpRequest, Handler): http.HttpResponse
@@ -17,6 +18,12 @@ struct Group {
 
 let routes: Route[] = []
 let groups: Group[] = []
+let fallbacks: Handler[] = []
+let everywhere: Middleware[] = []
+
+fn aroundEverything(around: Middleware[]): void {
+    everywhere = around
+}
 
 fn get(path: string, handler: Handler): void {
     add("GET", path, handler)
@@ -72,12 +79,25 @@ fn wrap(mw: Middleware, next: Handler): Handler {
     }
 }
 
+// Answers what no route matched, such as a single-page app's own paths.
+fn fallback(handler: Handler): void {
+    fallbacks.push(handler)
+}
+
 fn serve(port: int): void {
     foreach (routes as r) {
-        http.route(r.method, r.path, rescued(r.handler))
+        http.route(r.method, r.path, rescued(through(everywhere, r.handler)))
+    }
+
+    if (fallbacks.len() > 0) {
+        http.notFound(rescued(through(everywhere, fallbacks[fallbacks.len() - 1])))
     }
 
     http.listen(port)
+}
+
+fn registered(): Route[] {
+    return routes
 }
 
 fn list(): void {
@@ -90,6 +110,8 @@ private fn rescued(handler: Handler): Handler {
     return fn(req: http.HttpRequest): http.HttpResponse {
         try {
             return handler(req)
+        } catch (e: response.HttpException) {
+            return response.send(e.status, { message: e.message })
         } catch (e: Exception) {
             fmt.println("[" + req.method + " " + req.path + "] " + e.message)
             return http.response(500, "{\"error\":\"Server error\"}", "application/json")
@@ -101,9 +123,10 @@ struct Guarded<C> {
     check: fn(http.HttpRequest): C?
     base: string
     stack: Middleware[]
+    gate: fn(http.HttpRequest, C, string): void
 
     fn prefix(path: string): Guarded<C> {
-        return Guarded<C> { check: check, base: base + path, stack: stack }
+        return Guarded<C> { check: check, base: base + path, stack: stack, gate: gate }
     }
 
     fn middleware(more: Middleware[]): Guarded<C> {
@@ -116,33 +139,76 @@ struct Guarded<C> {
             all.push(m)
         }
 
-        return Guarded<C> { check: check, base: base, stack: all }
+        return Guarded<C> { check: check, base: base, stack: all, gate: gate }
     }
 
-    fn get(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): void {
-        add("GET", base + path, through(stack, guarded(check, handler)))
+    // The app's gate, which .can(ability) on a route asks before its handler runs, given the request, who is asking and the ability. It refuses by aborting.
+    fn authorizeWith(gate: fn(http.HttpRequest, C, string): void): Guarded<C> {
+        return Guarded<C> { check: check, base: base, stack: stack, gate: gate }
     }
 
-    fn post(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): void {
-        add("POST", base + path, through(stack, guarded(check, handler)))
+    fn get(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): GuardedRoute<C> {
+        return register("GET", path, handler)
     }
 
-    fn put(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): void {
-        add("PUT", base + path, through(stack, guarded(check, handler)))
+    fn post(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): GuardedRoute<C> {
+        return register("POST", path, handler)
     }
 
-    fn patch(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): void {
-        add("PATCH", base + path, through(stack, guarded(check, handler)))
+    fn put(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): GuardedRoute<C> {
+        return register("PUT", path, handler)
     }
 
-    fn delete(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): void {
-        add("DELETE", base + path, through(stack, guarded(check, handler)))
+    fn patch(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): GuardedRoute<C> {
+        return register("PATCH", path, handler)
+    }
+
+    fn delete(path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): GuardedRoute<C> {
+        return register("DELETE", path, handler)
+    }
+
+    private fn register(method: string, path: string, handler: fn(http.HttpRequest, C): http.HttpResponse): GuardedRoute<C> {
+        add(method, base + path, through(stack, guarded(check, handler)))
+        return GuardedRoute<C> { at: routes.len() - 1, method: method, path: base + path, from: Guarded<C> { check: check, base: base, stack: stack, gate: gate }, handler: handler }
+    }
+}
+
+// A route just registered on a guard, which .can() can still put behind an ability.
+struct GuardedRoute<C> {
+    at: int
+    method: string
+    path: string
+    from: Guarded<C>
+    handler: fn(http.HttpRequest, C): http.HttpResponse
+
+    // The guard's gate must allow the ability, or the request is refused before the handler runs.
+    fn can(ability: string): void {
+        let check: fn(http.HttpRequest): C? = from.check
+        let gate: fn(http.HttpRequest, C, string): void = from.gate
+        let inner: fn(http.HttpRequest, C): http.HttpResponse = self.handler
+        let allowed: fn(http.HttpRequest, C): http.HttpResponse = fn(req: http.HttpRequest, ctx: C): http.HttpResponse {
+            gate(req, ctx, ability)
+            return inner(req, ctx)
+        }
+
+        let full: string = path
+        let wrapped: Handler = through(from.stack, guarded(check, allowed))
+        for (let i: int = groups.len() - 1; i >= 0; i--) {
+            full = groups[i].prefix + full
+            wrapped = through(groups[i].middleware, wrapped)
+        }
+
+        routes[at] = Route { method: method, path: full, handler: wrapped }
     }
 }
 
 fn guard<C>(check: fn(http.HttpRequest): C?): Guarded<C> {
     let none: Middleware[] = []
-    return Guarded<C> { check: check, base: "", stack: none }
+    let open: fn(http.HttpRequest, C, string): void = fn(req: http.HttpRequest, ctx: C, ability: string): void {
+        throw response.HttpException("No gate is set for " + ability + ": call authorizeWith on the guard.", 500)
+    }
+
+    return Guarded<C> { check: check, base: "", stack: none, gate: open }
 }
 
 private fn guarded<C>(guard: fn(http.HttpRequest): C?, handler: fn(http.HttpRequest, C): http.HttpResponse): Handler {
