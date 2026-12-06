@@ -55,7 +55,8 @@ fn increment(key: string, by: long): long throws Exception {
 
 // INCR and the expiry set with it on the first hit run as one script, so a window always ends.
 fn hit(key: string, decay: long, now: long): long[] throws Exception {
-    let script: string = "local c = redis.call('INCR', KEYS[1]) if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end return {c, redis.call('TTL', KEYS[1])}"
+    let script: string =
+        "local c = redis.call('INCR', KEYS[1]) if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end return {c, redis.call('TTL', KEYS[1])}"
     let reply = call(["EVAL", script, "1", key, "" + decay])
     let count: long = str.toLong(reply.items[0])
     let ttl: long = str.toLong(reply.items[1])

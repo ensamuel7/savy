@@ -133,9 +133,19 @@ fn hit(key: string, decay: long, now: long): long[] throws Exception {
         .set("value", dexqu.text("1"))
         .set("expiration", dexqu.bigint(now + decay))
         .onConflict(["key"])
-        .doUpdateSet("value", dexqu.raw("CASE WHEN " + ended + " THEN '1' ELSE CAST(CAST(cache.value AS " + number + ") + 1 AS CHAR(20)) END"))
-        .doUpdateSet("expiration", dexqu.raw("CASE WHEN " + ended + " THEN " + (now + decay) + " ELSE cache.expiration END"))
-    let read: dexqu.Select = dexqu.from("cache").columns(["value", "expiration"]).where(dexqu.col("key").eq(dexqu.text(key)))
+        .doUpdateSet(
+            "value",
+            dexqu.raw(
+                "CASE WHEN " + ended + " THEN '1' ELSE CAST(CAST(cache.value AS " + number + ") + 1 AS CHAR(20)) END"
+            )
+        )
+        .doUpdateSet(
+            "expiration",
+            dexqu.raw("CASE WHEN " + ended + " THEN " + (now + decay) + " ELSE cache.expiration END")
+        )
+    let read: dexqu.Select = dexqu.from("cache")
+        .columns(["value", "expiration"])
+        .where(dexqu.col("key").eq(dexqu.text(key)))
     let st: int = -1
     if (connection.grammar() == dexqu.Dialect.MySQL) {
         connection.run(upsert.build(connection.grammar()))
