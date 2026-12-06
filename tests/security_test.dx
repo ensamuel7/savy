@@ -103,7 +103,10 @@ fn outbound(): void {
 
     assert(Http.isPublic("http://1.1.1.1/hook"))
 
-    let r: Http.Response = Http.request().publicOnly().timeout(2).send("POST", "http://127.0.0.1:9/hook", "{}")
+    let r: Http.Response = Http.request()
+        .publicOnly()
+        .timeout(2)
+        .send("POST", "http://127.0.0.1:9/hook", "{}")
     assert(r.status == 0)
     assert(r.body.startsWith("Refused"))
 }

@@ -118,12 +118,9 @@ fn reads(): void throws Exception {
     notes().create({ title: "First", words: 3, shelfId: shelf })
     assert(notes().count() == 1)
 
-    expect(
-        fn(): void {
-            DB.model(Misspelt {}, "notes").get()
-        },
-        "Model [Misspelt] has a field \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"? If it is computed, select it with selectRaw(\"... AS titel\") or mark it db:\"-\"."
-    )
+    expect(fn(): void {
+        DB.model(Misspelt {}, "notes").get()
+    }, "Model [Misspelt] has a field \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"? If it is computed, select it with selectRaw(\"... AS titel\") or mark it db:\"-\".")
     // The same field read some other way is not the table's.
     assert(DB.model(Misspelt {}, "notes").selectRaw("title AS titel").firstOrFail().titel == "First")
     assert(DB.model(Misspelt {}, "notes").select(["id"]).get().len() == 1)
@@ -135,76 +132,66 @@ fn reads(): void throws Exception {
     let forgot: string = failure(fn(): void {
         DB.model(Counted {}, "notes").get()
     })
-    assert(forgot.startsWith("Model [Counted] has a field \"shelfName\", but the notes table has no column \"shelf_name\". If"))
+    assert(
+        forgot.startsWith(
+            "Model [Counted] has a field \"shelfName\", but the notes table has no column \"shelf_name\". If"
+        )
+    )
 
     let r: Renamed = DB.model(Renamed {}, "notes").firstOrFail()
     assert(r.heading == "First" && r.upper == "FIRST")
-    expect(
-        fn(): void {
-            DB.model(Mislabelled {}, "notes").get()
-        },
-        "Model [Mislabelled] has a field \"heading\", but the notes table has no column \"titel\". Did you mean \"title\"? If it is computed, select it with selectRaw(\"... AS heading\") or mark it db:\"-\"."
-    )
+    expect(fn(): void {
+        DB.model(Mislabelled {}, "notes").get()
+    }, "Model [Mislabelled] has a field \"heading\", but the notes table has no column \"titel\". Did you mean \"title\"? If it is computed, select it with selectRaw(\"... AS heading\") or mark it db:\"-\".")
 
     // A view's columns are as good as a table's.
     assert(DB.model(Summary {}, "note_summaries").count() == 1)
-    expect(
-        fn(): void {
-            DB.model(Misspelt {}, "note_summaries").get()
-        },
-        "Model [Misspelt] has a field \"titel\", but the note_summaries table has no column \"titel\". Did you mean \"title\"? If it is computed, select it with selectRaw(\"... AS titel\") or mark it db:\"-\"."
-    )
+    expect(fn(): void {
+        DB.model(Misspelt {}, "note_summaries").get()
+    }, "Model [Misspelt] has a field \"titel\", but the note_summaries table has no column \"titel\". Did you mean \"title\"? If it is computed, select it with selectRaw(\"... AS titel\") or mark it db:\"-\".")
 }
 
 fn names(): void throws Exception {
-    expect(
-        fn(): void {
-            notes().where("titel", "First").get()
-        },
-        "where() on model [Note] names \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"?"
-    )
-    expect(
-        fn(): void {
-            notes().where("wrds >", 1).count()
-        },
-        "where() on model [Note] names \"wrds\", but the notes table has no column \"wrds\". Did you mean \"words\"?"
-    )
-    expect(
-        fn(): void {
-            notes().orderBy("titel").get()
-        },
-        "orderBy() on model [Note] names \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"?"
-    )
-    expect(
-        fn(): void {
-            notes().whereNull("created").get()
-        },
-        "whereNull() on model [Note] names \"created\", but the notes table has no column \"created\". Did you mean \"created_at\"?"
-    )
-    expect(
-        fn(): void {
-            notes().where("notes.titel", "x").delete()
-        },
-        "where() on model [Note] names \"notes.titel\", but the notes table has no column \"titel\". Did you mean \"title\"?"
-    )
-    expect(
-        fn(): void {
-            DB.table("notes").whereIn("titel", ["a"]).get()
-        },
-        "whereIn() names \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"?"
-    )
-    expect(
-        fn(): void {
-            counted().where("notes.titel", "x").get()
-        },
-        "where() on model [Counted] names \"notes.titel\", but the notes table has no column \"titel\". Did you mean \"title\"?"
-    )
-    expect(
-        fn(): void {
-            DB.model(Note {}, "notes n").orderBy("n.titel").get()
-        },
-        "orderBy() on model [Note] names \"n.titel\", but the notes table has no column \"titel\". Did you mean \"title\"?"
-    )
+    expect(fn(): void {
+        notes()
+            .where("titel", "First")
+            .get()
+    }, "where() on model [Note] names \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"?")
+    expect(fn(): void {
+        notes()
+            .where("wrds >", 1)
+            .count()
+    }, "where() on model [Note] names \"wrds\", but the notes table has no column \"wrds\". Did you mean \"words\"?")
+    expect(fn(): void {
+        notes()
+            .orderBy("titel")
+            .get()
+    }, "orderBy() on model [Note] names \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"?")
+    expect(fn(): void {
+        notes()
+            .whereNull("created")
+            .get()
+    }, "whereNull() on model [Note] names \"created\", but the notes table has no column \"created\". Did you mean \"created_at\"?")
+    expect(fn(): void {
+        notes()
+            .where("notes.titel", "x")
+            .delete()
+    }, "where() on model [Note] names \"notes.titel\", but the notes table has no column \"titel\". Did you mean \"title\"?")
+    expect(fn(): void {
+        DB.table("notes")
+            .whereIn("titel", ["a"])
+            .get()
+    }, "whereIn() names \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"?")
+    expect(fn(): void {
+        counted()
+            .where("notes.titel", "x")
+            .get()
+    }, "where() on model [Counted] names \"notes.titel\", but the notes table has no column \"titel\". Did you mean \"title\"?")
+    expect(fn(): void {
+        DB.model(Note {}, "notes n")
+            .orderBy("n.titel")
+            .get()
+    }, "orderBy() on model [Note] names \"n.titel\", but the notes table has no column \"titel\". Did you mean \"title\"?")
 
     // Names that may be another table's or the select list's are left to the database.
     assert(notes().where("words >=", 1).orderBy("created_at").get().len() == 1)
@@ -214,47 +201,40 @@ fn names(): void throws Exception {
 }
 
 fn writes(): void throws Exception {
-    expect(
-        fn(): void {
-            notes().create({ titel: "x" })
-        },
-        "create() on model [Note] sets \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"?"
-    )
-    expect(
-        fn(): void {
-            notes().create({ title: "x", shelfIdd: 1 })
-        },
-        "create() on model [Note] sets \"shelfIdd\", but the notes table has no column \"shelf_idd\". Did you mean \"shelfId\"?"
-    )
-    expect(
-        fn(): void {
-            notes().where("id", 1).update({ wrds: 2 })
-        },
-        "update() on model [Note] sets \"wrds\", but the notes table has no column \"wrds\". Did you mean \"words\"?"
-    )
-    expect(
-        fn(): void {
-            notes().updateOrFail(1, { titel: "x" })
-        },
-        "update() on model [Note] sets \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"?"
-    )
-    expect(
-        fn(): void {
-            notes().insert({ title: "x", colour: "red" })
-        },
-        "insert() on model [Note] sets \"colour\", but the notes table has no column \"colour\"."
-    )
-    expect(
-        fn(): void {
-            notes().where("id", 1).setRaw("wrds", "0").update({})
-        },
-        "setRaw() on model [Note] names \"wrds\", but the notes table has no column \"wrds\". Did you mean \"words\"?"
-    )
+    expect(fn(): void {
+        notes().create({ titel: "x" })
+    }, "create() on model [Note] sets \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"?")
+    expect(fn(): void {
+        notes().create({ title: "x", shelfIdd: 1 })
+    }, "create() on model [Note] sets \"shelfIdd\", but the notes table has no column \"shelf_idd\". Did you mean \"shelfId\"?")
+    expect(fn(): void {
+        notes()
+            .where("id", 1)
+            .update({ wrds: 2 })
+    }, "update() on model [Note] sets \"wrds\", but the notes table has no column \"wrds\". Did you mean \"words\"?")
+    expect(fn(): void {
+        notes().updateOrFail(1, { titel: "x" })
+    }, "update() on model [Note] sets \"titel\", but the notes table has no column \"titel\". Did you mean \"title\"?")
+    expect(fn(): void {
+        notes().insert({ title: "x", colour: "red" })
+    }, "insert() on model [Note] sets \"colour\", but the notes table has no column \"colour\".")
+    expect(fn(): void {
+        notes()
+            .where("id", 1)
+            .setRaw("wrds", "0")
+            .update({})
+    }, "setRaw() on model [Note] names \"wrds\", but the notes table has no column \"wrds\". Did you mean \"words\"?")
     assert(notes().count() == 1)
 
     // A computed field or a relationship sent back with a write is not written.
     let c: Counted = counted().firstOrFail()
-    let made: Counted = counted().create({ title: "Second", shelfId: 1, shelfName: "ignored", noteCount: 9, tags: ["a"] })
+    let made: Counted = counted().create({
+        title: "Second",
+        shelfId: 1,
+        shelfName: "ignored",
+        noteCount: 9,
+        tags: ["a"]
+    })
     assert(made.title == "Second" && made.shelfName == "Inbox" && made.noteCount == 2)
     let changed: Counted = counted().updateOrFail(c.id, { title: "Renamed", shelfName: "ignored" })
     assert(changed.title == "Renamed" && changed.shelfName == "Inbox")
@@ -274,12 +254,9 @@ fn cache(): void throws Exception {
     assert(notes().get().len() == 2)
 
     // A schema change is read on the next query.
-    expect(
-        fn(): void {
-            DB.model(Later {}, "notes").get()
-        },
-        "Model [Later] has a field \"pinned\", but the notes table has no column \"pinned\". If it is computed, select it with selectRaw(\"... AS pinned\") or mark it db:\"-\"."
-    )
+    expect(fn(): void {
+        DB.model(Later {}, "notes").get()
+    }, "Model [Later] has a field \"pinned\", but the notes table has no column \"pinned\". If it is computed, select it with selectRaw(\"... AS pinned\") or mark it db:\"-\".")
     schema.table("notes", fn(t: &schema.Blueprint): void {
         t.boolean("pinned").default("0")
     })

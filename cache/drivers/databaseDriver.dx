@@ -95,7 +95,9 @@ fn increment(key: string, by: long, now: long): long throws Exception {
         .onConflict(["key"])
         .doUpdateSet("value", dexqu.rawWith("CAST(cache.value AS " + number + ") + ?", [dexqu.bigint(by)]))
     // MySQL has no RETURNING, so the value is read back after the upsert.
-    let read: dexqu.Select = dexqu.from("cache").columns(["value"]).where(dexqu.col("key").eq(dexqu.text(key)))
+    let read: dexqu.Select = dexqu.from("cache")
+        .columns(["value"])
+        .where(dexqu.col("key").eq(dexqu.text(key)))
     let st: int = -1
     if (connection.grammar() == dexqu.Dialect.MySQL) {
         connection.run(upsert.build(connection.grammar()))

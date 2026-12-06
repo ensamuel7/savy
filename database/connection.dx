@@ -356,5 +356,8 @@ fn forgetSchema(): void {
 
 private fn changesSchema(sql: string): bool {
     let first: string = sql.trim().toUpper()
-    return first.startsWith("CREATE ") || first.startsWith("ALTER ") || first.startsWith("DROP ") || first.startsWith("RENAME ")
+    return first.startsWith("CREATE ") ||
+        first.startsWith("ALTER ") ||
+        first.startsWith("DROP ") ||
+        first.startsWith("RENAME ")
 }

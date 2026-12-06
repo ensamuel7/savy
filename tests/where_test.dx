@@ -263,7 +263,10 @@ fn run(): void throws Exception {
     let ann: Owner = DB.model(Owner {}).create({ name: "Ann" })
     cards().create({ title: "owned", ownerId: ann.id })
     cards().create({ title: "loose", ownerId: none })
-    let loaded: Card[] = cards().with(["owner"]).orderBy("id").get()
+    let loaded: Card[] = cards()
+        .with(["owner"])
+        .orderBy("id")
+        .get()
     let owner: Owner? = loaded[0].owner
     assert(owner != null && owner.name == "Ann")
     let nobody: Owner? = loaded[1].owner

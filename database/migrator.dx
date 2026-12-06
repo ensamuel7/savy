@@ -34,7 +34,12 @@ fn migrate(): void throws Exception {
 
         fmt.println("  migrating  " + m.name)
         connection.transaction(m.up)
-        connection.run(dexqu.insertInto("migrations").set("migration", dexqu.text(m.name)).set("batch", dexqu.integer(batch)).build(connection.grammar()))
+        connection.run(
+            dexqu.insertInto("migrations")
+                .set("migration", dexqu.text(m.name))
+                .set("batch", dexqu.integer(batch))
+                .build(connection.grammar())
+        )
         applied++
     }
 
@@ -93,7 +98,11 @@ private fn revert(ran: Ran[], batch: int): void throws Exception {
 
         fmt.println("  rolling back  " + m.name)
         connection.transaction(m.down)
-        connection.run(dexqu.deleteFrom("migrations").where(dexqu.col("migration").eq(dexqu.text(m.name))).build(connection.grammar()))
+        connection.run(
+            dexqu.deleteFrom("migrations")
+                .where(dexqu.col("migration").eq(dexqu.text(m.name)))
+                .build(connection.grammar())
+        )
     }
 }
 
@@ -110,7 +119,9 @@ private fn ensureTable(): void throws Exception {
 }
 
 private fn history(): Ran[] throws Exception {
-    let st: int = connection.prepare(dexqu.from("migrations").columns(["migration", "batch"]).orderBy("id").build(connection.grammar()))
+    let st: int = connection.prepare(
+        dexqu.from("migrations").columns(["migration", "batch"]).orderBy("id").build(connection.grammar())
+    )
     let out: Ran[] = []
     while (db.next(st)) {
         let r: Ran = Ran {}

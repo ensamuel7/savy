@@ -296,7 +296,9 @@ private fn matches(arg: string, key: string, value: string): long throws Excepti
         column = parts[1]
     }
 
-    let q: dexqu.Select = dexqu.from(parts[0]).select([dexqu.countAll()]).where(dexqu.col(column).eq(dexqu.text(value)))
+    let q: dexqu.Select = dexqu.from(parts[0])
+        .select([dexqu.countAll()])
+        .where(dexqu.col(column).eq(dexqu.text(value)))
     return connection.scalar(q.build(connection.grammar()))
 }
 

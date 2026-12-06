@@ -54,7 +54,9 @@ fn file(path: string, cacheSeconds: int = 0): http.HttpResponse {
 
 // Contents the browser saves under a name.
 fn download(contents: string, name: string, contentType: string = "application/octet-stream"): http.HttpResponse {
-    let safe: string = name.replace("\"", "").replace("\r", "").replace("\n", "")
+    let safe: string = name.replace("\"", "")
+        .replace("\r", "")
+        .replace("\n", "")
     let headers: string = http.header("", "Content-Disposition", "attachment; filename=\"" + safe + "\"")
     headers = http.header(headers, "X-Content-Type-Options", "nosniff")
     return http.responseWith(200, contents, contentType, headers)

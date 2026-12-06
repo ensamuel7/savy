@@ -76,7 +76,10 @@ fn run(): void throws Exception {
     DB.table("book_genre").insert({ bookId: dune.id, genreId: classic.id })
     DB.table("book_genre").insert({ bookId: emma.id, genreId: classic.id })
 
-    let shelf: Book[] = books().with(["genres"]).orderBy("id").get()
+    let shelf: Book[] = books()
+        .with(["genres"])
+        .orderBy("id")
+        .get()
     assert(shelf.len() == 3)
     assert(shelf[0].genres.len() == 2)
     assert(shelf[0].genres[0].name == "Classic" && shelf[0].genres[1].name == "Science fiction")

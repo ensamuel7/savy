@@ -229,7 +229,9 @@ fn manyOf<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, local
     let keys: string[] = keysOf(parents, localKey)
     let rows: C[] = []
     if (keys.len() > 0) {
-        rows = related.keeping(foreignKey).whereIn(foreignKey, keys).get()
+        rows = related.keeping(foreignKey)
+            .whereIn(foreignKey, keys)
+            .get()
     }
 
     return grouped(rows, keysOf(rows, foreignKey))
@@ -239,7 +241,9 @@ fn oneOf<P, C>(parents: P[], related: query.Query<C>, foreignKey: string, localK
     let keys: string[] = keysOf(parents, localKey)
     let rows: C[] = []
     if (keys.len() > 0) {
-        rows = related.keeping(foreignKey).whereIn(foreignKey, keys).get()
+        rows = related.keeping(foreignKey)
+            .whereIn(foreignKey, keys)
+            .get()
     }
 
     return indexed(rows, keysOf(rows, foreignKey))
@@ -261,7 +265,9 @@ fn ownerOf<P, C>(
 
     let rows: C[] = []
     if (keys.len() > 0) {
-        rows = related.keeping(ownerKey).whereIn(ownerKey, keys).get()
+        rows = related.keeping(ownerKey)
+            .whereIn(ownerKey, keys)
+            .get()
     }
 
     return indexed(rows, keysOf(rows, ownerKey))

@@ -42,7 +42,15 @@ struct Constraint {
     named: string[]
 
     fn select(names: string[]): Constraint {
-        return Constraint { columns: names[:], conds: conds, orders: orders, lim: lim, off: off, nested: nested, named: named }
+        return Constraint {
+            columns: names[:],
+            conds: conds,
+            orders: orders,
+            lim: lim,
+            off: off,
+            nested: nested,
+            named: named
+        }
     }
 
     fn where<V>(column: string, value: V): Constraint throws Exception {
@@ -61,13 +69,29 @@ struct Constraint {
     fn naming(method: string, column: string): Constraint {
         let all: string[] = named[:]
         all.push(method + "\t" + column)
-        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: off, nested: nested, named: all }
+        return Constraint {
+            columns: columns,
+            conds: conds,
+            orders: orders,
+            lim: lim,
+            off: off,
+            nested: nested,
+            named: all
+        }
     }
 
     fn whereExpr(cond: dexqu.Expr): Constraint {
         let all: dexqu.Expr[] = copied(conds)
         all.push(cond)
-        return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off, nested: nested, named: named }
+        return Constraint {
+            columns: columns,
+            conds: all,
+            orders: orders,
+            lim: lim,
+            off: off,
+            nested: nested,
+            named: named
+        }
     }
 
     // The conditions so far, or this one.
@@ -78,7 +102,15 @@ struct Constraint {
 
         let either: dexqu.Expr[] = [dexqu.and(conds), cond]
         let all: dexqu.Expr[] = [dexqu.or(either)]
-        return Constraint { columns: columns, conds: all, orders: orders, lim: lim, off: off, nested: nested, named: named }
+        return Constraint {
+            columns: columns,
+            conds: all,
+            orders: orders,
+            lim: lim,
+            off: off,
+            nested: nested,
+            named: named
+        }
     }
 
     fn orderBy(column: string, direction: string = "asc"): Constraint {
@@ -102,11 +134,27 @@ struct Constraint {
     }
 
     fn limit(n: int): Constraint {
-        return Constraint { columns: columns, conds: conds, orders: orders, lim: n, off: off, nested: nested, named: named }
+        return Constraint {
+            columns: columns,
+            conds: conds,
+            orders: orders,
+            lim: n,
+            off: off,
+            nested: nested,
+            named: named
+        }
     }
 
     fn offset(n: int): Constraint {
-        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: n, nested: nested, named: named }
+        return Constraint {
+            columns: columns,
+            conds: conds,
+            orders: orders,
+            lim: lim,
+            off: n,
+            nested: nested,
+            named: named
+        }
     }
 
     fn with(names: string[]): Constraint {
@@ -115,7 +163,15 @@ struct Constraint {
             all.push(n)
         }
 
-        return Constraint { columns: columns, conds: conds, orders: orders, lim: lim, off: off, nested: all, named: named }
+        return Constraint {
+            columns: columns,
+            conds: conds,
+            orders: orders,
+            lim: lim,
+            off: off,
+            nested: all,
+            named: named
+        }
     }
 
     fn over(base: Constraint): Constraint {
@@ -149,7 +205,15 @@ struct Constraint {
             names.push(name)
         }
 
-        return Constraint { columns: cols, conds: all, orders: order, lim: n, off: skip, nested: base.nested, named: names }
+        return Constraint {
+            columns: cols,
+            conds: all,
+            orders: order,
+            lim: n,
+            off: skip,
+            nested: base.nested,
+            named: names
+        }
     }
 }
 
@@ -518,9 +582,19 @@ struct Query<T> {
             }
 
             throw Exception(
-                "Model [" + reader.model + "] has a field \"" + field + "\", but the " + table +
-                " table has no column \"" + column + "\"." + meant(suggestion) +
-                " If it is computed, select it with selectRaw(\"... AS " + field + "\") or mark it db:\"-\"."
+                "Model [" +
+                reader.model +
+                "] has a field \"" +
+                field +
+                "\", but the " +
+                table +
+                " table has no column \"" +
+                column +
+                "\"." +
+                meant(suggestion) +
+                " If it is computed, select it with selectRaw(\"... AS " +
+                field +
+                "\") or mark it db:\"-\"."
             )
         }
     }
@@ -560,7 +634,9 @@ struct Query<T> {
     private fn checkNames(): void throws Exception {
         foreach (narrow.named as entry) {
             let tab: int = entry.indexOf("\t")
-            let name: string = entry.substring(tab + 1, entry.len()).trim().split(" ")[0]
+            let name: string = entry.substring(tab + 1, entry.len())
+                .trim()
+                .split(" ")[0]
             let column: string = name
             let dot: int = name.indexOf(".")
             if (dot >= 0) {
@@ -598,8 +674,15 @@ struct Query<T> {
         }
 
         throw Exception(
-            described(method) + " names \"" + name + "\", but the " + table + " table has no column \"" + column +
-            "\"." + meant(closest(column, columnNames(table)))
+            described(method) +
+            " names \"" +
+            name +
+            "\", but the " +
+            table +
+            " table has no column \"" +
+            column +
+            "\"." +
+            meant(closest(column, columnNames(table)))
         )
     }
 
@@ -637,8 +720,15 @@ struct Query<T> {
             }
 
             throw Exception(
-                described(method) + " sets \"" + k + "\", but the " + table + " table has no column \"" + column +
-                "\"." + meant(suggestion)
+                described(method) +
+                " sets \"" +
+                k +
+                "\", but the " +
+                table +
+                " table has no column \"" +
+                column +
+                "\"." +
+                meant(suggestion)
             )
         }
 
@@ -809,7 +899,9 @@ struct Query<T> {
         }
 
         let skip: int = (current - 1) * size
-        let rows: T[] = offset(skip).limit(size).get()
+        let rows: T[] = offset(skip)
+            .limit(size)
+            .get()
         let from: int = 0
         let to: int = 0
         if (rows.len() > 0) {
@@ -1590,7 +1682,8 @@ private fn distance(a: string, b: string): int {
                 d = cur[j - 1] + 1
             }
 
-            let swapped: bool = i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)
+            let swapped: bool =
+                i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)
             if (swapped && before[j - 2] + 1 < d) {
                 d = before[j - 2] + 1
             }
