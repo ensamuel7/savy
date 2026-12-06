@@ -71,23 +71,13 @@ fn throttle(maxAttempts: int, decaySeconds: int = 60): Middleware {
             allowed = true
         }
 
-        let limits: string = "X-RateLimit-Limit: " + maxAttempts + "\nX-RateLimit-Remaining: " + left
         if (!allowed) {
-            return http.HttpResponse {
-                statusCode: 429,
-                body: "{\"message\":\"Too Many Attempts.\"}",
-                contentType: "application/json",
-                headers: limits + "\nRetry-After: " + retry
-            }
+            let refused: string = http.header(limitHeaders("", maxAttempts, left), "Retry-After", "" + retry)
+            return http.responseWith(429, "{\"message\":\"Too Many Attempts.\"}", "application/json", refused)
         }
 
         let res: http.HttpResponse = next(req)
-        if (res.headers.isEmpty()) {
-            res.headers = limits
-        } else {
-            res.headers = res.headers + "\n" + limits
-        }
-
+        res.headers = limitHeaders(res.headers, maxAttempts, left)
         return res
     }
 }
@@ -106,4 +96,9 @@ fn caller(req: http.HttpRequest): string {
     }
 
     return "anonymous"
+}
+
+private fn limitHeaders(headers: string, maxAttempts: int, left: long): string {
+    let out: string = http.header(headers, "X-RateLimit-Limit", "" + maxAttempts)
+    return http.header(out, "X-RateLimit-Remaining", "" + left)
 }
