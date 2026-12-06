@@ -245,12 +245,12 @@ curl -H "Authorization: Bearer 1|..." localhost:8000/api/users   # 200</code></p
 ├── app/
 │   ├── http/
 │   │   ├── controllers/        Request handlers.
-│   │   ├── gate.dx             Who may do what, for routes marked .can().
 │   │   ├── middleware/         Runs before handlers.
 │   │   ├── requests/           Input structs with validation rules.
 │   │   └── resources/          The shape of API responses.
 │   ├── models/                 One struct per table, with its relationships.
 │   ├── guards/                 Who is making the request.
+│   ├── gates/                  Whether they may: asked by routes marked .can().
 │   ├── jobs/                   Queued jobs. jobs.dx registers them.
 │   ├── listeners/              Event listeners.
 │   ├── notifications/          Mail, database and broadcast notifications.
@@ -486,15 +486,15 @@ account.get("/settings", profile.settings) // GET /account/settings</code></pre>
 
 <section id="authorization">
   <h2>Authorization</h2>
-  <p>A guard says who is asking; a gate says whether they may. The gate is one function of the app's, in <code>app/http/gate.dx</code>. It is given the request, who is asking and the ability a route needs, and it refuses by <a href="#responses-abort">aborting</a>. Give it to a guard with <code>authorizeWith</code>, and mark each route with the ability it needs with <code>.can</code>:</p>
+  <p>A guard says who is asking; a gate says whether they may. Gates live in <code>app/gates/</code>, beside the guards, each file named for what it checks. It is given the request, who is asking and the ability a route needs, and it refuses by <a href="#responses-abort">aborting</a>. Give it to a guard with <code>authorizeWith</code>, and mark each route with the ability it needs with <code>.can</code>:</p>
 <pre><code>import "savy/routing/route"
 import "@/app/guards/token"
-import "@/app/http/gate" as "Gate"
+import "@/app/gates/permissions"
 import "@/app/http/controllers/boardController" as "BoardController"
 import "@/app/http/controllers/profileController" as "ProfileController"
 
 fn register(): void {
-    let api = route.guard(token.user).prefix("/api").authorizeWith(Gate.check)
+    let api = route.guard(token.user).prefix("/api").authorizeWith(permissions.check)
 
     api.get("/me", ProfileController.show)
     api.get("/teams/:team/boards", BoardController.index).can("view")
@@ -504,7 +504,7 @@ fn register(): void {
 }</code></pre>
   <p>The gate runs after the guard and before the handler, so a refused request never reaches the controller, and controllers hold no authorization of their own. A route without <code>.can</code> is open to anyone the guard lets in. A guard with no gate answers every <code>.can</code> route with a 500 that says to call <code>authorizeWith</code>, so a forgotten gate never lets everyone through. The compiler checks that the gate takes what the guard returns.</p>
   <p>The simplest gate asks <a href="#permissions">roles and permissions</a> whether the user holds the ability, and answers 403 when not:</p>
-<pre><code>// app/http/gate.dx
+<pre><code>// app/gates/permissions.dx
 import "http"
 import "savy/auth/permission"
 import "@/app/models/user" as "User"
@@ -513,7 +513,7 @@ fn check(req: http.HttpRequest, me: User, ability: string): void throws Exceptio
     permission.authorize(me.id, ability)
 }</code></pre>
   <h3>Abilities within a team</h3>
-  <p>When roles belong to teams, the gate works out the team from whichever record the route names and asks within it. Here someone outside the team is told the record does not exist rather than that it is forbidden, and <code>"view"</code> asks for membership alone:</p>
+  <p>When roles belong to teams, a gate such as <code>app/gates/membership.dx</code> works out the team from whichever record the route names and asks within it. Here someone outside the team is told the record does not exist rather than that it is forbidden, and <code>"view"</code> asks for membership alone:</p>
 <pre><code>import "http"
 import "savy/auth/permission"
 import "savy/http/request"

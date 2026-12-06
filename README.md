@@ -34,12 +34,12 @@ myapp/
 ├── app/
 │   ├── http/
 │   │   ├── controllers/        Request handlers.
-│   │   ├── gate.dx             Who may do what, for routes marked .can().
 │   │   ├── middleware/         Runs before handlers.
 │   │   ├── requests/           Input structs with validation rules.
 │   │   └── resources/          The shape of API responses.
 │   ├── models/                 One struct per table, with its relationships.
 │   ├── guards/                 Who is making the request.
+│   ├── gates/                  Whether they may: asked by routes marked .can().
 │   ├── jobs/                   Queued jobs. jobs.dx registers them.
 │   ├── listeners/              Event listeners.
 │   ├── notifications/          Mail, database and broadcast notifications.
