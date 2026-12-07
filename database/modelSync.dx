@@ -39,7 +39,7 @@ fn synced(name: string): bool {
 
 // Brings the models in line with what the migration did, and notes it in the ledger: forward after migrating,
 // undone after rolling back.
-fn apply(name: string, changes: schema.Change[], forward: bool): void throws Exception {
+fn apply(name: string, changes: schema.Change[], forward: bool): void {
     if (!enabled()) {
         return
     }
@@ -82,7 +82,7 @@ fn apply(name: string, changes: schema.Change[], forward: bool): void throws Exc
     file.write(ledger, Str.join(names, "\n") + "\n")
 }
 
-private fn syncTable(table: string, changes: schema.Change[]): void throws Exception {
+private fn syncTable(table: string, changes: schema.Change[]): void {
     let found: string[] = locate(table)
     if (found.len() == 0) {
         if (changes[0].kind == "create") {
