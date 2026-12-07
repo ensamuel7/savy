@@ -204,7 +204,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.63. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+  <p>Savy needs dex 0.9.64. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
 cd myapp
 cp .env.example .env
@@ -353,6 +353,15 @@ fn load(): void {
     config.set("app.port", env.get("APP_PORT", "8000"))
 }</code></pre>
   <p>Read a setting anywhere with <code>config.get("app.name")</code>, <code>config.integer("app.port", 8000)</code> or <code>config.boolean("app.debug")</code>. <code>env.get</code>, <code>env.integer</code> and <code>env.boolean</code> read <code>.env</code> the same way, but as in Laravel, only config files should: the rest of the app reads config.</p>
+  <h3>The server</h3>
+  <p><code>serve</code> reads three settings for how it serves:</p>
+  <table>
+    <tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
+    <tr><td><code>app.server_mode</code></td><td><code>threads</code></td><td><code>threads</code> runs handlers on a pool of threads. <code>inline</code> runs them on the thread that owns the sockets, and <code>uring</code> does too with io_uring on Linux: the fastest for short handlers on local data such as SQLite, but a handler that waits, on a remote database or another server, holds up every connection</td></tr>
+    <tr><td><code>app.threads</code></td><td><code>0</code></td><td>Handler threads in <code>threads</code> mode; <code>0</code> sizes the pool from the CPU count, at least four. Raise it when handlers spend their time waiting on a database</td></tr>
+    <tr><td><code>queue.in_process</code></td><td><code>true</code></td><td>Whether <code>serve</code> also works the queues; see <a href="#queues">Queues</a></td></tr>
+  </table>
+  <p>Read them from <code>APP_SERVER_MODE</code>, <code>APP_THREADS</code> and <code>QUEUE_IN_PROCESS</code> in the app's config files.</p>
 </section>
 
 <section id="bootstrap">
@@ -771,6 +780,38 @@ let days: DailyEnergy[] = DB.select(
 let one: DailyEnergy? = DB.selectOne(DailyEnergy {}, "...", { org: org })
 let open: long = DB.scalar("SELECT count(*) FROM sessions WHERE ended_at IS NULL AND org_id = :org", { org: org })
 let closed: int = DB.affectingStatement("UPDATE chargers SET closed_at = now() WHERE id IN (:ids)", { ids: ids })</code></pre>
+  <h3>Queries for every database</h3>
+  <p>Raw SQL is sent as written, so a <code>::date</code>, a <code>FILTER</code> or <code>generate_series</code> runs on Postgres only. Where databases spell a thing differently, build the query with dexqu and run it with <code>DB.rows</code>, which writes it for the connection's database and reads each row into the struct by column name. Values are dexqu values (<code>dexqu.text(from)</code>, <code>dexqu.bigint(id)</code>), bound as parameters:</p>
+<pre><code>import "github.com/ensamuel7/dex-modules/dexqu" as "q"
+
+struct Week {
+    week: string
+    sessions: long
+    hours: double
+}
+
+let finished: q.Expr = q.col("ended_at").isNotNull()
+let week: q.Expr = q.weekStart(q.col("started_at"))
+let hours: q.Expr = q.sum(q.daysBetween(q.col("started_at"), q.col("ended_at"))).times(q.integer(24))
+let byWeek: q.Select = q.from("sessions")
+    .select([
+        week.alias("week"),
+        q.countAll().filter(finished).alias("sessions"),
+        q.round(hours, 1).alias("hours")
+    ])
+    .where(q.col("org_id").eq(q.bigint(org)))
+    .where(q.date(q.col("started_at")).between(q.date(q.text(from)), q.date(q.text(to))))
+    .groupByExpr([week])
+let weeks: Week[] = DB.rows(Week {}, byWeek)</code></pre>
+  <table>
+    <tr><th>dexqu</th><th>Postgres</th><th>SQLite</th><th>MySQL</th></tr>
+    <tr><td><code>q.date(x)</code></td><td><code>CAST(x AS date)</code></td><td><code>date(x)</code></td><td><code>DATE(x)</code></td></tr>
+    <tr><td><code>q.weekStart(x)</code>, the Monday</td><td><code>date_trunc('week', …)</code></td><td><code>date(x, 'weekday 0', '-6 days')</code></td><td><code>DATE_SUB(…, INTERVAL WEEKDAY(x) DAY)</code></td></tr>
+    <tr><td><code>q.daysBetween(a, b)</code></td><td><code>EXTRACT(EPOCH FROM …) / 86400</code></td><td><code>strftime('%s', …) / 86400.0</code></td><td><code>TIMESTAMPDIFF(SECOND, a, b) / 86400e0</code></td></tr>
+    <tr><td><code>q.round(x, 2)</code></td><td><code>ROUND(CAST(x AS numeric), 2)</code></td><td colspan="2"><code>ROUND(x, 2)</code></td></tr>
+    <tr><td><code>q.sum(x).filter(c)</code></td><td colspan="2"><code>SUM(x) FILTER (WHERE c)</code></td><td><code>SUM(CASE WHEN c THEN x END)</code></td></tr>
+  </table>
+  <p>A model query takes the same expressions in <code>whereExpr</code>: <code>Task.whereExpr(q.date(q.col("completed_at")).eq(q.text(today)))</code>. For a series of days or weeks, read the counts grouped and fill the gaps in code rather than with <code>generate_series</code>.</p>
   <h3>Pagination</h3>
   <p><code>paginate</code> reads one page in place of <code>get</code>, the page the request's <code>?page=</code> names, as Laravel's <code>paginate()</code>. The request's <code>?perPage=</code> picks how many rows a page holds, the second argument when it gives none, and never more than the third, 100 unless named, so a client cannot ask for the whole table at once. It runs two queries, the count and the page, and loads the relationships <code>with()</code> named for that page's rows only:</p>
 <pre><code>fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
@@ -993,7 +1034,7 @@ fn register(): void {
     }
 }</code></pre>
   <p>The folder is read when the app is built, so a file added later needs a rebuild, as any code does. A file without an <code>up</code> and a <code>down</code> is an error that names it.</p>
-  <p>Which have run is kept in a <code>migrations</code> table, in batches, as Laravel keeps it. Each runs in a transaction, so one that fails part-way leaves the schema as it was on databases whose DDL is transactional (SQLite and Postgres).</p>
+  <p>Which have run is kept in a <code>migrations</code> table, in batches, as Laravel keeps it. Each runs in a transaction, so one that fails part-way leaves the schema as it was on databases whose DDL is transactional (SQLite and Postgres). On SQLite, <code>migrate</code> ends with <code>PRAGMA optimize</code>, which runs <code>ANALYZE</code> on tables whose statistics are missing or out of date, so the planner picks the index a query was written for. Migrating runs on every deploy, so the statistics keep up with the data.</p>
   <h3>Columns</h3>
   <p><code>id</code>, <code>string</code>, <code>text</code>, <code>integer</code>, <code>bigInteger</code>, <code>boolean</code>, <code>double</code>, <code>decimal</code>, <code>json</code>, <code>date</code>, <code>timestamp</code>, <code>timestamps</code>, <code>softDeletes</code>, <code>rememberToken</code> and <code>foreignId</code>, each written for the connection's database. After a column: <code>nullable</code>, <code>unique</code>, <code>index</code>, <code>default</code>, and on a <code>foreignId</code>, <code>constrained</code>, <code>cascadeOnDelete</code> and <code>nullOnDelete</code>.</p>
   <h3>Indexes</h3>
@@ -1049,9 +1090,16 @@ fn register(): void {
     event.listenQueued("user.registered", "send-welcome-email")
 }
 
+// app/listeners/startTrial.dx: the client need not wait for this, so it runs once the response is out
+fn handle(e: json.Value): void {
+    queue.afterResponse(fn(): void {
+        Trial.start(e["userId"].asLong())
+    })
+}
+
 // in a controller
 event.dispatch("user.registered", { userId: created.id })</code></pre>
-  <p><code>event.listen</code> takes an event's listeners as a list, even when there is one. Listeners run in the order they were registered; one that throws stops the rest and the exception reaches the caller. <code>./build/main event:list</code> prints what listens to what.</p>
+  <p>A listener runs at the dispatch, before the response, in the order registered; one that throws stops the rest, and the exception reaches the caller. Work the client need not wait for, such as recording notifications or queueing webhook deliveries, goes in <code>queue.afterResponse</code> inside the listener: it runs once the response has been written, on the thread that served the request, and a failure is logged. Outside a request it runs at once. It is not stored, so what must happen even if the process stops belongs on the queue: <code>event.listenQueued</code> runs a job on a worker, retried when it fails, for mail and calls to other servers. <code>./build/main event:list</code> prints what listens to what.</p>
 </section>
 
 <section id="http-client">
@@ -1266,6 +1314,8 @@ Str.plural("category")                 // "categories"
 Str.table("BlogPost")                  // "blog_posts", the table a model reads</code></pre>
   <h3>Work side by side</h3>
   <p><code>savy/support/concurrency</code> starts work on a thread of its own and hands back its result when it is wanted, so a page that needs several independent queries waits for the slowest rather than for all of them in turn. Each query takes its own connection from the pool. <code>wait()</code> throws what the work threw.</p>
+  <p>Relationships loaded together, <code>with(["comments", "attachments"])</code>, are read this way already, each on its own connection, and written onto the rows once all have been read. Inside a transaction they are read one after another on its connection, which alone sees its writes.</p>
+  <p>A query holds a connection only while it runs, and a request waiting on others holds none, so reads queue for a connection rather than fail or deadlock. Size <code>DB_POOL</code> for the busiest moment: about the handler threads times the reads one request runs at once, plus the queue workers. Every process's pool counts against Postgres's <code>max_connections</code>, 100 by default; a process can hold up to 120.</p>
 <pre><code>import "savy/support/concurrency"
 
 let totals = concurrency.start(fn(): Totals {
@@ -1477,13 +1527,20 @@ queue.dispatch("send-digest", { kind: "weekly" }, 3600, "mail")</code></pre>
     <tr><td><code>database</code></td><td>The <code>jobs</code> table. A worker claims a batch with one <code>UPDATE … RETURNING</code>; on Postgres the claim uses <code>FOR UPDATE SKIP LOCKED</code>, so workers never wait on each other</td><td>Most apps: nothing more to run</td></tr>
     <tr><td><code>redis</code></td><td>A list per queue. A worker waits on <code>BLMOVE</code>, so an idle queue costs no polling and a job starts the moment it is pushed</td><td>Many jobs, many workers</td></tr>
   </table>
-  <p><code>./build/main queue:work</code> runs jobs on <code>QUEUE_WORKERS</code> threads in one process. A job that throws is tried again after <code>QUEUE_BACKOFF</code> seconds, up to <code>QUEUE_TRIES</code> times, then kept in <code>failed_jobs</code>, where <code>queue:failed</code> lists it and <code>queue:retry</code> (all, or one id) queues it again. A worker that dies holding a job gives it back after <code>retry_after</code>, 90 seconds. A job runs at least once: one that finished but whose removal was lost runs again, so a job should be safe to repeat.</p>
+  <p><code>serve</code> works the queues itself, on threads beside the requests: each queue in <code>QUEUE_NAMES</code> (<code>queue.names</code>, default <code>default</code>) gets <code>QUEUE_WORKERS</code> workers of its own, so a slow queue such as outbound webhooks cannot hold up the rest. An idle worker sleeps until a job is dispatched and starts it within a millisecond, rather than looking every second:</p>
+  <ul>
+    <li>A dispatch in the same process wakes its workers directly.</li>
+    <li>On Postgres a dispatch also sends <code>NOTIFY savy_queue</code>, which one listening connection per process hears, so workers in other processes wake as quickly. Sent inside a transaction, it arrives when the transaction commits.</li>
+    <li>Every <code>queue.sleep</code> ms (1000) the workers look again anyway, for delayed jobs, retries coming due and claims that expired. On SQLite and MySQL that is also how a <code>queue:work</code> process notices jobs another process dispatched, as is a job dispatched inside an SQLite transaction.</li>
+    <li>On Redis a worker waits on <code>BLMOVE</code>, which wakes it whichever process pushed.</li>
+  </ul>
+  <p>Jobs stay in the database or Redis until they finish, so a crash loses none. To run workers apart from the web servers, as more of them on other machines, set <code>QUEUE_IN_PROCESS=false</code> and run <code>./build/main queue:work</code>, which works <code>QUEUE_NAMES</code>, or the list <code>--queue=default,webhooks</code> names, the same way. On SIGTERM a worker finishes the job it is running, hands back the rest of its batch and lets the process exit; past 25 seconds, or at a second signal, the process stops anyway, and a job cut off is given back after <code>retry_after</code>. A job that throws is tried again after <code>QUEUE_BACKOFF</code> seconds, up to <code>QUEUE_TRIES</code> times, then kept in <code>failed_jobs</code>, where <code>queue:failed</code> lists it and <code>queue:retry</code> (all, or one id) queues it again. A worker that dies holding a job gives it back after <code>retry_after</code>, 90 seconds. A job runs at least once: one that finished but whose removal was lost runs again, so a job should be safe to repeat.</p>
   <p>The jobs tables come from a migration, as Laravel's <code>0001_01_01_000002_create_jobs_table</code> does; the skeleton has it.</p>
   <h3>Work after the response</h3>
 <pre><code>queue.afterResponse(fn(): void {
     cache.warm(user.id)
 })</code></pre>
-  <p><code>afterResponse</code> runs the work on another thread, at once, and stores nothing, so the response does not wait for it. It is Laravel's <code>defer()</code>, a name Dex keeps as a keyword. Use it for what can be lost if the process stops; dispatch what must happen.</p>
+  <p><code>afterResponse</code> runs the work once the response to the request being served has been written to the socket, on the same thread, so the client never waits for it. A throw is logged. Outside a request it runs at once. Nothing is stored: use it for what can be lost if the process stops, and dispatch what must happen.</p>
   <div class="note cost"><strong>What it costs.</strong> On an M1 Pro, with four workers and each job reading a user by id: 20,000 jobs through SQLite (WAL) in 0.76 s, about 26,000 a second, and through a local Redis in 1.9 s, about 10,600 a second. A database worker claims ten jobs per statement and removes the batch's finished jobs with one more, so it writes twice per ten jobs. Redis costs two round trips per job, which is why it trails SQLite on one machine; it is the one to use when workers run on several.</div>
 </section>
 
@@ -1508,7 +1565,7 @@ fn register(): void {
   <p>The app's binary is also its <code>artisan</code>:</p>
   <table>
     <tr><th>Command</th><th>What it does</th></tr>
-    <tr><td><code>./build/main</code> or <code>serve</code></td><td>Serves on <code>app.port</code></td></tr>
+    <tr><td><code>./build/main</code> or <code>serve</code></td><td>Serves on <code>app.port</code>, and works the queues unless <code>queue.in_process</code> is false</td></tr>
     <tr><td><code>migrate</code></td><td>Runs the migrations that have not run, as one batch</td></tr>
     <tr><td><code>migrate:rollback</code></td><td>Reverts the last batch</td></tr>
     <tr><td><code>migrate:reset</code></td><td>Reverts every batch</td></tr>
@@ -1516,7 +1573,7 @@ fn register(): void {
     <tr><td><code>migrate:status</code></td><td>Lists which have run</td></tr>
     <tr><td><code>db:seed</code></td><td>Runs the seeders</td></tr>
     <tr><td><code>route:list</code></td><td>Lists the routes</td></tr>
-    <tr><td><code>queue:work</code></td><td>Runs queued jobs; <code>--queue=name</code>, <code>--stop-when-empty</code></td></tr>
+    <tr><td><code>queue:work</code></td><td>Runs queued jobs, for workers apart from <code>serve</code>; <code>--queue=default,mail</code> (else <code>queue.names</code>), <code>--stop-when-empty</code></td></tr>
     <tr><td><code>queue:failed</code></td><td>Lists failed jobs</td></tr>
     <tr><td><code>queue:retry</code></td><td>Queues failed jobs again: all, or one id</td></tr>
     <tr><td><code>queue:clear</code></td><td>Empties a queue</td></tr>

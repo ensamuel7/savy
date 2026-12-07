@@ -59,7 +59,7 @@ An app describes itself in `bootstrap/app.dx` with a `Builder`, as Laravel's `Ap
 5. Register the routes, then the broadcasting endpoints, then the channel authorizers.
 6. Register migrations, jobs, event listeners and the schedule.
 
-`Application.run()` reads the command line as artisan would. With no arguments it serves: it starts the broadcasting server (when one is configured) and then the HTTP server on `app.port` (8000 by default). Otherwise the first argument is a command: `migrate`, `migrate:rollback`, `migrate:reset`, `migrate:fresh`, `migrate:status`, `db:seed`, `route:list`, `queue:work` (with `--queue=` and `--stop-when-empty`), `queue:failed`, `queue:retry [id]`, `queue:clear`, `cache:clear`, `event:list`, `key:generate`, `schedule:run`, `schedule:work` and `schedule:list`.
+`Application.run()` reads the command line as artisan would. With no arguments it serves: it applies `app.server_mode` (`threads`, `inline` or `uring`) and `app.threads`, starts the broadcasting server (when one is configured) and the queue workers (unless `queue.in_process` is false or the driver is `sync`), and then the HTTP server on `app.port` (8000 by default). Otherwise the first argument is a command: `migrate`, `migrate:rollback`, `migrate:reset`, `migrate:fresh`, `migrate:status`, `db:seed`, `route:list`, `queue:work` (with `--queue=`, else `queue.names`, and `--stop-when-empty`), `queue:failed`, `queue:retry [id]`, `queue:clear`, `cache:clear`, `event:list`, `key:generate`, `schedule:run`, `schedule:work` and `schedule:list`.
 
 Two details:
 
@@ -232,6 +232,8 @@ The relation function loads the related rows for *all* parents with one query (`
 
 **Dotted names.** `with(["posts.author"])` loads `posts`, and records `author` as a nested name on the posts' constraint. When the posts are loaded, `constrained` passes that nested name on, so the Post model's own relations function loads the authors: one query per level. `withConstraint(name, c)` loads a relationship narrowed for this query, as Laravel's `with(["posts" => fn ($q) => ...])`; its columns, conditions and order replace the order the model gave, and nested names `with()` already recorded for it are kept. `load(rows, names)` loads relationships into rows that were already read, as Laravel's `$users->load(...)`.
 
+**Reading relationships together.** With more than one relationship to load, `fill` runs each one's loader on a thread of its own (`readTogether`), so each query takes its own pooled connection and the rows wait for the slowest rather than the sum. A loader only reads: the helpers in `relation.dx` queue their writes (`assignMany`, `assignOne`) in `Relations.assignments`, and `fill` runs them once every loader has finished, because writing a row while another thread copies it could hand that thread a field just released. Inside a transaction (`connection.inTransaction`) the loaders run one after another on the calling thread, since only its pinned connection sees the transaction's writes.
+
 **Keys.** Keys that are not given follow Laravel's conventions, taken from the model names in snake_case:
 
 | Function | Example | Default keys |
@@ -355,9 +357,9 @@ queue.dispatch("send-welcome-email", { userId: user.id })
 - `sync` runs the handler at once, in the caller, as Laravel's does. (The handler is copied into a local before it is called, because calling `handlers[i](data)` directly compiles to nothing in Dex.)
 - `database` and `redis` store the job for a worker.
 
-`afterResponse(task)` runs work on another thread right away, without storing it, so the response does not wait for it. It is Laravel's `defer()`, renamed because `defer` is a Dex keyword. Work handed to it is lost if the process stops, so it suits things like warming a cache; anything that must happen should be dispatched.
+`afterResponse(task)` hands the work to Dex's `http.afterResponse`, which runs it once the response to the request being served has been written, on the thread that served it; a throw is caught and logged. Outside a request (a command, a job, a test) it runs at once. It is Laravel's `defer()`, renamed because `defer` is a Dex keyword. Work handed to it is lost if the process stops, so it suits quick follow-up work; anything that must happen should be dispatched.
 
-**Workers.** `queue:work` runs `work`, which loops on `queue.workers` threads (1 by default) until the process is stopped. With `--stop-when-empty` it runs on one thread until the queue has nothing due, then returns. Each job is run by `run`, which prints a line with the time, job name, DONE or FAIL and the duration, as Laravel's worker does. A failed job is retried after `queue.backoff` seconds until it has had `queue.tries` attempts (3 by default); then it is stored in `failed_jobs` with its payload and error, as Laravel does. Without a database connection a failed job is printed and dropped. `queue:retry` re-queues failed jobs (all, or one by id) with their attempts reset and removes them from `failed_jobs`.
+**Workers.** `start(names)` gives each queue named `queue.workers` threads (1 by default) that loop until the process stops; `serve` calls it through `startInProcess` for `queue.names`, and `queue:work` calls it and then blocks. With `--stop-when-empty` `work` runs each queue on the calling thread until it has nothing due, then returns. An idle database worker blocks on its queue's wake channel. `dispatch` puts a token on it (at most one per worker, so a dispatch never blocks on a full channel), and on Postgres also runs `pg_notify('savy_queue', queue)`; one thread per process, on a connection of its own (`connection.openOwn`), `LISTEN`s with `db.notification` and wakes that queue's workers. The same thread wakes every queue each `queue.sleep` ms, for delayed jobs, retries and expired claims; without Postgres it only does that. A batch runs between `os.holdExit` and `os.releaseExit`, and `os.stopping` is checked before each job: on SIGTERM the running job finishes, the rest of the batch is released, and the last release ends the process. Each job is run by `run`, which prints a line with the time, job name, DONE or FAIL and the duration, as Laravel's worker does. A failed job is retried after `queue.backoff` seconds until it has had `queue.tries` attempts (3 by default); then it is stored in `failed_jobs` with its payload and error, as Laravel does. Without a database connection a failed job is printed and dropped. `queue:retry` re-queues failed jobs (all, or one by id) with their attempts reset and removes them from `failed_jobs`.
 
 **Database driver.** The `jobs` table, as Laravel's database queue keeps it. A worker claims a job by setting `reserved_at`. A claim older than `retry_after` (90 seconds) is taken to belong to a worker that died, and the job is claimed again.
 
@@ -376,12 +378,12 @@ A worker waits on `BLMOVE` (up to one second), which moves a job from the queue 
 Laravel's events: the app announces that something happened, and the listeners registered for it act.
 
 ```dex
-event.listen("order.shipped", sendShipmentEmail.handle)
+event.listen("order.shipped", [updateDashboard.handle, recordShipment.handle])
 event.listenQueued("order.shipped", "update-search-index")
 event.dispatch("order.shipped", { orderId: order.id })
 ```
 
-`dispatch` runs the plain listeners in the order they were registered, then dispatches a queued job for each queued listener (the equivalent of a listener implementing `ShouldQueue`). A listener that throws stops the rest, and the exception reaches the caller, as in Laravel. `event:list` prints each event and what listens to it.
+`dispatch` runs the listeners in the order they were registered, then dispatches a queued job for each queued listener (the equivalent of a listener implementing `ShouldQueue`). A plain listener that throws stops the rest, and the exception reaches the caller, as in Laravel. A listener whose work the client need not wait for wraps it in `queue.afterResponse`, so it runs once the response is out and its failure is logged. `event:list` prints each event and what listens to it.
 
 ## Broadcasting
 

@@ -74,12 +74,7 @@ fn hasMany<P, C>(
     let many: Many<C> = manyOf(r.rows, related.constrained(r.constraint), fk, localKey)
     let at: int = fieldOf(r.rows[0], name)
     let keys: string[] = keysOf(r.rows, localKey)
-    for (let i: int = 0; i < r.rows.len(); i++) {
-        let row: P = r.rows[i]
-        reflect.set(row, at, many.of(str.toLong(keys[i])))
-        let rows: P[] = r.rows
-        rows[i] = row
-    }
+    assignMany(r, at, keys, many)
 }
 
 fn hasOne<P, C>(
@@ -101,12 +96,7 @@ fn hasOne<P, C>(
     let one: One<C> = oneOf(r.rows, related.constrained(r.constraint), fk, localKey)
     let at: int = fieldOf(r.rows[0], name)
     let keys: string[] = keysOf(r.rows, localKey)
-    for (let i: int = 0; i < r.rows.len(); i++) {
-        let row: P = r.rows[i]
-        reflect.set(row, at, one.of(str.toLong(keys[i])))
-        let rows: P[] = r.rows
-        rows[i] = row
-    }
+    assignOne(r, at, keys, one)
 }
 
 fn belongsTo<P, C>(
@@ -128,12 +118,7 @@ fn belongsTo<P, C>(
     let one: One<C> = ownerOf(r.rows, related.constrained(r.constraint), fk, ownerKey)
     let at: int = fieldOf(r.rows[0], name)
     let keys: string[] = keysOf(r.rows, fk)
-    for (let i: int = 0; i < r.rows.len(); i++) {
-        let row: P = r.rows[i]
-        reflect.set(row, at, one.of(str.toLong(keys[i])))
-        let rows: P[] = r.rows
-        rows[i] = row
-    }
+    assignOne(r, at, keys, one)
 }
 
 fn belongsToMany<P, C>(
@@ -174,12 +159,33 @@ fn belongsToMany<P, C>(
         throughPivot(r.rows, related.constrained(r.constraint), table, ownKey, otherKey, parentKey, relatedKey)
     let at: int = fieldOf(r.rows[0], name)
     let keys: string[] = keysOf(r.rows, parentKey)
-    for (let i: int = 0; i < r.rows.len(); i++) {
-        let row: P = r.rows[i]
-        reflect.set(row, at, many.of(str.toLong(keys[i])))
-        let rows: P[] = r.rows
-        rows[i] = row
-    }
+    assignMany(r, at, keys, many)
+}
+
+// The rows are written only once every relationship has been read: the readers run at once, each from its own
+// thread, and a row written while another reads it could hand that reader a field just released.
+private fn assignMany<P, C>(r: query.Relations<P>, at: int, keys: string[], many: Many<C>): void {
+    let rows: P[] = r.rows
+    let assignments: query.Assign[] = r.assignments
+    assignments.push(fn(): void {
+        for (let i: int = 0; i < rows.len(); i++) {
+            let row: P = rows[i]
+            reflect.set(row, at, many.of(str.toLong(keys[i])))
+            rows[i] = row
+        }
+    })
+}
+
+private fn assignOne<P, C>(r: query.Relations<P>, at: int, keys: string[], one: One<C>): void {
+    let rows: P[] = r.rows
+    let assignments: query.Assign[] = r.assignments
+    assignments.push(fn(): void {
+        for (let i: int = 0; i < rows.len(); i++) {
+            let row: P = rows[i]
+            reflect.set(row, at, one.of(str.toLong(keys[i])))
+            rows[i] = row
+        }
+    })
 }
 
 fn asked<P>(r: query.Relations<P>, name: string): bool {

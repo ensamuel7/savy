@@ -44,6 +44,7 @@ fn migrate(): void throws Exception {
     }
 
     connection.forgetSchema()
+    optimize()
     if (applied == 0) {
         fmt.println("  nothing to migrate")
     }
@@ -104,6 +105,18 @@ private fn revert(ran: Ran[], batch: int): void throws Exception {
                 .build(connection.grammar())
         )
     }
+}
+
+// SQLite plans from the statistics ANALYZE keeps, and a table never analyzed is planned by guesswork, which can pick
+// the primary key over the index a query was written for. Migrating runs on every deploy, so the statistics follow the
+// data; analysis_limit bounds the cost on a large table.
+private fn optimize(): void throws Exception {
+    if (connection.grammar() != dexqu.Dialect.SQLite) {
+        return
+    }
+
+    // One call, so both run on the same connection of the pool.
+    connection.statement("PRAGMA analysis_limit = 400; PRAGMA optimize = 0x10002")
 }
 
 private fn ensureTable(): void throws Exception {

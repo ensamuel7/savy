@@ -3,6 +3,7 @@ import "str"
 let mu: mutex = mutex
 let values: map[string, string] = {}
 let expires: map[string, long] = {}
+let sweptAt: long = 0
 
 fn has(key: string, now: long): bool {
     mu.lock()
@@ -31,6 +32,7 @@ fn put(key: string, value: string, expiry: long): void {
 
 fn add(key: string, value: string, expiry: long, now: long): bool {
     mu.lock()
+    sweepAfterMinute(now)
     let added: bool = !live(key, now)
     if (added) {
         values.set(key, value)
@@ -50,6 +52,7 @@ fn forget(key: string): void {
 
 fn increment(key: string, by: long, now: long): long {
     mu.lock()
+    sweepAfterMinute(now)
     let n: long = by
     if (live(key, now)) {
         n = str.toLong(values.get(key)) + by
@@ -65,6 +68,7 @@ fn increment(key: string, by: long, now: long): long {
 
 fn hit(key: string, decay: long, now: long): long[] {
     mu.lock()
+    sweepAfterMinute(now)
     let count: long = 1
     let ends: long = now + decay
     if (live(key, now)) {
@@ -85,7 +89,6 @@ fn flush(): void {
     mu.unlock()
 }
 
-// The caller holds the lock.
 fn expiresAt(key: string, now: long): long {
     mu.lock()
     let at: long = 0
@@ -95,6 +98,28 @@ fn expiresAt(key: string, now: long): long {
 
     mu.unlock()
     return at
+}
+
+// Keys such as a rate limit per client are written once and never read again, so expired entries are dropped at most
+// once a minute rather than waiting for their key to come back. The caller holds the lock.
+private fn sweepAfterMinute(now: long): void {
+    if (now - sweptAt < 60) {
+        return
+    }
+
+    sweptAt = now
+    let lapsed: string[] = []
+    foreach (expires.keys() as k) {
+        let at: long = expires.get(k)
+        if (at != 0 && at <= now) {
+            lapsed.push(k)
+        }
+    }
+
+    foreach (lapsed as k) {
+        values.remove(k)
+        expires.remove(k)
+    }
 }
 
 private fn live(key: string, now: long): bool {

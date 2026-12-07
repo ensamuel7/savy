@@ -1,0 +1,118 @@
+import "fmt"
+import "os"
+import "json"
+import "time"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/database/schema"
+import "@/queue/queue"
+
+let ran: chan long = channel(long)
+
+fn record(data: json.Value): void {
+    send(ran, time.nowNs())
+}
+
+fn failing(data: json.Value): void throws Exception {
+    throw Exception("always fails")
+}
+
+fn tables(): void throws Exception {
+    schema.dropIfExists("jobs")
+    schema.create("jobs", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("queue").index()
+        t.text("payload")
+        t.integer("attempts")
+        t.bigInteger("reserved_at").nullable()
+        t.bigInteger("available_at")
+        t.bigInteger("created_at")
+    })
+    schema.dropIfExists("failed_jobs")
+    schema.create("failed_jobs", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("connection")
+        t.string("queue")
+        t.text("payload")
+        t.text("exception")
+        t.bigInteger("failed_at")
+    })
+}
+
+fn waitMs(since: long): long {
+    let at: long = receive(ran)
+    return (at - since) / 1000000
+}
+
+fn run(): void throws Exception {
+    config.set("database.default", "sqlite")
+    config.set("database.connections.sqlite.driver", "sqlite")
+    config.set("database.connections.sqlite.database", "build/queue-workers-test.sqlite")
+    config.set("database.connections.sqlite.pool", "6")
+    config.set("queue.default", "database")
+    config.set("queue.workers", "2")
+    config.set("queue.tries", "2")
+    // Far longer than any wait below: only a wake can explain a job run sooner.
+    config.set("queue.sleep", "3000")
+    DB.connect()
+    tables()
+    queue.register("record", record)
+    queue.register("failing", failing)
+
+    // Dispatched with no worker running, the job waits in the table for the first one.
+    queue.dispatch("record", { n: 1 })
+    let began: long = time.nowNs()
+    queue.start("default,other")
+    assert(waitMs(began) < 1000)
+
+    // Idle workers wake at the dispatch rather than at their next look.
+    let worst: long = 0
+    for (let i: int = 0; i < 10; i++) {
+        time.sleep(100)
+        let sent: long = time.nowNs()
+        queue.dispatch("record", { n: i })
+        let took: long = waitMs(sent)
+        if (took > worst) {
+            worst = took
+        }
+    }
+
+    fmt.println("  slowest dispatch-to-run: " + worst + " ms")
+    assert(worst < 50)
+
+    // A burst on another queue is shared by its workers.
+    let burst: long = time.nowNs()
+    for (let i: int = 0; i < 20; i++) {
+        queue.dispatch("record", { n: i }, onQueue: "other")
+    }
+
+    for (let i: int = 0; i < 20; i++) {
+        waitMs(burst)
+    }
+
+    assert((time.nowNs() - burst) / 1000000 < 1000)
+
+    // A job that keeps failing is tried queue.tries times, then recorded as failed.
+    queue.dispatch("failing", {})
+    let deadline: long = time.nowNs() + 2000000000
+    while (queue.failedJobs().len() == 0 && time.nowNs() < deadline) {
+        time.sleep(10)
+    }
+
+    let failed: queue.Failed[] = queue.failedJobs()
+    assert(failed.len() == 1)
+    assert(failed[0].exception == "always fails")
+    assert(queue.size("default") == 0)
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+
+    fmt.println("ok")
+    os.exit(0)
+}

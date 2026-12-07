@@ -1,0 +1,65 @@
+import "fmt"
+import "http"
+import "json"
+import "os"
+import "time"
+import "@/events/event"
+import "@/queue/queue"
+
+let heard: chan string = channel(string)
+
+fn live(e: json.Value): void {
+    send(heard, "live " + e["n"].asString())
+}
+
+fn slowHook(e: json.Value): void {
+    queue.afterResponse(fn(): void {
+        time.sleep(300)
+        send(heard, "hook " + e["n"].asString())
+    })
+}
+
+fn broken(e: json.Value): void {
+    queue.afterResponse(fn(): void {
+        throw Exception("listener failed after the response")
+    })
+}
+
+fn changed(req: http.HttpRequest): http.HttpResponse {
+    event.dispatch("thing.changed", { n: "1" })
+    return http.response(200, "{}", "application/json")
+}
+
+fn serve(): void {
+    http.route("POST", "/things", changed)
+    http.listenOn("127.0.0.1", 18432)
+}
+
+fn main(): void {
+    event.listen("thing.changed", [live, broken, slowHook])
+
+    // Outside a request every listener runs at dispatch, in order.
+    try {
+        event.dispatch("thing.changed", { n: "0" })
+    } catch (e: Exception) {
+        assert(false)
+    }
+
+    assert(receive(heard) == "live 0")
+    assert(receive(heard) == "hook 0")
+
+    spawn serve()
+    time.sleep(300)
+    let began: long = time.nowNs()
+    let res: http.HttpResponse = http.post("http://127.0.0.1:18432/things", "{}")
+    let answered: long = time.nowNs()
+    assert(res.statusCode == 200)
+    assert((answered - began) / 1000000 < 250)
+
+    // The live listener ran before the response; the slow one after it, despite the one before it failing.
+    assert(receive(heard) == "live 1")
+    assert(receive(heard) == "hook 1")
+    assert((time.nowNs() - began) / 1000000 >= 300)
+    fmt.println("ok")
+    os.exit(0)
+}

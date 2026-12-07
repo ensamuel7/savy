@@ -27,6 +27,7 @@ struct Blueprint {
     started: bool
     drops: string[]
     composites: Composite[]
+    droppedIndexes: Composite[]
 
     fn id(name: string = "id"): &Blueprint {
         return add(name, "id")
@@ -180,6 +181,18 @@ struct Blueprint {
         return self
     }
 
+    // Drops the unique index unique(columns) made.
+    fn dropUnique(columns: string[]): &Blueprint {
+        self.droppedIndexes.push(Composite { columns: columns, isUnique: true })
+        return self
+    }
+
+    // Drops the index index(columns) made.
+    fn dropIndex(columns: string[]): &Blueprint {
+        self.droppedIndexes.push(Composite { columns: columns, isUnique: false })
+        return self
+    }
+
     private fn add(name: string, type: string): &Blueprint {
         flush()
         self.pending = ColumnDefinition { name: name, type: type }
@@ -234,11 +247,29 @@ fn table(table: string, body: fn(&Blueprint): void): void throws Exception {
         exec("ALTER TABLE " + quote(table) + " ADD COLUMN " + definition(c))
     }
 
+    foreach (t.droppedIndexes as idx) {
+        let name: string = quote(indexName(table, idx))
+        if (connection.grammar() == dexqu.Dialect.MySQL) {
+            exec("ALTER TABLE " + quote(table) + " DROP INDEX " + name)
+        } else {
+            exec("DROP INDEX " + name)
+        }
+    }
+
     foreach (t.drops as name) {
         exec("ALTER TABLE " + quote(table) + " DROP COLUMN " + quote(name))
     }
 
     indexes(t)
+}
+
+private fn indexName(table: string, idx: Composite): string {
+    let kind: string = "index"
+    if (idx.isUnique) {
+        kind = "unique"
+    }
+
+    return table + "_" + join(idx.columns, "_") + "_" + kind
 }
 
 fn drop(table: string): void throws Exception {
@@ -278,22 +309,22 @@ private fn newBlueprint(table: string): Blueprint {
     let none: ColumnDefinition[] = []
     let names: string[] = []
     let composites: Composite[] = []
+    let dropped: Composite[] = []
     return Blueprint {
         table: table,
         columns: none,
         pending: ColumnDefinition {},
         started: false,
         drops: names,
-        composites: composites
+        composites: composites,
+        droppedIndexes: dropped
     }
 }
 
 private fn indexes(t: Blueprint): void throws Exception {
     foreach (t.composites as idx) {
-        let kind: string = "index"
         let create: string = "CREATE INDEX "
         if (idx.isUnique) {
-            kind = "unique"
             create = "CREATE UNIQUE INDEX "
         }
 
@@ -302,8 +333,7 @@ private fn indexes(t: Blueprint): void throws Exception {
             quoted.push(quote(name))
         }
 
-        let indexName: string = t.table + "_" + join(idx.columns, "_") + "_" + kind
-        exec(create + quote(indexName) + " ON " + quote(t.table) + " (" + join(quoted, ", ") + ")")
+        exec(create + quote(indexName(t.table, idx)) + " ON " + quote(t.table) + " (" + join(quoted, ", ") + ")")
     }
 
     foreach (t.columns as c) {
@@ -333,7 +363,13 @@ private fn definition(c: ColumnDefinition): string {
     }
 
     if (c.hasFallback) {
-        sql = sql + " DEFAULT '" + c.fallback.replace("'", "''") + "'"
+        let fallback: string = "'" + c.fallback.replace("'", "''") + "'"
+        // MySQL takes a default for a TEXT or JSON column only as an expression, in parentheses.
+        if (d == dexqu.Dialect.MySQL && (c.type == "text" || c.type == "json")) {
+            fallback = "(" + fallback + ")"
+        }
+
+        sql = sql + " DEFAULT " + fallback
     }
 
     if (c.isUnique) {

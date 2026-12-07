@@ -1,5 +1,6 @@
 import "fmt"
 import "json"
+import "github.com/ensamuel7/dex-modules/dexqu" as "q"
 import "@/cache/cache"
 import "@/config/config"
 import "@/database/db" as "DB"
@@ -20,6 +21,13 @@ struct BlogPost {
 struct Person {
     id: long
     name: string
+}
+
+struct Weekly {
+    week: string
+    posts: long
+    seen: long
+    days: double
 }
 
 // DB_CONNECTION=postgres or mysql, with DB_DATABASE, DB_USERNAME and DB_PASSWORD, runs it on that database.
@@ -63,6 +71,17 @@ fn run(): void throws Exception {
     // Postgres lists information_schema's own views, columns among them, in information_schema.tables.
     assert(schema.hasTable("blog_posts"))
     assert(!schema.hasTable("columns"))
+
+    // An index added over columns is dropped by naming the same columns, on every database.
+    schema.table("blog_posts", fn(t: &schema.Blueprint): void {
+        t.unique(["title", "views"])
+    })
+    schema.table("blog_posts", fn(t: &schema.Blueprint): void {
+        t.dropUnique(["title", "views"])
+    })
+    schema.table("blog_posts", fn(t: &schema.Blueprint): void {
+        t.unique(["title", "views"])
+    })
 
     // A model works out its table from the struct's name.
     let posts = DB.model(BlogPost {})
@@ -262,6 +281,7 @@ fn run(): void throws Exception {
         t.bigInteger("available_at")
         t.bigInteger("created_at")
     })
+    portable()
     databaseDriver.push("default", "one", 0)
     databaseDriver.push("default", "two", 0)
     let claimed: databaseDriver.Row[] = databaseDriver.reserve("default", 10, 60)
@@ -269,6 +289,50 @@ fn run(): void throws Exception {
     assert(claimed[0].payload == "one" && claimed[0].attempts == 1)
     assert(databaseDriver.reserve("default", 10, 60).len() == 0)
     schema.drop("jobs")
+}
+
+// A dexqu query through DB.rows: the same weeks, counts and days on every database.
+fn portable(): void throws Exception {
+    schema.dropIfExists("visits")
+    schema.create("visits", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.boolean("seen").default("0")
+        t.timestamp("arrived_at")
+        t.timestamp("left_at").nullable()
+    })
+    DB.table("visits").insert({ seen: true, arrivedAt: "2026-11-30 09:00:00", leftAt: "2026-12-01 21:00:00" })
+    DB.table("visits").insert({ seen: false, arrivedAt: "2026-12-06 23:00:00", leftAt: "2026-12-07 05:00:00" })
+    DB.table("visits").insert({ seen: true, arrivedAt: "2026-12-07 08:00:00" })
+
+    let arrived: q.Expr = q.col("arrived_at")
+    let week: q.Expr = q.weekStart(arrived)
+    let weeks: Weekly[] = DB.rows(
+        Weekly {},
+        q.from("visits")
+            .select([
+                week.alias("week"),
+                q.countAll().alias("posts"),
+                q.countAll().filter(q.col("seen").eq(q.boolean(true))).alias("seen"),
+                q.round(q.coalesce([q.avg(q.daysBetween(arrived, q.col("left_at"))), q.raw("0")]), 2).alias("days")
+            ])
+            .where(q.date(arrived).between(q.date(q.text("2026-11-01")), q.date(q.text("2026-12-31"))))
+            .groupByExpr([week])
+            .orderBy("week")
+    )
+    assert(weeks.len() == 2)
+    assert(weeks[0].week == "2026-11-30" && weeks[0].posts == 2 && weeks[0].seen == 1)
+    assert(weeks[0].days == 0.88)
+    assert(weeks[1].week == "2026-12-07" && weeks[1].posts == 1 && weeks[1].days == 0.0)
+
+    let refused: bool = false
+    try {
+        DB.rows(Weekly {}, q.from("visits").where(q.col("id").eq(q.param("id"))))
+    } catch (e: Exception) {
+        refused = e.message.contains("dexqu.param")
+    }
+
+    assert(refused)
+    schema.drop("visits")
 }
 
 fn main(): void {

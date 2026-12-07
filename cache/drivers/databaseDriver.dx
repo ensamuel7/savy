@@ -9,6 +9,9 @@ struct Entry {
     expiration: long
 }
 
+let prunedAt: long = 0
+let pruneLock: mutex = mutex
+
 fn get(key: string, now: long): Entry throws Exception {
     let st: int = connection.prepare(
         dexqu.from("cache")
@@ -118,6 +121,7 @@ fn increment(key: string, by: long, now: long): long throws Exception {
 
 // Counts one hit in a window that starts at the first hit and lasts decay seconds, in one statement: the count and when the window ends.
 fn hit(key: string, decay: long, now: long): long[] throws Exception {
+    pruneAfterMinute(now)
     let number: string = "INTEGER"
     switch (connection.grammar()) {
         case dexqu.Dialect.Postgres: {
@@ -169,4 +173,22 @@ fn hit(key: string, decay: long, now: long): long[] throws Exception {
 
 fn flush(): void throws Exception {
     connection.statement("DELETE FROM cache")
+}
+
+// A rate limit's row per client is written and never read again once it lapses, so lapsed rows are deleted at most
+// once a minute per process instead of waiting for their key to come back.
+private fn pruneAfterMinute(now: long): void throws Exception {
+    pruneLock.lock()
+    let due: bool = now - prunedAt >= 60
+    if (due) {
+        prunedAt = now
+    }
+
+    pruneLock.unlock()
+    if (!due) {
+        return
+    }
+
+    let lapsed: dexqu.Expr = dexqu.and([dexqu.col("expiration").neq(dexqu.bigint(0)), dexqu.col("expiration").lte(dexqu.bigint(now))])
+    connection.run(dexqu.deleteFrom("cache").where(lapsed).build(connection.grammar()))
 }

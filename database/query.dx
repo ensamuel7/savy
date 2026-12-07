@@ -252,11 +252,16 @@ fn newConstraint(): Constraint {
     }
 }
 
+type Assign = fn(): void
+
+// One relationship to load onto rows. Its loader reads what it needs and queues the writes in assignments, which run
+// once every relationship of the query has been read.
 struct Relations<T> {
     rows: T[]
     name: string
     constraint: Constraint
     found: bool[]
+    assignments: Assign[]
 }
 
 // How a query's rows become its row type, and what that type has.
@@ -294,7 +299,7 @@ struct Query<T> {
     eager: string[]
     eagerBy: Constraint[]
     loader: fn(Relations<T>): void
-    reader: Reader < T >
+    reader: Reader<T>
     clauses: Clauses
 
     // The operator rides in the column, "=" when there is none: where("team_id", teamId), where("due_on <", today).
@@ -860,17 +865,39 @@ struct Query<T> {
         with(names).fill(rows)
     }
 
+    // Several relationships are read at once, each on its own pooled connection, unless this thread is inside a
+    // transaction, whose writes only its own connection can see.
     private fn fill(rows: T[]): void throws Exception {
         if (rows.len() == 0) {
             return
         }
 
         let define: fn(Relations<T>): void = loader
+        let pending: Relations<T>[] = []
         for (let i: int = 0; i < eager.len(); i++) {
-            let found: bool[] = [false]
-            define(Relations<T> { rows: rows, name: eager[i], constraint: eagerBy[i], found: found })
-            if (!found[0]) {
-                throw Exception("Call to undefined relationship [" + eager[i] + "] on model [" + reader.model + "]")
+            let none: Assign[] = []
+            pending.push(
+                Relations<T> { rows: rows, name: eager[i], constraint: eagerBy[i], found: [false], assignments: none }
+            )
+        }
+
+        if (pending.len() == 1 || connection.inTransaction()) {
+            foreach (pending as r) {
+                define(r)
+            }
+        } else {
+            readTogether(define, pending)
+        }
+
+        foreach (pending as r) {
+            if (!r.found[0]) {
+                throw Exception("Call to undefined relationship [" + r.name + "] on model [" + reader.model + "]")
+            }
+        }
+
+        foreach (pending as r) {
+            foreach (r.assignments as write) {
+                write()
             }
         }
     }
@@ -1302,7 +1329,7 @@ struct Row {
 
 // A query whose rows are JSON objects of every column.
 struct Table {
-    q: Query < Row >
+    q: Query<Row>
 
     fn where<V>(column: string, value: V): Table throws Exception {
         return Table { q: q.where(column, value) }
@@ -2041,4 +2068,31 @@ private fn columnName(name: string): string throws Exception {
     }
 
     return name
+}
+
+// Every relationship's loader on a thread of its own, all finished before any returns; the first failure is thrown.
+fn readTogether<T>(define: fn(Relations<T>): void, pending: Relations<T>[]): void throws Exception {
+    let done = channel(string)
+    foreach (pending as r) {
+        spawn {
+            try {
+                define(r)
+                send(done, "")
+            } catch (e: Exception) {
+                send(done, e.message)
+            }
+        }
+    }
+
+    let failure: string = ""
+    for (let i: int = 0; i < pending.len(); i++) {
+        let message: string = receive(done)
+        if (failure.isEmpty()) {
+            failure = message
+        }
+    }
+
+    if (!failure.isEmpty()) {
+        throw Exception(failure)
+    }
 }

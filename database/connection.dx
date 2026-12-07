@@ -1,5 +1,6 @@
 import "db"
 import "os"
+import "time"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/config/config"
 
@@ -23,12 +24,12 @@ fn connect(): void throws Exception {
     let name: string = config.get("database.default", "sqlite")
     base = "database.connections." + name + "."
     driver = config.get(base + "driver", name)
-    // Dex keeps at most 16 connections open in a process.
+    // Dex holds at most 128 connection handles in a process; a few stay free for the queue's listener and the app.
     poolSize = config.integer(base + "pool", 10)
     if (poolSize < 1) {
         poolSize = 1
-    } else if (poolSize > 15) {
-        poolSize = 15
+    } else if (poolSize > 120) {
+        poolSize = 120
     }
 
     dsn = config.get(base + "database")
@@ -39,14 +40,12 @@ fn connect(): void throws Exception {
     }
 
     if (driver != "sqlite") {
-        dsn = "host=" + config.get(
-            base + "host",
-            "127.0.0.1"
-        ) + " port=" + config.get(
-            base + "port"
-        ) + " dbname=" + config.get(
-            base + "database"
-        ) + " user=" + config.get(base + "username") + " password=" + config.get(base + "password")
+        let host: string = config.get(base + "host", "127.0.0.1")
+        let port: string = config.get(base + "port")
+        let database: string = config.get(base + "database")
+        let user: string = config.get(base + "username")
+        let password: string = config.get(base + "password")
+        dsn = "host=${host} port=${port} dbname=${database} user=${user} password=${password}"
     }
 
     if (driver == "postgres") {
@@ -58,7 +57,7 @@ fn connect(): void throws Exception {
         dsn = dsn + " sslmode=" + sslmode
     }
 
-    conn = open()
+    conn = openWithin(config.integer(base + "connect_timeout", 10))
     if (conn < 0) {
         throw Exception("Could not open the " + name + " database connection")
     }
@@ -86,6 +85,23 @@ private fn open(): int {
     }
 
     return c
+}
+
+// Whether this thread is inside transaction(): its queries then belong on its one connection, not on other threads.
+fn inTransaction(): bool {
+    lock.lock()
+    let open: bool = pinned[os.threadId()] > 0
+    lock.unlock()
+    return open
+}
+
+// A connection outside the pool, for a session of its own such as the queue's LISTEN; -1 when it cannot be opened.
+fn openOwn(): int {
+    if (conn < 0) {
+        return -1
+    }
+
+    return open()
 }
 
 private fn acquire(): int throws Exception {
@@ -162,6 +178,20 @@ fn transaction(step: fn(): void): void throws Exception {
 
         unpin(c)
     }
+}
+
+// A server that starts beside its database, as a container does, may come up a moment before the database or its
+// network does, so the first connection is tried for a few seconds before the app gives up.
+private fn openWithin(seconds: int): int {
+    let waited: int = 0
+    let c: int = open()
+    while (c < 0 && waited < seconds * 1000) {
+        time.sleep(250)
+        waited = waited + 250
+        c = open()
+    }
+
+    return c
 }
 
 private fn unpin(c: int): void {

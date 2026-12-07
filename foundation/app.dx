@@ -42,7 +42,9 @@ struct Application {
                     http.gzip(compressFrom)
                 }
 
+                serverMode()
                 broadcast.serve()
+                queue.startInProcess()
                 route.serve(port)
             }
             case "migrate": {
@@ -71,7 +73,10 @@ struct Application {
                 route.list()
             }
             case "queue:work": {
-                queue.work(option(args, "queue", "default"), args.contains("--stop-when-empty"))
+                queue.work(
+                    option(args, "queue", config.get("queue.names", "default")),
+                    args.contains("--stop-when-empty")
+                )
             }
             case "queue:failed": {
                 foreach (queue.failedJobs() as f) {
@@ -332,6 +337,24 @@ fn configure(): Builder {
         channels: none,
         events: none,
         middleware: around
+    }
+}
+
+// app.threads handler threads (0 sizes them from the CPU count, at least four); app.server_mode "threads" runs handlers
+// on that pool, "inline" on the thread that owns the sockets, and "uring" there too with io_uring on Linux. The two
+// single-thread modes suit short handlers on local data: one waiting on a remote database holds up every connection.
+private fn serverMode(): void {
+    let mode: string = config.get("app.server_mode", "threads")
+    switch (mode) {
+        case "inline": {
+            http.inline()
+        }
+        case "uring": {
+            http.uring()
+        }
+        default: {
+            http.threads(config.integer("app.threads", 0))
+        }
     }
 }
 

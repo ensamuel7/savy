@@ -1,0 +1,79 @@
+import "fmt"
+import "time"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/support/concurrency"
+
+struct Count {
+    n: long
+}
+
+fn slowCount(): Count throws Exception {
+    let n: long =
+        DB.scalar(
+            `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1500000)
+         SELECT count(*) FROM c`
+        )
+    return Count { n: n }
+}
+
+fn run(): void throws Exception {
+    config.set("database.default", "sqlite")
+    config.set("database.connections.sqlite.driver", "sqlite")
+    config.set("database.connections.sqlite.database", "build/parallel-reads-test.sqlite")
+    config.set("database.connections.sqlite.pool", "4")
+    DB.connect()
+    slowCount()
+
+    let began: long = time.nowNs()
+    for (let i: int = 0; i < 4; i++) {
+        slowCount()
+    }
+
+    let oneByOne: long = (time.nowNs() - began) / 1000000
+
+    began = time.nowNs()
+    let a = concurrency.start(fn(): Count {
+        return slowCount()
+    })
+    let b = concurrency.start(fn(): Count {
+        return slowCount()
+    })
+    let c = concurrency.start(fn(): Count {
+        return slowCount()
+    })
+    let d = concurrency.start(fn(): Count {
+        return slowCount()
+    })
+    let total: long = a.wait().n + b.wait().n + c.wait().n + d.wait().n
+    let together: long = (time.nowNs() - began) / 1000000
+    assert(total == 6000000)
+    fmt.println("  four reads one by one " + oneByOne + " ms, on their own connections " + together + " ms")
+    assert(together * 10 < oneByOne * 6)
+
+    // More reads than connections wait for one rather than failing.
+    let waiting: concurrency.Pending<Count>[] = []
+    for (let i: int = 0; i < 10; i++) {
+        waiting.push(concurrency.start(fn(): Count {
+            return slowCount()
+        }))
+    }
+
+    let sum: long = 0
+    foreach (waiting as p) {
+        sum = sum + p.wait().n
+    }
+
+    assert(sum == 15000000)
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+
+    fmt.println("ok")
+}

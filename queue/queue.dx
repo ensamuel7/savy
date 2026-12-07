@@ -1,6 +1,8 @@
 import "db"
 import "fmt"
+import "http"
 import "json"
+import "os"
 import "time"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/config/config"
@@ -11,8 +13,23 @@ import "@/support/str" as "Str"
 
 type Handler = fn(json.Value): void
 
+struct Wake {
+    queue: string
+    signal: chan int
+}
+
+// Postgres tells every process's workers about a new job on this channel.
+const NOTIFY_CHANNEL: string = "savy_queue"
+
 let names: string[] = []
 let handlers: Handler[] = []
+// One wake per queue this process works. A token stands for a wakeup not yet taken, at most one per worker, so a
+// dispatch never waits on a full channel and a burst wakes every idle worker.
+let wakeLock: mutex = mutex
+let wakes: Wake[] = []
+let tokens: int[] = []
+let tokenLimits: int[] = []
+let ticking: bool = false
 
 fn register(name: string, handler: Handler): void {
     names.push(name)
@@ -43,6 +60,9 @@ fn dispatch(job: string, data: json.Value, delay: int = 0, onQueue: string = "de
         }
         case "database": {
             databaseDriver.push(onQueue, payload, delay)
+            if (delay <= 0) {
+                announce(onQueue)
+            }
         }
         case "redis": {
             redisDriver.push(onQueue, payload, delay)
@@ -53,68 +73,70 @@ fn dispatch(job: string, data: json.Value, delay: int = 0, onQueue: string = "de
     }
 }
 
+// Runs task once the response to the request being served has gone out, on the thread that served it; outside a request
+// (a command, a job, a test) it runs now. Nothing is stored, so work that must survive a crash is dispatched instead.
 fn afterResponse(task: fn(): void): void {
-    spawn {
+    let guarded: fn(): void = fn(): void {
         try {
             task()
         } catch (e: Exception) {
-            fmt.println("  Deferred task failed: " + e.message)
+            fmt.println("  After-response work failed: " + e.message)
         }
+    }
+
+    if (!http.afterResponse(guarded)) {
+        guarded()
     }
 }
 
-// Works the queue named, or each of a comma-separated list with workers of its own, so a slow queue such as outbound
-// webhooks cannot hold up the rest.
-fn work(onQueue: string, stopWhenEmpty: bool): void throws Exception {
-    let names: string[] = []
-    foreach (onQueue.split(",") as n) {
-        if (!n.trim().isEmpty()) {
-            names.push(n.trim())
-        }
+// The queues serve works beside the requests, from queue.names, each with queue.workers workers; off with
+// queue.in_process false, or on the sync driver, which runs jobs as they are dispatched.
+fn startInProcess(): void {
+    if (driver() == "sync" || !config.boolean("queue.in_process", true)) {
+        return
     }
 
-    if (names.len() > 1) {
-        if (stopWhenEmpty) {
-            foreach (names as n) {
-                work(n, true)
-            }
+    start(config.get("queue.names", "default"))
+}
 
-            return
+// Works the queue named, or each of a comma-separated list with workers of its own, so a slow queue such as outbound
+// webhooks cannot hold up the rest. Blocks for as long as the process runs, unless stopWhenEmpty.
+fn work(onQueue: string, stopWhenEmpty: bool): void throws Exception {
+    if (stopWhenEmpty) {
+        foreach (queueNames(onQueue) as name) {
+            loop(name, true)
         }
 
-        for (let i: int = 0; i < names.len() - 1; i++) {
-            let name: string = names[i]
+        return
+    }
+
+    start(onQueue)
+    let forever = channel(int)
+    receive(forever)
+}
+
+// Starts queue.workers workers for each queue named, on threads of their own, and returns.
+fn start(onQueue: string): void {
+    let workers: int = config.integer("queue.workers", 1)
+    if (workers < 1) {
+        workers = 1
+    }
+
+    foreach (queueNames(onQueue) as name) {
+        fmt.println("  Processing jobs from the [" + name + "] queue on the " + driver() + " driver.")
+        wakeFor(name, workers)
+        for (let i: int = 0; i < workers; i++) {
             spawn {
                 try {
-                    work(name, false)
+                    loop(name, false)
                 } catch (e: Exception) {
                     fmt.println("  Worker for [" + name + "] stopped: " + e.message)
                 }
             }
         }
-
-        work(names[names.len() - 1], false)
-        return
     }
 
-    let workers: int = config.integer("queue.workers", 1)
-    fmt.println("  Processing jobs from the [" + onQueue + "] queue on the " + driver() + " driver.")
-    if (stopWhenEmpty || workers <= 1) {
-        loop(onQueue, stopWhenEmpty)
-        return
-    }
-
-    for (let i: int = 1; i < workers; i++) {
-        spawn {
-            try {
-                loop(onQueue, false)
-            } catch (e: Exception) {
-                fmt.println("  Worker stopped: " + e.message)
-            }
-        }
-    }
-
-    loop(onQueue, false)
+    startTicking()
 }
 
 fn size(onQueue: string = "default"): long throws Exception {
@@ -172,6 +194,7 @@ fn retry(id: string = "all"): int throws Exception {
             redisDriver.push(f.queue, payload, 0)
         } else {
             databaseDriver.push(f.queue, payload, 0)
+            announce(f.queue)
         }
 
         connection.run(
@@ -184,35 +207,105 @@ fn retry(id: string = "all"): int throws Exception {
 }
 
 private fn loop(onQueue: string, stopWhenEmpty: bool): void throws Exception {
-    let tries: int = config.integer("queue.tries", 3)
-    let backoff: int = config.integer("queue.backoff", 0)
-    let idleMs: int = config.integer("queue.sleep", 1000)
+    if (driver() == "redis") {
+        redisLoop(onQueue, stopWhenEmpty)
+        return
+    }
+
     let batch: int = config.integer("queue.batch", 10)
     let retryAfter: int = config.integer("queue.retry_after", 90)
-
-    if (driver() == "redis") {
-        let h: int = redisDriver.open(
-            config.get("queue.redis.host", "127.0.0.1"),
-            config.integer("queue.redis.port", 6379),
-            config.get("queue.redis.password")
-        )
-        let migrated: long = 0
-        while (true) {
-            let now: long = time.unixNow()
-            if (now != migrated) {
-                redisDriver.migrate(h, onQueue)
-                migrated = now
+    let idleMs: int = config.integer("queue.sleep", 1000)
+    while (!os.stopping()) {
+        let rows: databaseDriver.Row[] = []
+        try {
+            rows = databaseDriver.reserve(onQueue, batch, retryAfter)
+        } catch (e: Exception) {
+            if (stopWhenEmpty) {
+                throw e
             }
 
-            let raw: string = redisDriver.pop(h, onQueue)
-            if (raw.isEmpty()) {
-                if (stopWhenEmpty) {
-                    return
-                }
+            fmt.println("  [" + onQueue + "] " + e.message)
+            time.sleep(idleMs)
+            continue
+        }
 
-                continue
+        if (rows.len() == 0) {
+            if (stopWhenEmpty) {
+                return
             }
 
+            sleepUntilWoken(onQueue)
+            continue
+        }
+
+        os.holdExit()
+        try {
+            runBatch(onQueue, rows)
+        } finally {
+            os.releaseExit()
+        }
+    }
+}
+
+// A stop asked for mid-batch hands the jobs not yet started back to the queue.
+private fn runBatch(onQueue: string, rows: databaseDriver.Row[]): void throws Exception {
+    let tries: int = config.integer("queue.tries", 3)
+    let backoff: int = config.integer("queue.backoff", 0)
+    let finished: string[] = []
+    foreach (rows as row) {
+        let id: string = "${row.id}"
+        if (os.stopping()) {
+            databaseDriver.release(id, 0)
+            continue
+        }
+
+        let env: json.Value = json.decode(row.payload)
+        let error: string = run(env["job"].asString(), env["data"], row.attempts)
+        if (error.isEmpty()) {
+            finished.push(id)
+        } else if (row.attempts >= tries) {
+            databaseDriver.delete(id)
+            recordFailure(onQueue, row.payload, error)
+        } else {
+            databaseDriver.release(id, backoff)
+        }
+    }
+
+    try {
+        databaseDriver.deleteAll(finished)
+    } catch (e: Exception) {
+        fmt.println("  " + e.message)
+    }
+}
+
+// BLMOVE blocks until a job arrives from any process, so Redis workers need no wake of their own.
+private fn redisLoop(onQueue: string, stopWhenEmpty: bool): void throws Exception {
+    let tries: int = config.integer("queue.tries", 3)
+    let backoff: int = config.integer("queue.backoff", 0)
+    let h: int = redisDriver.open(
+        config.get("queue.redis.host", "127.0.0.1"),
+        config.integer("queue.redis.port", 6379),
+        config.get("queue.redis.password")
+    )
+    let migrated: long = 0
+    while (!os.stopping()) {
+        let now: long = time.unixNow()
+        if (now != migrated) {
+            redisDriver.migrate(h, onQueue)
+            migrated = now
+        }
+
+        let raw: string = redisDriver.pop(h, onQueue)
+        if (raw.isEmpty()) {
+            if (stopWhenEmpty) {
+                return
+            }
+
+            continue
+        }
+
+        os.holdExit()
+        try {
             let env: json.Value = json.decode(raw)
             let attempts: int = env["attempts"].asInt() + 1
             let error: string = run(env["job"].asString(), env["data"], attempts)
@@ -230,41 +323,160 @@ private fn loop(onQueue: string, stopWhenEmpty: bool): void throws Exception {
                     backoff
                 )
             }
+        } finally {
+            os.releaseExit()
+        }
+    }
+}
+
+// Wakes this process's idle workers for the queue at once, and on Postgres every other process's too.
+private fn announce(onQueue: string): void throws Exception {
+    wake(onQueue)
+    if (connection.grammar() == dexqu.Dialect.Postgres) {
+        let notice: dexqu.Expr[] = [dexqu.call("pg_notify", [dexqu.text(NOTIFY_CHANNEL), dexqu.text(onQueue)])]
+        connection.run(dexqu.select(notice).build(connection.grammar()))
+    }
+}
+
+private fn wakeFor(onQueue: string, workers: int): void {
+    wakeLock.lock()
+    let at: int = wakeIndex(onQueue)
+    if (at < 0) {
+        wakes.push(Wake { queue: onQueue, signal: channel(int) })
+        tokens.push(0)
+        tokenLimits.push(0)
+        at = wakes.len() - 1
+    }
+
+    // A channel holds 64 wakeups, and more idle workers than that are woken by the ones that start.
+    let limit: int = tokenLimits[at] + workers
+    if (limit > 64) {
+        limit = 64
+    }
+
+    tokenLimits[at] = limit
+    wakeLock.unlock()
+}
+
+private fn wake(onQueue: string): void {
+    wakeLock.lock()
+    let at: int = wakeIndex(onQueue)
+    let due: bool = at >= 0 && tokens[at] < tokenLimits[at]
+    let signal: chan int = channel(int)
+    if (due) {
+        tokens[at] = tokens[at] + 1
+        signal = wakes[at].signal
+    }
+
+    wakeLock.unlock()
+    if (due) {
+        send(signal, 1)
+    }
+}
+
+private fn wakeAll(): void {
+    wakeLock.lock()
+    let queues: string[] = []
+    foreach (wakes as w) {
+        queues.push(w.queue)
+    }
+
+    wakeLock.unlock()
+    foreach (queues as q) {
+        wake(q)
+    }
+}
+
+private fn sleepUntilWoken(onQueue: string): void {
+    wakeLock.lock()
+    let at: int = wakeIndex(onQueue)
+    let signal: chan int = channel(int)
+    if (at >= 0) {
+        signal = wakes[at].signal
+    }
+
+    wakeLock.unlock()
+    if (at < 0) {
+        time.sleep(config.integer("queue.sleep", 1000))
+        return
+    }
+
+    receive(signal)
+    wakeLock.lock()
+    tokens[at] = tokens[at] - 1
+    wakeLock.unlock()
+}
+
+private fn wakeIndex(onQueue: string): int {
+    for (let i: int = 0; i < wakes.len(); i++) {
+        if (wakes[i].queue == onQueue) {
+            return i
         }
     }
 
-    while (true) {
-        let rows: databaseDriver.Row[] = databaseDriver.reserve(onQueue, batch, retryAfter)
-        if (rows.len() == 0) {
-            if (stopWhenEmpty) {
-                return
-            }
+    return -1
+}
 
+// Every queue.sleep ms the workers look again, for delayed jobs, retries coming due and claims that expired. On Postgres
+// the same thread listens for jobs other processes dispatch, so those wake the workers at once; elsewhere they are
+// found on the next look.
+private fn startTicking(): void {
+    wakeLock.lock()
+    let started: bool = ticking
+    ticking = true
+    wakeLock.unlock()
+    if (started || driver() == "redis") {
+        return
+    }
+
+    let idleMs: int = config.integer("queue.sleep", 1000)
+    spawn {
+        let listener: int = -1
+        if (connection.grammar() == dexqu.Dialect.Postgres) {
+            listener = connection.openOwn()
+        }
+
+        if (listener >= 0) {
+            listen(listener, idleMs)
+        }
+
+        while (true) {
             time.sleep(idleMs)
-            continue
-        }
-
-        let finished: string[] = []
-        foreach (rows as row) {
-            let env: json.Value = json.decode(row.payload)
-            let id: string = "${row.id}"
-            let error: string = run(env["job"].asString(), env["data"], row.attempts)
-            if (error.isEmpty()) {
-                finished.push(id)
-            } else if (row.attempts >= tries) {
-                databaseDriver.delete(id)
-                recordFailure(onQueue, row.payload, error)
-            } else {
-                databaseDriver.release(id, backoff)
-            }
-        }
-
-        try {
-            databaseDriver.deleteAll(finished)
-        } catch (e: Exception) {
-            fmt.println("  " + e.message)
+            wakeAll()
         }
     }
+}
+
+private fn listen(listener: int, idleMs: int): void {
+    db.exec(listener, "LISTEN " + NOTIFY_CHANNEL)
+    let looked: long = time.nowNs()
+    while (true) {
+        let heard: string = db.notification(listener, idleMs)
+        if (!heard.isEmpty()) {
+            wake(heard)
+        }
+
+        if ((time.nowNs() - looked) / 1000000 >= idleMs) {
+            wakeAll()
+            looked = time.nowNs()
+        }
+
+        // A connection the runtime reopened listens to nothing until it is asked again.
+        if (heard.isEmpty()) {
+            db.exec(listener, "LISTEN " + NOTIFY_CHANNEL)
+        }
+    }
+}
+
+private fn queueNames(onQueue: string): string[] {
+    let out: string[] = []
+    foreach (onQueue.split(",") as n) {
+        if (!n.trim().isEmpty()) {
+            out.push(n.trim())
+        }
+    }
+
+    return out
 }
 
 private fn run(job: string, data: json.Value, attempt: int): string {
