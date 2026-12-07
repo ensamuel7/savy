@@ -8,7 +8,8 @@ runs:
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends gcc libc6-dev pkg-config git ca-certificates \
           libcurl4-openssl-dev libsqlite3-dev libssl-dev libpq-dev libhiredis-dev libdeflate-dev
-        curl -fsSL --retry 3 "https://github.com/ensamuel7/dex/releases/download/${DEX_VERSION}/dex-linux-amd64.tar.gz" -o /tmp/dex.tar.gz
+        version="v$(awk '/^dex /{print $2}' dex.mod)"
+        curl -fsSL --retry 3 "https://github.com/ensamuel7/dex/releases/download/${version}/dex-linux-amd64.tar.gz" -o /tmp/dex.tar.gz
         sudo tar -xzf /tmp/dex.tar.gz -C /usr/local/bin dex
         sudo chmod +x /usr/local/bin/dex
         dex version
