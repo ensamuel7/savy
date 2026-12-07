@@ -150,7 +150,7 @@ private fn deliver(n: Notifiable, note: Notification): void throws Exception {
                 let event: json.Value = json.decode("{" + fields + "}")
                 // The stored copy is the record; a browser that missed the live one reads it on its next load, and retrying would store it twice.
                 try {
-                    broadcast.event(n.channel, "Illuminate\\Notifications\\Events\\BroadcastNotificationCreated", event)
+                    broadcast.event(n.channel, "notification.created", event)
                 } catch (e: Exception) {
                     fmt.println("  [notify] " + e.message)
                 }

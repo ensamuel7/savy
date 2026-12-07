@@ -1369,8 +1369,8 @@ notify.queue(notify.to(user.id, user.email), invoicePaid.make(invoice))   // fro
 <pre><code>let unread: notify.Stored[] = notify.unread(me.id)   // newest first
 notify.markAsRead(unread[0].id)
 notify.markAllAsRead(me.id)</code></pre>
-  <p>The broadcast channel sends on <code>private-users.&lt;id&gt;</code>, with <code>id</code> and <code>type</code>, under one fixed event name for every notification:</p>
-<pre><code>pusher.subscribe("private-users." + userId).bind_global((name, n) =&gt; toast(n.type, n))</code></pre>
+  <p>The broadcast channel sends on <code>private-users.&lt;id&gt;</code>, with <code>id</code> and <code>type</code>, as the event <code>notification.created</code>:</p>
+<pre><code>pusher.subscribe("private-users." + userId).bind("notification.created", (n) =&gt; toast(n.type, n))</code></pre>
   <p>The live send is best-effort. One that fails is logged and does not fail the notification, so a retry never stores it twice; a browser that missed it reads the stored copy on its next load.</p>
 </section>
 
