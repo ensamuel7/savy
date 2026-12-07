@@ -126,7 +126,7 @@ require (
 
 ## Tests
 
-`dex test tests` runs Savy's own tests.
+`dex test` runs Savy's own tests.
 
 ## Docs
 
