@@ -1,0 +1,202 @@
+import "json"
+import "github.com/ensamuel7/dex-modules/dexqu"
+
+// A SQL expression for a model query: a column, a value, an aggregate or a date, written for the connection's
+// database when the query runs. name is what getAs reads it into: its alias, or a column's own name.
+struct Expr {
+    node: dexqu.Expr
+    name: string
+
+    fn as(alias: string): Expr {
+        return Expr { node: node.alias(alias), name: alias }
+    }
+
+    fn eq(other: Expr): Expr {
+        return made(node.eq(other.node))
+    }
+
+    fn neq(other: Expr): Expr {
+        return made(node.neq(other.node))
+    }
+
+    fn lt(other: Expr): Expr {
+        return made(node.lt(other.node))
+    }
+
+    fn lte(other: Expr): Expr {
+        return made(node.lte(other.node))
+    }
+
+    fn gt(other: Expr): Expr {
+        return made(node.gt(other.node))
+    }
+
+    fn gte(other: Expr): Expr {
+        return made(node.gte(other.node))
+    }
+
+    fn between(low: Expr, high: Expr): Expr {
+        return made(node.between(low.node, high.node))
+    }
+
+    fn isNull(): Expr {
+        return made(node.isNull())
+    }
+
+    fn isNotNull(): Expr {
+        return made(node.isNotNull())
+    }
+
+    fn and(other: Expr): Expr {
+        return made(node.and(other.node))
+    }
+
+    fn or(other: Expr): Expr {
+        return made(node.or(other.node))
+    }
+
+    fn plus(other: Expr): Expr {
+        return made(node.plus(other.node))
+    }
+
+    fn minus(other: Expr): Expr {
+        return made(node.minus(other.node))
+    }
+
+    fn times(other: Expr): Expr {
+        return made(node.times(other.node))
+    }
+
+    fn div(other: Expr): Expr {
+        return made(node.div(other.node))
+    }
+
+    fn concat(other: Expr): Expr {
+        return made(node.concat(other.node))
+    }
+
+    // An aggregate over only the rows cond holds for: sql.count().filter(open).
+    fn filter(cond: Expr): Expr {
+        return made(node.filter(cond.node))
+    }
+
+    // A window function over each partition's rows in order: sql.lag(at).over([taskId], [at]).
+    fn over(partitionBy: Expr[], orderBy: Expr[]): Expr {
+        return made(node.over(nodes(partitionBy), nodes(orderBy)))
+    }
+}
+
+// A column, qualified by its table or alias where the query joins others: sql.col("t.points").
+fn col(name: string): Expr {
+    let parts: string[] = name.split(".")
+    return Expr { node: dexqu.col(name), name: parts[parts.len() - 1] }
+}
+
+// A value of any type, bound as a parameter and never written into the SQL.
+fn value<V>(v: V): Expr {
+    let given: json.Value = json.of(v)
+    return made(literal(given))
+}
+
+// count() counts rows, count(e) the rows where e is not null.
+fn count(e: Expr = Expr { node: dexqu.star(), name: "" }): Expr {
+    return made(dexqu.count(e.node))
+}
+
+fn sum(e: Expr): Expr {
+    return made(dexqu.sum(e.node))
+}
+
+fn avg(e: Expr): Expr {
+    return made(dexqu.avg(e.node))
+}
+
+fn min(e: Expr): Expr {
+    return made(dexqu.min(e.node))
+}
+
+fn max(e: Expr): Expr {
+    return made(dexqu.max(e.node))
+}
+
+// The first of items that is not null.
+fn coalesce(items: Expr[]): Expr {
+    return made(dexqu.coalesce(nodes(items)))
+}
+
+// e, or 0 where it is null, as a sum over no rows is.
+fn orZero(e: Expr): Expr {
+    return made(dexqu.coalesce([e.node, dexqu.raw("0")]))
+}
+
+// The date of a timestamp, or of 'YYYY-MM-DD' text, written YYYY-MM-DD.
+fn date(e: Expr): Expr {
+    return made(dexqu.date(e.node))
+}
+
+// The Monday of the week e falls in, as a date.
+fn weekStart(e: Expr): Expr {
+    return made(dexqu.weekStart(e.node))
+}
+
+// Days from one timestamp or date to another, with the fraction of a day.
+fn daysBetween(from: Expr, to: Expr): Expr {
+    return made(dexqu.daysBetween(from.node, to.node))
+}
+
+fn round(e: Expr, places: int): Expr {
+    return made(dexqu.round(e.node, places))
+}
+
+// Every condition holds, or any does.
+fn and(conds: Expr[]): Expr {
+    return made(dexqu.and(nodes(conds)))
+}
+
+fn or(conds: Expr[]): Expr {
+    return made(dexqu.or(nodes(conds)))
+}
+
+fn not(cond: Expr): Expr {
+    return made(dexqu.not(cond.node))
+}
+
+// The value e had on the row before, in a window: sql.lag(at).over([taskId], [at]).
+fn lag(e: Expr): Expr {
+    return made(dexqu.call("lag", [e.node]))
+}
+
+// A value as a parameter of its own type: a whole number is a bigint, one with a fraction a real.
+private fn literal(v: json.Value): dexqu.Expr {
+    if (v.isNull()) {
+        return dexqu.sqlNull()
+    }
+
+    if (v.isBool()) {
+        return dexqu.boolean(v.asBool())
+    }
+
+    if (v.isNumber()) {
+        let s: string = v.asString()
+        if (s.contains(".") || s.contains("e") || s.contains("E")) {
+            return dexqu.real(v.asDouble())
+        }
+
+        return dexqu.bigint(v.asLong())
+    }
+
+    return dexqu.text(v.asString())
+}
+
+private fn nodes(items: Expr[]): dexqu.Expr[] {
+    let out: dexqu.Expr[] = []
+    foreach (items as e) {
+        out.push(e.node)
+    }
+
+    return out
+}
+
+private fn made(node: dexqu.Expr): Expr {
+    return Expr { node: node, name: "" }
+}

@@ -1,0 +1,46 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  DEX_VERSION: v0.9.64
+
+jobs:
+  sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-dex
+      - run: dex test tests
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: savy
+          POSTGRES_PASSWORD: savy
+          POSTGRES_DB: savy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U savy"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_CONNECTION: postgres
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: savy_test
+      DB_USERNAME: savy
+      DB_PASSWORD: savy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-dex
+      # The tests that open a database read DB_CONNECTION, so they run on Postgres here.
+      - run: dex test tests

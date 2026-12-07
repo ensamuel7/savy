@@ -1,0 +1,14 @@
+import "@/console/commands"
+
+let ran: int = 0
+
+fn main(): void {
+    commands.add("demo:reset", "Puts the demo back", fn(): void {
+        ran = ran + 1
+    })
+
+    assert(commands.run("demo:reset"))
+    assert(ran == 1)
+    assert(!commands.run("demo:nothing"))
+    assert(ran == 1)
+}

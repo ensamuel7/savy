@@ -1,0 +1,32 @@
+import "fmt"
+
+type Handler = fn(): void
+
+let names: string[] = []
+let descriptions: string[] = []
+let handlers: Handler[] = []
+
+fn add(name: string, description: string, handler: Handler): void {
+    names.push(name)
+    descriptions.push(description)
+    handlers.push(handler)
+}
+
+// False when the app has no command of that name.
+fn run(name: string): bool {
+    for (let i: int = 0; i < names.len(); i++) {
+        if (names[i] == name) {
+            let handler: Handler = handlers[i]
+            handler()
+            return true
+        }
+    }
+
+    return false
+}
+
+fn list(): void {
+    for (let i: int = 0; i < names.len(); i++) {
+        fmt.println("  " + names[i] + "  " + descriptions[i])
+    }
+}

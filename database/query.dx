@@ -7,6 +7,7 @@ import "str"
 import "time"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
+import "@/database/sql"
 import "@/http/request"
 import "@/http/response"
 import "@/support/str" as "Str"
@@ -274,20 +275,36 @@ struct Reader<T> {
     read: fn(int, string[]): T
 }
 
-// What a joined or grouped query adds: each join is its kind, table and ON condition, tab separated.
+// What a joined, grouped or computed query adds: each join is its kind, table and ON condition, tab separated; picks
+// are the expressions selectExpr names, read by getAs into the fields of their names; source is the subquery asTable
+// reads from in place of the table.
 struct Clauses {
     joins: string[]
-    groups: string[]
+    groups: dexqu.Expr[]
     havings: dexqu.Expr[]
     sets: string[]
+    picks: dexqu.Expr[]
+    pickNames: string[]
+    source: dexqu.Expr[]
 }
 
 fn newClauses(): Clauses {
     let noJoins: string[] = []
-    let noGroups: string[] = []
+    let noGroups: dexqu.Expr[] = []
     let noHavings: dexqu.Expr[] = []
     let noSets: string[] = []
-    return Clauses { joins: noJoins, groups: noGroups, havings: noHavings, sets: noSets }
+    let noPicks: dexqu.Expr[] = []
+    let noNames: string[] = []
+    let noSource: dexqu.Expr[] = []
+    return Clauses {
+        joins: noJoins,
+        groups: noGroups,
+        havings: noHavings,
+        sets: noSets,
+        picks: noPicks,
+        pickNames: noNames,
+        source: noSource
+    }
 }
 
 struct Query<T> {
@@ -311,8 +328,9 @@ struct Query<T> {
         return narrowed(narrow.orWhere(column, value))
     }
 
-    fn whereExpr(cond: dexqu.Expr): Query<T> {
-        return narrowed(narrow.whereExpr(cond))
+    // A condition built from expressions: whereExpr(sql.date(sql.col("completed_at")).eq(sql.value(today))).
+    fn whereExpr(cond: sql.Expr): Query<T> {
+        return narrowed(narrow.whereExpr(cond.node))
     }
 
     fn whereIn<V>(column: string, values: V[]): Query<T> throws Exception {
@@ -329,6 +347,21 @@ struct Query<T> {
 
     fn select(names: string[]): Query<T> {
         return narrowed(narrow.select(names))
+    }
+
+    // Expressions read by getAs, each into the field its name gives: sql.count().as("tasks") fills tasks.
+    fn selectExpr(items: sql.Expr[]): Query<T> {
+        let c: Clauses = clauses
+        let picks: dexqu.Expr[] = copied(clauses.picks)
+        let names: string[] = clauses.pickNames[:]
+        foreach (items as e) {
+            picks.push(e.node)
+            names.push(e.name)
+        }
+
+        c.picks = picks
+        c.pickNames = names
+        return clausedBy(c)
     }
 
     fn keeping(column: string): Query<T> {
@@ -385,7 +418,7 @@ struct Query<T> {
 
     // Each :name takes its binding, sent as a parameter: whereRaw("due_on BETWEEN :from AND :to", { from: from, to: to }).
     fn whereRaw(sql: string, bindings: json.Value = {}): Query<T> throws Exception {
-        return whereExpr(rawSql(sql, bindings))
+        return narrowed(narrow.whereExpr(rawSql(sql, bindings)))
     }
 
     // An expression read into the field named after "as": selectRaw("count(*) as total").
@@ -434,9 +467,11 @@ struct Query<T> {
             }
         }
 
+        let c: Clauses = clauses
         let all: string[] = clauses.sets[:]
         all.push(column + "\t" + sql)
-        return clausedBy(Clauses { joins: clauses.joins, groups: clauses.groups, havings: clauses.havings, sets: all })
+        c.sets = all
+        return clausedBy(c)
     }
 
     // Writes that leave created_at and updated_at alone.
@@ -466,18 +501,48 @@ struct Query<T> {
     }
 
     fn groupBy(columns: string[]): Query<T> {
-        let all: string[] = clauses.groups[:]
-        foreach (columns as c) {
-            all.push(c)
+        let all: dexqu.Expr[] = []
+        foreach (columns as column) {
+            all.push(dexqu.raw(column))
         }
 
-        return clausedBy(Clauses { joins: clauses.joins, groups: all, havings: clauses.havings, sets: clauses.sets })
+        return grouped(all)
+    }
+
+    fn groupByExpr(items: sql.Expr[]): Query<T> {
+        let all: dexqu.Expr[] = []
+        foreach (items as e) {
+            all.push(e.node)
+        }
+
+        return grouped(all)
+    }
+
+    fn having(cond: sql.Expr): Query<T> {
+        return havingOf(cond.node)
     }
 
     fn havingRaw(sql: string, bindings: json.Value = {}): Query<T> throws Exception {
+        return havingOf(rawSql(sql, bindings))
+    }
+
+    private fn grouped(items: dexqu.Expr[]): Query<T> {
+        let c: Clauses = clauses
+        let all: dexqu.Expr[] = copied(clauses.groups)
+        foreach (items as e) {
+            all.push(e)
+        }
+
+        c.groups = all
+        return clausedBy(c)
+    }
+
+    private fn havingOf(cond: dexqu.Expr): Query<T> {
+        let c: Clauses = clauses
         let all: dexqu.Expr[] = copied(clauses.havings)
-        all.push(rawSql(sql, bindings))
-        return clausedBy(Clauses { joins: clauses.joins, groups: clauses.groups, havings: all, sets: clauses.sets })
+        all.push(cond)
+        c.havings = all
+        return clausedBy(c)
     }
 
     private fn joining(
@@ -497,9 +562,11 @@ struct Query<T> {
             on = first + " " + op + " " + second
         }
 
+        let c: Clauses = clauses
         let all: string[] = clauses.joins[:]
         all.push(kind + "\t" + table + "\t" + on)
-        return clausedBy(Clauses { joins: all, groups: clauses.groups, havings: clauses.havings, sets: clauses.sets })
+        c.joins = all
+        return clausedBy(c)
     }
 
     private fn clausedBy(c: Clauses): Query<T> {
@@ -637,6 +704,10 @@ struct Query<T> {
     // The columns where(), orderBy() and the like name, where the name can only be this table's: unqualified on a
     // query with no joins, or qualified by this table's own name or alias.
     private fn checkNames(): void throws Exception {
+        if (clauses.source.len() > 0) {
+            return
+        }
+
         foreach (narrow.named as entry) {
             let tab: int = entry.indexOf("\t")
             let name: string = entry.substring(tab + 1, entry.len())
@@ -655,7 +726,7 @@ struct Query<T> {
                 continue
             }
 
-            if (!selected(column)) {
+            if (!selected(column) && !clauses.pickNames.contains(column)) {
                 requireColumn(entry.substring(0, tab), name, column)
             }
         }
@@ -825,6 +896,7 @@ struct Query<T> {
 
     // The rows, each with the value of one more expression the struct has no field for, such as the pivot key a relationship groups its rows by.
     fn getAlong(expression: string): Along<T> throws Exception {
+        refusePicks("getAlong")
         let picked: string[] = projection()
         checkFields(picked)
         checkNames()
@@ -846,6 +918,7 @@ struct Query<T> {
     }
 
     fn get(): T[] throws Exception {
+        refusePicks("get")
         let picked: string[] = projection()
         checkFields(picked)
         checkNames()
@@ -859,6 +932,65 @@ struct Query<T> {
         connection.finalize(st)
         fill(out)
         return out
+    }
+
+    // Each row read into another struct, each field from the selectExpr expression of its name, or from the column of its
+    // name when nothing is selected. The model's scopes and joins still apply: Task.inTeam(teamId).selectExpr([...])
+    // .groupBy(["tasks.priority"]).getAs(Bucket {}).
+    fn getAs<R>(shape: R): R[] throws Exception {
+        checkNames()
+        let columns: dexqu.Expr[] =
+            shaped(reflect.typeName(shape), reflect.fields(shape), reflect.fieldTags(shape, "db"), clauses, own(""))
+        let st: int = connection.prepare(ordered(filtered().select(columns)).build(connection.grammar()))
+        let out: R[] = []
+        while (db.next(st)) {
+            let row: R = shape
+            db.fill(row, st)
+            out.push(row)
+        }
+
+        connection.finalize(st)
+        return out
+    }
+
+    // The rows this query selects, as a table of that name for a query over them, such as an average of a window
+    // function's values: Activity.moves(teamId).selectExpr([...]).asTable("stays").selectExpr([...]).getAs(Stay {}).
+    fn asTable(name: string): Query<T> throws Exception {
+        if (clauses.picks.len() == 0) {
+            throw Exception("asTable() reads the expressions selectExpr() names, and none are named")
+        }
+
+        if (!plainName(name)) {
+            throw Exception("Invalid table name '" + name + "'")
+        }
+
+        checkNames()
+        let inner: dexqu.Select = ordered(filtered().select(clauses.picks))
+        let c: Clauses = newClauses()
+        c.source = [dexqu.sub(inner).alias(name)]
+        return Query<T> {
+            from: name,
+            sample: sample,
+            fields: fields,
+            tags: tags,
+            narrow: newConstraint(),
+            eager: [],
+            eagerBy: [],
+            loader: loader,
+            reader: Reader<T> { model: reader.model, typed: false, created: false, updated: false, read: reader.read },
+            clauses: c
+        }
+    }
+
+    private fn refusePicks(method: string): void throws Exception {
+        if (clauses.picks.len() > 0) {
+            throw Exception(
+                method +
+                "() reads " +
+                reader.model +
+                "; the expressions selectExpr() names are read with getAs(Shape {})"
+            )
+        }
     }
 
     fn load(rows: T[], names: string[]): void throws Exception {
@@ -992,7 +1124,7 @@ struct Query<T> {
 
     // Changes the row with this id and returns it as it now is, or a 404 when there is none.
     fn updateOrFail(id: long, values: json.Value): T throws Exception {
-        let keyed: Query<T> = whereExpr(dexqu.col(own("id")).eq(dexqu.bigint(id)))
+        let keyed: Query<T> = byId(id)
         if (keyed.update(values) == 0 && !keyed.exists()) {
             throw response.HttpException("Not found.", 404)
         }
@@ -1002,20 +1134,24 @@ struct Query<T> {
 
     // Deletes the row with this id, or answers 404 when there is none.
     fn deleteOrFail(id: long): void throws Exception {
-        if (whereExpr(dexqu.col(own("id")).eq(dexqu.bigint(id))).delete() == 0) {
+        if (byId(id).delete() == 0) {
             throw response.HttpException("Not found.", 404)
         }
     }
 
     fn find(id: long): T? throws Exception {
-        return whereExpr(dexqu.col(own("id")).eq(dexqu.bigint(id))).first()
+        return byId(id).first()
+    }
+
+    private fn byId(id: long): Query<T> {
+        return narrowed(narrow.whereExpr(dexqu.col(own("id")).eq(dexqu.bigint(id))))
     }
 
     fn count(): long throws Exception {
         checkNames()
         let sel: dexqu.Select = filtered()
         if (clauses.groups.len() > 0) {
-            sel = sel.select(groupings())
+            sel = sel.select(clauses.groups)
         }
 
         return connection.scalar(sel.count().build(connection.grammar()))
@@ -1165,6 +1301,11 @@ struct Query<T> {
 
     private fn filtered(): dexqu.Select {
         let sel: dexqu.Select = dexqu.from(from)
+        if (clauses.source.len() > 0) {
+            let none: dexqu.Expr[] = []
+            sel = dexqu.select(none).fromExpr(clauses.source[0])
+        }
+
         foreach (clauses.joins as j) {
             let parts: string[] = j.split("\t")
             if (parts[0] == "LEFT JOIN") {
@@ -1179,7 +1320,7 @@ struct Query<T> {
         }
 
         if (clauses.groups.len() > 0) {
-            sel = sel.groupByExpr(groupings())
+            sel = sel.groupByExpr(clauses.groups)
         }
 
         if (clauses.havings.len() > 0) {
@@ -1187,15 +1328,6 @@ struct Query<T> {
         }
 
         return sel
-    }
-
-    private fn groupings(): dexqu.Expr[] {
-        let out: dexqu.Expr[] = []
-        foreach (clauses.groups as g) {
-            out.push(dexqu.raw(g))
-        }
-
-        return out
     }
 
     // The expression each field reads: its tag, "" for its snake_case column, or NULL when select() left it out.
@@ -1251,7 +1383,12 @@ struct Query<T> {
             }
         }
 
-        let sel: dexqu.Select = filtered().fields(fields, reads)
+        return ordered(filtered().fields(fields, reads))
+    }
+
+    // The query's order, limit and offset on sel.
+    private fn ordered(from: dexqu.Select): dexqu.Select {
+        let sel: dexqu.Select = from
         foreach (narrow.orders as o) {
             if (o.startsWith("RAW ")) {
                 sel = sel.orderByExpr(dexqu.raw(o.substring(4, o.len()).trim()))
@@ -1270,6 +1407,73 @@ struct Query<T> {
 
         return sel
     }
+}
+
+// The expression for each field of a struct, in its order, as db.fill reads them: the pick of its name, or its own
+// column, through qualifier, when there are no picks. A field tagged db:"-" reads NULL.
+private fn shaped(
+    shape: string,
+    names: string[],
+    tags: string[],
+    c: Clauses,
+    qualifier: string
+): dexqu.Expr[] throws Exception {
+    let used: bool[] = []
+    foreach (c.pickNames as n) {
+        if (n.isEmpty()) {
+            throw Exception("getAs(" + shape + ") reads each expression by name: give it one with .as(\"name\")")
+        }
+
+        used.push(false)
+    }
+
+    let out: dexqu.Expr[] = []
+    for (let i: int = 0; i < names.len(); i++) {
+        let column: string = Str.snake(names[i])
+        if (tags[i] == "-") {
+            out.push(dexqu.raw("NULL"))
+            continue
+        }
+
+        if (c.picks.len() == 0) {
+            if (tags[i].isEmpty()) {
+                out.push(dexqu.col(qualifier + column))
+            } else if (plainName(tags[i])) {
+                out.push(dexqu.col(qualifier + tags[i]))
+            } else {
+                out.push(dexqu.raw(tags[i]))
+            }
+
+            continue
+        }
+
+        let at: int = -1
+        for (let j: int = 0; j < c.pickNames.len(); j++) {
+            let n: string = c.pickNames[j]
+            if (n == column || n == names[i] || n == tags[i]) {
+                at = j
+            }
+        }
+
+        if (at < 0) {
+            throw Exception(
+                shape + " has a field \"" + names[i] + "\", but the query selects nothing named \"" + column + "\"."
+            )
+        }
+
+        used[at] = true
+        out.push(c.picks[at])
+    }
+
+    for (let j: int = 0; j < used.len(); j++) {
+        if (!used[j]) {
+            throw Exception(
+                "The query selects \"" + c.pickNames[j] + "\", but " + shape + " has no field of that name."
+            )
+        }
+    }
+
+    return out
 }
 
 fn model<T>(sample: T, name: string = ""): Query<T> {
@@ -1339,7 +1543,7 @@ struct Table {
         return Table { q: q.orWhere(column, value) }
     }
 
-    fn whereExpr(cond: dexqu.Expr): Table {
+    fn whereExpr(cond: sql.Expr): Table {
         return Table { q: q.whereExpr(cond) }
     }
 
@@ -1429,7 +1633,8 @@ struct Table {
     }
 
     fn find(id: long): json.Value throws Exception {
-        return whereExpr(dexqu.col("id").eq(dexqu.bigint(id))).first()
+        let keyed: Table = Table { q: q.byId(id) }
+        return keyed.first()
     }
 
     fn paginate(req: http.HttpRequest, perPage: int = 15, maxPerPage: int = 100): json.Value throws Exception {
@@ -1951,24 +2156,7 @@ private fn startsName(c: string): bool {
 }
 
 fn literal(v: json.Value): dexqu.Expr {
-    if (v.isNull()) {
-        return dexqu.sqlNull()
-    }
-
-    if (v.isBool()) {
-        return dexqu.boolean(v.asBool())
-    }
-
-    if (v.isNumber()) {
-        let s: string = v.asString()
-        if (s.contains(".") || s.contains("e") || s.contains("E")) {
-            return dexqu.real(v.asDouble())
-        }
-
-        return dexqu.bigint(v.asLong())
-    }
-
-    return dexqu.text(v.asString())
+    return sql.value(v).node
 }
 
 // "column op" compared with a value: the operator is checked against those SQL has, so it cannot carry anything else,

@@ -204,21 +204,21 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.64. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, which has the folders, config and first models in place:</p>
-<pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
-cd myapp
-cp .env.example .env
+  <p>Savy needs dex 0.9.65. A starter template is coming; until then, <a href="https://github.com/ensamuel7/bridgeboard">BridgeBoard</a> is a full app built on Savy, with the folders, config and models in place, to read or start from:</p>
+<pre class="plain"><code>git clone https://github.com/ensamuel7/bridgeboard
+cd bridgeboard/api
+cp .env.example .env      # point DB_* at a database
 dex mod download
 dex build main.dx
 
 ./build/main migrate      # create the tables
-./build/main db:seed      # add the example users
+./build/main db:seed      # add the demo team
 ./build/main              # serve on APP_PORT, 8000 by default</code></pre>
   <p>Try it:</p>
-<pre class="plain"><code>curl localhost:8000/api/users                                  # 401: no token
-curl -X POST localhost:8000/api/login -H "Content-Type: application/json" \
-  -d '{"email":"ada@example.com","password":"password","deviceName":"cli"}'   # {"token":"1|..."}
-curl -H "Authorization: Bearer 1|..." localhost:8000/api/users   # 200</code></pre>
+<pre class="plain"><code>curl localhost:8000/api/teams                                     # 401: no token
+curl -X POST localhost:8000/api/auth/login -H "Content-Type: application/json" \
+  -d '{"email":"demo@bridgeboard.app","password":"bridgeboard"}'    # {"token":"1|..."}
+curl -H "Authorization: Bearer 1|..." localhost:8000/api/teams    # 200</code></pre>
 </section>
 
 <section id="structure">
@@ -241,7 +241,7 @@ curl -H "Authorization: Bearer 1|..." localhost:8000/api/users   # 200</code></p
 ├── routes/
 │   ├── api.dx                  HTTP routes.
 │   ├── channels.dx             Who may join each broadcast channel.
-│   └── console.dx              Scheduled tasks.
+│   └── console.dx              Scheduled tasks and the app's own commands.
 ├── app/
 │   ├── http/
 │   │   ├── controllers/        Request handlers.
@@ -259,12 +259,17 @@ curl -H "Authorization: Bearer 1|..." localhost:8000/api/users   # 200</code></p
     ├── migrations/             One file per schema change.
     ├── migrations.dx           The migration list, oldest first.
     └── seeders/                Starting data.</code></pre>
-  <p>Savy is a dependency in <code>dex.mod</code>. Its own dependencies are listed too, marked <code>// indirect</code>, because Dex reads only the app's <code>dex.mod</code>. <code>dex get</code> adds them for you.</p>
+  <p>Savy is a dependency in <code>dex.mod</code>. Its own dependencies are listed too, because Dex reads only the app's <code>dex.mod</code>. <code>dex get</code> adds them for you.</p>
 <pre class="plain"><code>module github.com/you/myapp
 
-require github.com/ensamuel7/savy v0.1.0 as savy
-require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect
-require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pre>
+dex 0.9.64
+
+require (
+    github.com/ensamuel7/savy v0.2.11 as savy
+    github.com/ensamuel7/dex-modules/dexqu v0.3.0
+    github.com/ensamuel7/dex-modules/livething v0.2.1
+    github.com/ensamuel7/dex-modules/redis v0.1.0
+)</code></pre>
 </section>
 
 <section id="framework">
@@ -283,6 +288,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
   <h3>Data</h3>
   <ul class="parts">
     <li><code>savy/database/db</code> Typed queries, read straight into structs.</li>
+    <li><code>savy/database/sql</code> Expressions for every database: dates, weeks, filtered counts, read with <code>getAs</code>.</li>
     <li><code>savy/database/relation</code> hasMany, hasOne, belongsTo and belongsToMany, loaded with <code>with()</code>.</li>
     <li><code>savy/database/schema</code> Tables and columns, for migrations.</li>
     <li><code>savy/database/migration</code> Migrations, run in batches and rolled back.</li>
@@ -301,6 +307,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
   <ul class="parts">
     <li><code>savy/queue/queue</code> Jobs on the database or Redis, with retries.</li>
     <li><code>savy/scheduling/schedule</code> Scheduled tasks.</li>
+    <li><code>savy/console/commands</code> The app's own commands.</li>
     <li><code>savy/events/event</code> Events and listeners, run now or queued.</li>
     <li><code>savy/mail/mail</code> Email over SMTP, sent now or queued.</li>
     <li><code>savy/notifications/notify</code> Notifications by mail, database or broadcast.</li>
@@ -354,12 +361,13 @@ fn load(): void {
 }</code></pre>
   <p>Read a setting anywhere with <code>config.get("app.name")</code>, <code>config.integer("app.port", 8000)</code> or <code>config.boolean("app.debug")</code>. <code>env.get</code>, <code>env.integer</code> and <code>env.boolean</code> read <code>.env</code> the same way, but only config files should: the rest of the app reads config.</p>
   <h3>The server</h3>
-  <p><code>serve</code> reads three settings for how it serves:</p>
+  <p><code>serve</code> reads these settings for how it serves:</p>
   <table>
     <tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
     <tr><td><code>app.server_mode</code></td><td><code>threads</code></td><td><code>threads</code> runs handlers on a pool of threads. <code>inline</code> runs them on the thread that owns the sockets, and <code>uring</code> does too with io_uring on Linux: the fastest for short handlers on local data such as SQLite, but a handler that waits, on a remote database or another server, holds up every connection</td></tr>
     <tr><td><code>app.threads</code></td><td><code>0</code></td><td>Handler threads in <code>threads</code> mode; <code>0</code> sizes the pool from the CPU count, at least four. Raise it when handlers spend their time waiting on a database</td></tr>
     <tr><td><code>queue.in_process</code></td><td><code>true</code></td><td>Whether <code>serve</code> also works the queues; see <a href="#queues">Queues</a></td></tr>
+    <tr><td><code>schedule.in_process</code></td><td><code>true</code></td><td>Whether <code>serve</code> also runs the schedule; see <a href="#scheduling">Scheduling</a></td></tr>
   </table>
   <p>Read them from <code>APP_SERVER_MODE</code>, <code>APP_THREADS</code> and <code>QUEUE_IN_PROCESS</code> in the app's config files.</p>
 </section>
@@ -467,17 +475,18 @@ fn check(req: http.HttpRequest, next: route.Handler): http.HttpResponse throws E
 
 <section id="guards">
   <h2>Guards</h2>
-  <p>Middleware can let a request through or refuse it, but it cannot tell the handler <em>who</em> is asking. A guard can. It reads the request and returns who is asking, or <code>null</code> to refuse. The skeleton's guard is a token guard: the user whose <code>api_token</code> the request carries.</p>
+  <p>Middleware can let a request through or refuse it, but it cannot tell the handler <em>who</em> is asking. A guard can. It reads the request and returns who is asking, or <code>null</code> to refuse. A token guard answers with the user whose <a href="#warden">warden</a> token the request carries as <code>Authorization: Bearer &lt;id&gt;|&lt;secret&gt;</code>. Only a SHA-256 hash of the secret is stored, compared in constant time, and an expired token is refused:</p>
 <pre><code>import "http"
+import "savy/auth/warden"
 import "@/app/models/user" as "User"
 
 fn user(req: http.HttpRequest): User? throws Exception {
-    let header: string = req.headers.get("authorization")
-    if (!header.startsWith("Bearer ")) {
+    let t: warden.Token? = warden.getToken(req)
+    if (t == null) {
         return null
     }
 
-    return User.where("api_token", header.substring(7, header.len())).first()
+    return User.find(t.userId)
 }</code></pre>
   <p>A guarded handler takes what the guard returned as its second argument:</p>
 <pre><code>fn show(req: http.HttpRequest, me: User): http.HttpResponse {
@@ -760,9 +769,9 @@ let newest: User = users.latest().firstOrFail()</code></pre>
     .whereRaw("a.expires_at IS NULL OR a.expires_at > :now", { now: now })
     .orderByRaw("c.charger_tag, a.id")
     .get()</code></pre>
-  <p><code>selectRaw("&lt;expression&gt; as &lt;field&gt;")</code> reads one field of the struct from an expression, for a computed or joined column. <code>whereRaw</code> and <code>havingRaw</code> take SQL with <code>:name</code> placeholders and an object of bindings, as raw queries do. <code>groupBy</code> takes columns or expressions, and <code>count()</code> on a grouped query counts the groups.</p>
+  <p><code>selectRaw("&lt;expression&gt; as &lt;field&gt;")</code> reads one field of the struct from an expression, for a computed or joined column. <code>whereRaw</code> and <code>havingRaw</code> take SQL with <code>:name</code> placeholders and an object of bindings, as raw queries do. <code>groupBy</code> takes columns or SQL, and <code>count()</code> on a grouped query counts the groups.</p>
   <h3>Raw queries</h3>
-  <p>A query that is easier written as SQL, a report's aggregate for instance, goes through <code>DB.select</code>, which reads each row into the struct given, by column name. Each <code>:name</code> in the SQL is bound to that key of the bindings, typed as its value is, and a name may be written as often as the query needs it. An array value becomes one parameter per element, for <code>IN (:ids)</code>. Text in quotes and a <code>::type</code> cast are left as they are, and a name the bindings lack throws. A backtick string spans lines with nothing escaped, so the query is laid out as SQL is:</p>
+  <p>SQL that is about no one model, written for one database, goes through <code>DB.select</code>, which reads each row into the struct given, its columns in the order of the struct's fields. A report over a model's rows is a model query read with <code>getAs</code>, as <a href="#queries">Queries for every database</a> shows. Each <code>:name</code> in the SQL is bound to that key of the bindings, typed as its value is, and a name may be written as often as the query needs it. An array value becomes one parameter per element, for <code>IN (:ids)</code>. Text in quotes and a <code>::type</code> cast are left as they are, and a name the bindings lack throws. A backtick string spans lines with nothing escaped, so the query is laid out as SQL is:</p>
 <pre><code>struct DailyEnergy {
     day: string
     wattHours: long
@@ -781,8 +790,8 @@ let one: DailyEnergy? = DB.selectOne(DailyEnergy {}, "...", { org: org })
 let open: long = DB.scalar("SELECT count(*) FROM sessions WHERE ended_at IS NULL AND org_id = :org", { org: org })
 let closed: int = DB.affectingStatement("UPDATE chargers SET closed_at = now() WHERE id IN (:ids)", { ids: ids })</code></pre>
   <h3>Queries for every database</h3>
-  <p>Raw SQL is sent as written, so a <code>::date</code>, a <code>FILTER</code> or <code>generate_series</code> runs on Postgres only. Where databases spell a thing differently, build the query with dexqu and run it with <code>DB.rows</code>, which writes it for the connection's database and reads each row into the struct by column name. Values are dexqu values (<code>dexqu.text(from)</code>, <code>dexqu.bigint(id)</code>), bound as parameters:</p>
-<pre><code>import "github.com/ensamuel7/dex-modules/dexqu" as "q"
+  <p>Raw SQL is sent as written, so a <code>::date</code>, a <code>FILTER</code> or <code>generate_series</code> runs on Postgres only. Where databases spell a thing differently, write it with <code>savy/database/sql</code>: expressions a model query takes and writes for the connection's database when it runs. <code>selectExpr</code> names what to read, <code>whereExpr</code>, <code>groupByExpr</code> and <code>having</code> take expressions where <code>where</code>, <code>groupBy</code> and <code>havingRaw</code> take columns and SQL, and <code>getAs</code> runs the query and reads each row into the struct given. Each field is filled from the expression of its name, given with <code>.as</code>: <code>.as("cycle_days")</code> fills <code>cycleDays</code>. The model's scopes and joins still apply, so a report starts from the model it is about:</p>
+<pre><code>import "savy/database/sql"
 
 struct Week {
     week: string
@@ -790,28 +799,41 @@ struct Week {
     hours: double
 }
 
-let finished: q.Expr = q.col("ended_at").isNotNull()
-let week: q.Expr = q.weekStart(q.col("started_at"))
-let hours: q.Expr = q.sum(q.daysBetween(q.col("started_at"), q.col("ended_at"))).times(q.integer(24))
-let byWeek: q.Select = q.from("sessions")
-    .select([
-        week.alias("week"),
-        q.countAll().filter(finished).alias("sessions"),
-        q.round(hours, 1).alias("hours")
+let finished: sql.Expr = sql.col("sessions.ended_at").isNotNull()
+let week: sql.Expr = sql.weekStart(sql.col("sessions.started_at"))
+let hours: sql.Expr = sql.sum(sql.daysBetween(sql.col("sessions.started_at"), sql.col("sessions.ended_at"))).times(sql.value(24))
+let weeks: Week[] = Session.inOrg(org)
+    .selectExpr([
+        week.as("week"),
+        sql.count().filter(finished).as("sessions"),
+        sql.round(sql.orZero(hours), 1).as("hours")
     ])
-    .where(q.col("org_id").eq(q.bigint(org)))
-    .where(q.date(q.col("started_at")).between(q.date(q.text(from)), q.date(q.text(to))))
+    .whereExpr(sql.date(sql.col("sessions.started_at")).between(sql.date(sql.value(from)), sql.date(sql.value(to))))
     .groupByExpr([week])
-let weeks: Week[] = DB.rows(Week {}, byWeek)</code></pre>
+    .orderBy("week")
+    .getAs(Week {})</code></pre>
   <table>
-    <tr><th>dexqu</th><th>Postgres</th><th>SQLite</th><th>MySQL</th></tr>
-    <tr><td><code>q.date(x)</code></td><td><code>CAST(x AS date)</code></td><td><code>date(x)</code></td><td><code>DATE(x)</code></td></tr>
-    <tr><td><code>q.weekStart(x)</code>, the Monday</td><td><code>date_trunc('week', …)</code></td><td><code>date(x, 'weekday 0', '-6 days')</code></td><td><code>DATE_SUB(…, INTERVAL WEEKDAY(x) DAY)</code></td></tr>
-    <tr><td><code>q.daysBetween(a, b)</code></td><td><code>EXTRACT(EPOCH FROM …) / 86400</code></td><td><code>strftime('%s', …) / 86400.0</code></td><td><code>TIMESTAMPDIFF(SECOND, a, b) / 86400e0</code></td></tr>
-    <tr><td><code>q.round(x, 2)</code></td><td><code>ROUND(CAST(x AS numeric), 2)</code></td><td colspan="2"><code>ROUND(x, 2)</code></td></tr>
-    <tr><td><code>q.sum(x).filter(c)</code></td><td colspan="2"><code>SUM(x) FILTER (WHERE c)</code></td><td><code>SUM(CASE WHEN c THEN x END)</code></td></tr>
+    <tr><th>sql</th><th>Postgres</th><th>SQLite</th><th>MySQL</th></tr>
+    <tr><td><code>sql.date(x)</code></td><td><code>CAST(x AS date)</code></td><td><code>date(x)</code></td><td><code>DATE(x)</code></td></tr>
+    <tr><td><code>sql.weekStart(x)</code>, the Monday</td><td><code>date_trunc('week', …)</code></td><td><code>date(x, 'weekday 0', '-6 days')</code></td><td><code>DATE_SUB(…, INTERVAL WEEKDAY(x) DAY)</code></td></tr>
+    <tr><td><code>sql.daysBetween(a, b)</code></td><td><code>EXTRACT(EPOCH FROM …) / 86400</code></td><td><code>strftime('%s', …) / 86400.0</code></td><td><code>TIMESTAMPDIFF(SECOND, a, b) / 86400e0</code></td></tr>
+    <tr><td><code>sql.round(x, 2)</code></td><td><code>ROUND(CAST(x AS numeric), 2)</code></td><td colspan="2"><code>ROUND(x, 2)</code></td></tr>
+    <tr><td><code>sql.sum(x).filter(c)</code></td><td colspan="2"><code>SUM(x) FILTER (WHERE c)</code></td><td><code>SUM(CASE WHEN c THEN x END)</code></td></tr>
   </table>
-  <p>A model query takes the same expressions in <code>whereExpr</code>: <code>Task.whereExpr(q.date(q.col("completed_at")).eq(q.text(today)))</code>. For a series of days or weeks, read the counts grouped and fill the gaps in code rather than with <code>generate_series</code>.</p>
+  <p><code>sql.col("t.points")</code> is a column, named through its table's alias once the query joins, and <code>sql.value(v)</code> a value of any type, bound as a parameter. The aggregates are <code>count()</code> (rows) and <code>count(x)</code> (rows where <code>x</code> is not null), <code>sum</code>, <code>avg</code>, <code>min</code> and <code>max</code>, each narrowed by <code>.filter(cond)</code>; <code>coalesce([...])</code> gives the first that is not null and <code>orZero(x)</code> gives 0 for a sum over no rows. Expressions compare with <code>eq</code>, <code>neq</code>, <code>lt</code>, <code>lte</code>, <code>gt</code>, <code>gte</code>, <code>between</code>, <code>isNull</code> and <code>isNotNull</code>, combine with <code>and</code>, <code>or</code> and <code>sql.not</code>, and do arithmetic with <code>plus</code>, <code>minus</code>, <code>times</code>, <code>div</code> and <code>concat</code>. A plain column against a value is still <code>where</code>; expressions are for what it cannot say.</p>
+  <p><code>orderBy</code> takes a name <code>.as</code> gave as well as a column. A field with no expression of its name, or an expression no field reads, throws before the query runs, naming both. With nothing selected, <code>getAs</code> reads each field from the model's column of its name, for a narrower struct than the model. <code>get</code> reads the model itself, so a query with <code>selectExpr</code> is read with <code>getAs</code>.</p>
+  <p>A window function's values are summed or averaged in a query over its rows: <code>asTable(name)</code> makes what a query selects the table of the next one. Time spent in each column, from the move that arrived to the move that left:</p>
+<pre><code>let at: sql.Expr = sql.col("activities.created_at")
+let arrived: sql.Expr = sql.lag(at).over([sql.col("activities.task_id")], [at, sql.col("activities.id")])
+let stay: sql.Expr = sql.daysBetween(sql.col("arrived"), sql.col("departed"))
+let columns: Stay[] = Activity.where("kind", "moved")
+    .selectExpr([sql.col("activities.before").as("label"), arrived.as("arrived"), at.as("departed")])
+    .asTable("stays")
+    .whereExpr(sql.col("arrived").isNotNull())
+    .selectExpr([sql.col("label"), sql.count().as("stays"), sql.round(sql.avg(stay), 2).as("average_days")])
+    .groupBy(["label"])
+    .getAs(Stay {})</code></pre>
+  <p>For a series of days or weeks, read the counts grouped and fill the gaps in code rather than with <code>generate_series</code>.</p>
   <h3>Pagination</h3>
   <p><code>paginate</code> reads one page in place of <code>get</code>, the page the request's <code>?page=</code> names. The request's <code>?perPage=</code> picks how many rows a page holds, the second argument when it gives none, and never more than the third, 100 unless named, so a client cannot ask for the whole table at once. It runs two queries, the count and the page, and loads the relationships <code>with()</code> named for that page's rows only:</p>
 <pre><code>fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
@@ -898,6 +920,22 @@ fn admins(): builder.Query&lt;User&gt; throws Exception {
 let ada: User? = User.byEmail("ada@example.com")
 let admins: User[] = User.admins().orderBy("name").get()</code></pre>
   <p>Only calls are forwarded. To hand the query itself to something, such as a relationship, write <code>User.query()</code>.</p>
+  <p>A scope serves reports too. <code>getAs</code> keeps the scope's joins and conditions and reads another struct, so the figures about a model's rows start from the model:</p>
+<pre><code>struct Bucket {
+    label: string
+    tasks: long
+    points: long
+}
+
+let open: Bucket[] = Task.inTeam(teamId)
+    .whereNull("tasks.completed_at")
+    .selectExpr([
+        sql.col("tasks.priority").as("label"),
+        sql.count().as("tasks"),
+        sql.orZero(sql.sum(sql.col("tasks.points"))).as("points")
+    ])
+    .groupBy(["tasks.priority"])
+    .getAs(Bucket {})</code></pre>
 </section>
 
 <section id="relationships">
@@ -1556,9 +1594,9 @@ fn register(): void {
     schedule.call(report).cron("*/15 9-17 * * 1-5")
 }</code></pre>
   <p><code>call</code> runs a function; <code>job</code> dispatches a queued job, so a worker does the work, not the scheduler. Frequencies: <code>everyMinute</code>, <code>everyFiveMinutes</code>, <code>everyTenMinutes</code>, <code>everyFifteenMinutes</code>, <code>everyThirtyMinutes</code>, <code>hourly</code>, <code>hourlyAt</code>, <code>daily</code>, <code>dailyAt("HH:MM")</code>, <code>weekly</code>, <code>monthly</code>, <code>weekdays</code>, <code>weekends</code>, or any five-field <code>cron</code> expression. Times are the server's local time.</p>
-  <p>Run it one of two ways: from cron, once a minute,</p>
+  <p><code>serve</code> runs the schedule itself, on a thread of its own that wakes at the start of each minute. Each due task starts on a thread of its own, so a slow one does not hold back the others. When several servers run the app, set <code>schedule.in_process</code> to false, so each task does not run once per server, and run the schedule in one place: from cron, once a minute,</p>
 <pre class="plain"><code>* * * * * cd /srv/myapp && ./build/main schedule:run</code></pre>
-  <p>or as a process of its own with <code>./build/main schedule:work</code>, which wakes at the start of each minute. Each due task starts on a thread of its own, so a slow one does not hold back the others.</p>
+  <p>or as a process of its own with <code>./build/main schedule:work</code>.</p>
 </section>
 
 <section id="commands">
@@ -1566,7 +1604,7 @@ fn register(): void {
   <p>The app's binary is also its command line:</p>
   <table>
     <tr><th>Command</th><th>What it does</th></tr>
-    <tr><td><code>./build/main</code> or <code>serve</code></td><td>Serves on <code>app.port</code>, and works the queues unless <code>queue.in_process</code> is false</td></tr>
+    <tr><td><code>./build/main</code> or <code>serve</code></td><td>Serves on <code>app.port</code>, works the queues unless <code>queue.in_process</code> is false, and runs the schedule unless <code>schedule.in_process</code> is false</td></tr>
     <tr><td><code>migrate</code></td><td>Runs the migrations that have not run, as one batch</td></tr>
     <tr><td><code>migrate:rollback</code></td><td>Reverts the last batch</td></tr>
     <tr><td><code>migrate:reset</code></td><td>Reverts every batch</td></tr>
@@ -1585,6 +1623,13 @@ fn register(): void {
     <tr><td><code>schedule:work</code></td><td>Runs the schedule until stopped</td></tr>
     <tr><td><code>schedule:list</code></td><td>Lists the schedule</td></tr>
   </table>
+  <p>The app adds its own in <code>routes/console.dx</code>, beside the schedule, and runs them as <code>./build/main demo:reset</code>:</p>
+<pre><code>import "savy/console/commands"
+
+fn register(): void {
+    commands.add("demo:reset", "Puts the demo back to its seed", resetDemo)
+}</code></pre>
+  <p>An unknown command lists the built-in ones and the app's.</p>
 </section>
 
 <section id="imports">

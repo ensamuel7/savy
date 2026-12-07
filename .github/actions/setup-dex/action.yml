@@ -1,0 +1,15 @@
+name: Set up dex
+description: Installs the C libraries Savy links against, the released dex, and Savy's modules.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends gcc libc6-dev pkg-config git ca-certificates \
+          libcurl4-openssl-dev libsqlite3-dev libssl-dev libpq-dev libhiredis-dev libdeflate-dev
+        curl -fsSL --retry 3 "https://github.com/ensamuel7/dex/releases/download/${DEX_VERSION}/dex-linux-amd64.tar.gz" -o /tmp/dex.tar.gz
+        sudo tar -xzf /tmp/dex.tar.gz -C /usr/local/bin dex
+        sudo chmod +x /usr/local/bin/dex
+        dex version
+        dex mod download

@@ -17,6 +17,7 @@ import "@/mail/mail"
 import "@/notifications/notify"
 import "@/encryption/crypt"
 import "@/scheduling/schedule"
+import "@/console/commands"
 
 type Step = fn(): void
 
@@ -45,6 +46,7 @@ struct Application {
                 serverMode()
                 broadcast.serve()
                 queue.startInProcess()
+                schedule.startInProcess()
                 route.serve(port)
             }
             case "migrate": {
@@ -126,10 +128,15 @@ struct Application {
                 schedule.list()
             }
             default: {
+                if (commands.run(command)) {
+                    return
+                }
+
                 fmt.println("  Unknown command '" + command + "'")
                 fmt.println(
                     "  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, cache:clear, event:list, key:generate, schedule:run, schedule:work, schedule:list"
                 )
+                commands.list()
                 os.exit(1)
             }
         }

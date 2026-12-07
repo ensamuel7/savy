@@ -44,5 +44,61 @@ fn main(): void {
     }
 
     assert(message == "no rows")
+
+    let together: long = time.nowNs()
+    let counts: Count[] = []
+    try {
+        counts = concurrency.all([fn() => slowCount(1), fn() => slowCount(2), fn() => slowCount(3)])
+    } catch (e: Exception) {
+        assert(false)
+    }
+
+    assert((time.nowNs() - together) / 1000000 < 290)
+    assert(counts.len() == 3 && counts[0].n == 1 && counts[1].n == 2 && counts[2].n == 3)
+
+    let rethrown: string = ""
+    try {
+        concurrency.all([fn() => slowCount(1), fn() => failing()])
+    } catch (e: Exception) {
+        rethrown = e.message
+    }
+
+    assert(rethrown == "no rows")
+
+    let impatient = concurrency.start(fn() => slowCount(4))
+    let tooLong: string = ""
+    try {
+        impatient.wait(50)
+    } catch (e: Exception) {
+        tooLong = e.message
+    }
+
+    assert(tooLong == "Work took longer than 50 ms")
+
+    let patient = concurrency.start(fn() => slowCount(5))
+    try {
+        assert(patient.wait(500).n == 5)
+    } catch (e: Exception) {
+        assert(false)
+    }
+
+    let allTooLong: string = ""
+    try {
+        concurrency.all([fn() => slowCount(6), fn() => slowCount(7)], 50)
+    } catch (e: Exception) {
+        allTooLong = e.message
+    }
+
+    assert(allTooLong == "Work took longer than 50 ms")
+
+    try {
+        let inTime: Count[] = concurrency.all([fn() => slowCount(8), fn() => slowCount(9)], 500)
+        assert(inTime.len() == 2 && inTime[0].n == 8 && inTime[1].n == 9)
+    } catch (e: Exception) {
+        assert(false)
+    }
+
+    // Let the work that ran past its timeouts finish, so its dropped results are released before exit.
+    time.sleep(200)
     fmt.println("ok")
 }

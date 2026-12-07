@@ -2,6 +2,7 @@ import "fmt"
 import "json"
 import "str"
 import "time"
+import "@/config/config"
 import "@/queue/queue"
 
 type Task = fn(): void
@@ -135,6 +136,18 @@ fn work(): void {
         let wait: long = 60 - now % 60
         time.sleep(str.toInt("" + wait * 1000))
         run()
+    }
+}
+
+// Runs the schedule on a thread of its own inside serve, unless schedule.in_process is false (one process of its own
+// then runs schedule:work, so several web servers do not each start every task).
+fn startInProcess(): void {
+    if (crons.len() == 0 || !config.boolean("schedule.in_process", true)) {
+        return
+    }
+
+    spawn {
+        work()
     }
 }
 

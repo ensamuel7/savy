@@ -1,3 +1,6 @@
+import "num"
+import "time"
+
 struct Outcome<T> {
     value: T
     failed: bool
@@ -8,13 +11,27 @@ struct Outcome<T> {
 struct Pending<T> {
     outcome: chan Outcome<T>
 
-    fn wait(): T throws Exception {
-        let done: Outcome<T> = receive(outcome)
+    // With a timeout, wait throws once that many milliseconds pass without a result; the work carries on and its
+    // result is dropped.
+    fn wait(timeoutMs: int = 0): T throws Exception {
+        let done: Outcome<T>? = arrival(timeoutMs)
+        if (done == null) {
+            throw Exception("Work took longer than ${timeoutMs} ms")
+        }
+
         if (done.failed) {
             throw Exception(done.message)
         }
 
         return done.value
+    }
+
+    private fn arrival(timeoutMs: int): Outcome<T>? {
+        if (timeoutMs <= 0) {
+            return receive(outcome)
+        }
+
+        return receive(outcome, timeoutMs)
     }
 }
 
@@ -31,4 +48,46 @@ fn start<T>(work: fn(): T): Pending<T> {
     }
 
     return Pending<T> { outcome: outcome }
+}
+
+// Runs every piece of work at once and gives their results in order, once the slowest is done. When one throws, all
+// throws it, after every piece has finished. With a timeout, all throws once that many milliseconds pass without every
+// result; work still running carries on, and its result is dropped.
+fn all<T>(work: (fn(): T)[], timeoutMs: int = 0): T[] throws Exception {
+    let pending: Pending<T>[] = []
+    foreach (work as w) {
+        pending.push(start(w))
+    }
+
+    let deadline: long = time.nowNs() + num.toLong(timeoutMs) * 1000000
+    let results: T[] = []
+    let failure: string? = null
+    foreach (pending as p) {
+        let left: int = 0
+        if (timeoutMs > 0) {
+            left = num.toInt((deadline - time.nowNs()) / 1000000)
+            if (left < 1) {
+                left = 1
+            }
+        }
+
+        let done: Outcome<T>? = p.arrival(left)
+        if (done == null) {
+            throw Exception("Work took longer than ${timeoutMs} ms")
+        }
+
+        if (done.failed) {
+            if (failure == null) {
+                failure = done.message
+            }
+        } else {
+            results.push(done.value)
+        }
+    }
+
+    if (failure != null) {
+        throw Exception(failure)
+    }
+
+    return results
 }

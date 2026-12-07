@@ -1,0 +1,433 @@
+import "fmt"
+import "json"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/database/query" as "builder"
+import "@/database/schema"
+import "@/database/sql"
+import "@/support/env"
+
+struct Chore {
+    id: long
+    boardId: long
+    title: string
+    priority: string
+    points: long
+    createdAt: string
+    completedAt: string?
+    boardName: string
+}
+
+struct Bucket {
+    label: string
+    chores: long
+    points: long
+}
+
+struct Totals {
+    open: long
+    done: long
+    donePoints: long
+    cycleDays: double
+}
+
+struct Week {
+    week: string
+    chores: long
+    points: long
+}
+
+struct Listed {
+    id: long
+    title: string
+    board: string
+}
+
+struct Plain {
+    id: long
+    title: string
+    completedAt: string?
+}
+
+struct Board {
+    label: string
+    chores: long
+    averageDays: double
+}
+
+struct Stay {
+    label: string
+    stays: long
+    averageDays: double
+    longestDays: double
+}
+
+struct Values {
+    word: string
+    whole: long
+    half: double
+    yes: bool
+    none: string?
+}
+
+struct Visit {
+    id: long
+    seen: bool
+    arrivedAt: string
+    leftAt: string?
+}
+
+struct Weekly {
+    week: string
+    visits: long
+    seen: long
+    days: double
+}
+
+// DB_CONNECTION=postgres or mysql, with DB_DATABASE, DB_USERNAME and DB_PASSWORD, runs it on that database.
+fn connect(): void throws Exception {
+    let name: string = env.get("DB_CONNECTION", "sqlite")
+    let base: string = "database.connections." + name + "."
+    config.set("database.default", name)
+    config.set(base + "driver", name)
+    config.set(base + "database", env.get("DB_DATABASE", "build/expressions-test.sqlite"))
+    config.set(base + "host", env.get("DB_HOST", "127.0.0.1"))
+    config.set(base + "port", env.get("DB_PORT", "5432"))
+    config.set(base + "username", env.get("DB_USERNAME", ""))
+    config.set(base + "password", env.get("DB_PASSWORD", ""))
+    DB.connect()
+}
+
+fn chores(): builder.Query<Chore> throws Exception {
+    return DB.model(Chore {})
+        .join("crews b", "b.id", "=", "chores.board_id")
+        .selectRaw("b.name as boardName")
+}
+
+fn inTeam(teamId: long): builder.Query<Chore> throws Exception {
+    return chores()
+        .where("b.team_id", teamId)
+        .whereNull("b.archived_at")
+}
+
+fn moves(): builder.Query<Chore> throws Exception {
+    return DB.model(Chore {}, "chore_moves")
+}
+
+fn setUp(): void throws Exception {
+    schema.dropIfExists("chore_moves")
+    schema.dropIfExists("chores")
+    schema.dropIfExists("crews")
+    schema.create("crews", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.bigInteger("team_id")
+        t.string("name")
+        t.timestamp("archived_at").nullable()
+    })
+    schema.create("chores", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.bigInteger("board_id")
+        t.string("title")
+        t.string("priority")
+        t.integer("points").default("0")
+        t.timestamp("created_at")
+        t.timestamp("completed_at").nullable()
+    })
+    schema.create("chore_moves", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.bigInteger("chore_id")
+        t.string("left_column")
+        t.timestamp("at")
+    })
+
+    let crews = DB.table("crews")
+    crews.insert({ id: 1, teamId: 1, name: "Web" })
+    crews.insert({ id: 2, teamId: 1, name: "API" })
+    crews.insert({ id: 3, teamId: 1, name: "Old", archivedAt: "2026-11-01 00:00:00" })
+    crews.insert({ id: 4, teamId: 2, name: "Other" })
+
+    let rows = DB.table("chores")
+    rows.insert({
+        id: 1,
+        boardId: 1,
+        title: "Login",
+        priority: "high",
+        points: 3,
+        createdAt: "2026-11-30 09:00:00",
+        completedAt: "2026-12-02 21:00:00"
+    })
+    rows.insert({ id: 2, boardId: 1, title: "Logout", priority: "high", points: 2, createdAt: "2026-12-01 09:00:00" })
+    rows.insert({
+        id: 3,
+        boardId: 2,
+        title: "Tokens",
+        priority: "low",
+        points: 5,
+        createdAt: "2026-12-03 12:00:00",
+        completedAt: "2026-12-04 00:00:00"
+    })
+    rows.insert({ id: 4, boardId: 2, title: "Limits", priority: "medium", points: 1, createdAt: "2026-12-08 10:00:00" })
+    rows.insert({
+        id: 5,
+        boardId: 3,
+        title: "Legacy",
+        priority: "high",
+        points: 8,
+        createdAt: "2026-12-01 10:00:00",
+        completedAt: "2026-12-05 10:00:00"
+    })
+    rows.insert({
+        id: 6,
+        boardId: 4,
+        title: "Theirs",
+        priority: "high",
+        points: 13,
+        createdAt: "2026-12-01 10:00:00",
+        completedAt: "2026-12-02 10:00:00"
+    })
+
+    let m = DB.table("chore_moves")
+    m.insert({ choreId: 1, leftColumn: "To do", at: "2026-12-01 09:00:00" })
+    m.insert({ choreId: 1, leftColumn: "Doing", at: "2026-12-02 21:00:00" })
+    m.insert({ choreId: 3, leftColumn: "To do", at: "2026-12-04 00:00:00" })
+    m.insert({ choreId: 3, leftColumn: "Doing", at: "2026-12-04 12:00:00" })
+}
+
+fn run(): void throws Exception {
+    connect()
+    setUp()
+
+    let points: sql.Expr = sql.col("chores.points")
+    let done: sql.Expr = sql.col("chores.completed_at").isNotNull()
+    let cycle: sql.Expr = sql.daysBetween(sql.col("chores.created_at"), sql.col("chores.completed_at"))
+
+    // A scope's joins and conditions, then a report of another shape: groups, an alias to order by, a raw order.
+    let byPriority: Bucket[] = inTeam(1)
+        .whereNull("chores.completed_at")
+        .selectExpr([
+            sql.col("chores.priority").as("label"),
+            sql.count().as("chores"),
+            sql.orZero(sql.sum(points)).as("points")
+        ])
+        .groupBy(["chores.priority"])
+        .orderBy("points", "desc")
+        .getAs(Bucket {})
+    assert(byPriority.len() == 2)
+    assert(byPriority[0].label == "high" && byPriority[0].chores == 1 && byPriority[0].points == 2)
+    assert(byPriority[1].label == "medium" && byPriority[1].points == 1)
+
+    // The fields are filled by name, whatever order the expressions are in.
+    let totals: Totals[] = inTeam(1)
+        .selectExpr([
+            sql.round(sql.orZero(sql.avg(cycle).filter(done)), 2).as("cycle_days"),
+            sql.orZero(sql.sum(points).filter(done)).as("donePoints"),
+            sql.count().filter(done).as("done"),
+            sql.count().filter(sql.col("chores.completed_at").isNull()).as("open")
+        ])
+        .getAs(Totals {})
+    assert(totals.len() == 1)
+    assert(totals[0].open == 2 && totals[0].done == 2 && totals[0].donePoints == 8)
+    assert(totals[0].cycleDays == 1.5)
+
+    // weekStart, a date range and a group by expression, with a condition on the joined table.
+    let week: sql.Expr = sql.weekStart(sql.col("chores.created_at"))
+    let weeks: Week[] = chores()
+        .where("b.team_id", 1)
+        .selectExpr([week.as("week"), sql.count().as("chores"), sql.orZero(sql.sum(points)).as("points")])
+        .whereExpr(
+            sql.date(sql.col("chores.created_at")).between(
+                sql.date(sql.value("2026-11-01")),
+                sql.date(sql.value("2026-12-31"))
+            )
+        )
+        .groupByExpr([week])
+        .orderBy("week")
+        .getAs(Week {})
+    assert(weeks.len() == 2)
+    assert(weeks[0].week == "2026-11-30" && weeks[0].chores == 4 && weeks[0].points == 18)
+    assert(weeks[1].week == "2026-12-07" && weeks[1].chores == 1 && weeks[1].points == 1)
+
+    let busy: Week[] = chores()
+        .selectExpr([week.as("week"), sql.count().as("chores"), sql.orZero(sql.sum(points)).as("points")])
+        .groupByExpr([week])
+        .having(sql.count().gt(sql.value(1)))
+        .getAs(Week {})
+    assert(busy.len() == 1 && busy[0].week == "2026-11-30" && busy[0].chores == 5)
+
+    // With nothing selected, each field reads its own column, through the alias once the query joins.
+    let listed: Listed[] = inTeam(1)
+        .selectExpr([sql.col("chores.id"), sql.col("chores.title"), sql.col("b.name").as("board")])
+        .orderBy("chores.id")
+        .limit(2)
+        .getAs(Listed {})
+    assert(listed.len() == 2 && listed[1].title == "Logout" && listed[1].board == "Web")
+    let own: Plain[] = inTeam(1)
+        .orderBy("chores.id")
+        .getAs(Plain {})
+    assert(own.len() == 4 && own[3].title == "Limits")
+    let completed: string? = own[0].completedAt
+    assert(completed != null && completed == "2026-12-02 21:00:00")
+    assert(own[1].completedAt == null)
+
+    // A left join keeps the crews with nothing finished, the filter in place of an ON condition with values.
+    let finished: sql.Expr = sql.date(sql.col("j.completed_at")).between(
+        sql.date(sql.value("2026-12-01")),
+        sql.date(sql.value("2026-12-03"))
+    )
+    let crewCycle: sql.Expr = sql.daysBetween(sql.col("j.created_at"), sql.col("j.completed_at"))
+    let crews: Board[] = DB.model(Chore {}, "crews c")
+        .leftJoin("chores j", "j.board_id", "=", "c.id")
+        .where("c.team_id", 1)
+        .selectExpr([
+            sql.col("c.name").as("label"),
+            sql.count(sql.col("j.id")).filter(finished).as("chores"),
+            sql.round(sql.orZero(sql.avg(crewCycle).filter(finished)), 2).as("average_days")
+        ])
+        .groupBy(["c.id", "c.name"])
+        .orderBy("average_days", "desc")
+        .orderBy("label")
+        .getAs(Board {})
+    assert(crews.len() == 3)
+    assert(crews[0].label == "Web" && crews[0].chores == 1 && crews[0].averageDays == 2.5)
+    assert(crews[1].label == "API" && crews[1].chores == 0 && crews[1].averageDays == 0.0)
+
+    // A window function's values averaged: the rows of one query as the table of another.
+    let at: sql.Expr = sql.col("chore_moves.at")
+    let choreId: sql.Expr = sql.col("chore_moves.chore_id")
+    let stays: Stay[] = moves()
+        .join("chores j", "j.id", "=", "chore_moves.chore_id")
+        .selectExpr([
+            sql.col("chore_moves.left_column").as("label"),
+            sql.coalesce([sql.lag(at).over([choreId], [at]), sql.col("j.created_at")]).as("arrived"),
+            at.as("departed")
+        ])
+        .asTable("stays")
+        .whereExpr(
+            sql.date(sql.col("departed")).between(sql.date(sql.value("2026-12-01")), sql.date(sql.value("2026-12-31")))
+        )
+        .selectExpr([
+            sql.col("label"),
+            sql.count().as("stays"),
+            sql.round(sql.avg(sql.daysBetween(sql.col("arrived"), sql.col("departed"))), 2).as("average_days"),
+            sql.round(sql.max(sql.daysBetween(sql.col("arrived"), sql.col("departed"))), 2).as("longest_days")
+        ])
+        .groupBy(["label"])
+        .orderBy("label")
+        .getAs(Stay {})
+    assert(stays.len() == 2)
+    assert(
+        stays[0].label == "Doing" && stays[0].stays == 2 && stays[0].averageDays == 1.0 && stays[0].longestDays == 1.5
+    )
+    assert(stays[1].label == "To do" && stays[1].averageDays == 0.75)
+
+    // Values bound with their own types.
+    let nothing: string? = null
+    let values: Values[] = DB.model(Chore {})
+        .selectExpr([
+            sql.value("word").as("word"),
+            sql.value(7).as("whole"),
+            sql.value(0.5).as("half"),
+            sql.value(true).as("yes"),
+            sql.value(nothing).as("none")
+        ])
+        .where("id", 1)
+        .getAs(Values {})
+    assert(values.len() == 1 && values[0].word == "word" && values[0].whole == 7 && values[0].half == 0.5)
+    assert(values[0].yes && values[0].none == null)
+
+    let titled: long = DB.model(Chore {})
+        .whereExpr(sql.col("title").eq(sql.value("Login")).or(sql.col("points").gte(sql.value(8))))
+        .count()
+    assert(titled == 3)
+    let rows: json.Value = DB.table("chores")
+        .whereExpr(sql.col("points").gt(sql.value(5)))
+        .get()
+    assert(rows.len() == 2)
+
+    assert(refused(fn(): void {
+        inTeam(1)
+            .selectExpr([sql.count().as("chores")])
+            .getAs(Week {})
+    }, "Week has a field \"week\", but the query selects nothing named \"week\"."))
+    assert(refused(fn(): void {
+        inTeam(1)
+            .selectExpr([week.as("week"), sql.count().as("chores"), sql.count().as("points"), sql.count().as("extra")])
+            .groupByExpr([week])
+            .getAs(Week {})
+    }, "The query selects \"extra\", but Week has no field of that name."))
+    assert(refused(fn(): void {
+        inTeam(1)
+            .selectExpr([sql.count()])
+            .getAs(Week {})
+    }, "give it one with .as(\"name\")"))
+    assert(refused(fn(): void {
+        inTeam(1)
+            .selectExpr([sql.count().as("chores")])
+            .get()
+    }, "read with getAs(Shape {})"))
+    assert(refused(fn(): void {
+        inTeam(1).asTable("t")
+    }, "asTable() reads the expressions selectExpr() names"))
+
+    portable()
+
+    schema.drop("chore_moves")
+    schema.drop("chores")
+    schema.drop("crews")
+}
+
+// The same weeks, counts and days on every database.
+fn portable(): void throws Exception {
+    schema.dropIfExists("visits")
+    schema.create("visits", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.boolean("seen").default("0")
+        t.timestamp("arrived_at")
+        t.timestamp("left_at").nullable()
+    })
+    let visits = DB.model(Visit {})
+    visits.insert({ seen: true, arrivedAt: "2026-11-30 09:00:00", leftAt: "2026-12-01 21:00:00" })
+    visits.insert({ seen: false, arrivedAt: "2026-12-06 23:00:00", leftAt: "2026-12-07 05:00:00" })
+    visits.insert({ seen: true, arrivedAt: "2026-12-07 08:00:00" })
+
+    let arrived: sql.Expr = sql.col("arrived_at")
+    let week: sql.Expr = sql.weekStart(arrived)
+    let weeks: Weekly[] = visits.selectExpr([
+        week.as("week"),
+        sql.count().as("visits"),
+        sql.count().filter(sql.col("seen").eq(sql.value(true))).as("seen"),
+        sql.round(sql.orZero(sql.avg(sql.daysBetween(arrived, sql.col("left_at")))), 2).as("days")
+    ])
+        .whereExpr(sql.date(arrived).between(sql.date(sql.value("2026-11-01")), sql.date(sql.value("2026-12-31"))))
+        .groupByExpr([week])
+        .orderBy("week")
+        .getAs(Weekly {})
+    assert(weeks.len() == 2)
+    assert(weeks[0].week == "2026-11-30" && weeks[0].visits == 2 && weeks[0].seen == 1)
+    assert(weeks[0].days == 0.88)
+    assert(weeks[1].week == "2026-12-07" && weeks[1].visits == 1 && weeks[1].days == 0.0)
+    schema.drop("visits")
+}
+
+fn refused(step: fn(): void, message: string): bool {
+    try {
+        step()
+    } catch (e: Exception) {
+        if (!e.message.contains(message)) {
+            fmt.println("unexpected: " + e.message)
+        }
+
+        return e.message.contains(message)
+    }
+
+    return false
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+}

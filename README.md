@@ -1,8 +1,10 @@
 # Savy
 
+[![Tests](https://github.com/ensamuel7/savy/actions/workflows/tests.yml/badge.svg)](https://github.com/ensamuel7/savy/actions/workflows/tests.yml)
+
 A full-stack web framework for Dex: routes, controllers, models, migrations, queues, events, notifications and broadcasting, compiled to a single native binary.
 
-This repository is the framework itself. Start a new app from [savy-app](https://github.com/ensamuel7/savy-app), the skeleton. [BridgeBoard](https://github.com/ensamuel7/bridgeboard) is a full app built on it.
+This repository is the framework itself. [BridgeBoard](https://github.com/ensamuel7/bridgeboard) is a full app built on it, and the example to start from; a starter template is coming.
 
 ```dex
 import "savy/routing/route"
@@ -30,7 +32,7 @@ myapp/
 ├── routes/
 │   ├── api.dx                  HTTP routes.
 │   ├── channels.dx             Who may join each broadcast channel.
-│   └── console.dx              Scheduled tasks.
+│   └── console.dx              Scheduled tasks and the app's own commands.
 ├── app/
 │   ├── http/
 │   │   ├── controllers/        Request handlers.
@@ -67,6 +69,7 @@ Each part of Savy is a module, imported by its path.
 **Data**
 
 - `savy/database/db` Typed queries, read straight into structs.
+- `savy/database/sql` Expressions for every database: dates, weeks, filtered counts, read with `getAs`.
 - `savy/database/relation` hasMany, hasOne, belongsTo and belongsToMany, loaded with `with()`.
 - `savy/database/schema` Tables and columns, for migrations.
 - `savy/database/migration` Migrations, run in batches and rolled back.
@@ -85,7 +88,8 @@ Each part of Savy is a module, imported by its path.
 **Background work and real time**
 
 - `savy/queue/queue` Jobs on the database or Redis, with retries.
-- `savy/scheduling/schedule` Scheduled tasks.
+- `savy/scheduling/schedule` Scheduled tasks, run inside `serve`.
+- `savy/console/commands` The app's own commands, such as `./build/main demo:reset`.
 - `savy/events/event` Events and listeners, run now or queued.
 - `savy/mail/mail` Email over SMTP, sent now or queued.
 - `savy/notifications/notify` Notifications by mail, database or broadcast.
@@ -107,12 +111,17 @@ Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/mai
 
 ## Requirements
 
-dex 0.9.64. Savy is a dependency in the app's `dex.mod`. Its own dependencies are listed too, marked `// indirect`, because Dex reads only the app's `dex.mod`:
+dex 0.9.65. Savy is a dependency in the app's `dex.mod`. Its own dependencies are listed too, because Dex reads only the app's `dex.mod`:
 
 ```
-require github.com/ensamuel7/savy v0.1.0 as savy
-require github.com/ensamuel7/dex-modules/dexqu v0.2.0 // indirect
-require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect
+dex 0.9.65
+
+require (
+    github.com/ensamuel7/savy v0.2.12 as savy
+    github.com/ensamuel7/dex-modules/dexqu v0.3.0
+    github.com/ensamuel7/dex-modules/livething v0.2.1
+    github.com/ensamuel7/dex-modules/redis v0.1.0
+)
 ```
 
 ## Tests

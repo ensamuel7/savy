@@ -1,6 +1,4 @@
-import "db"
 import "json"
-import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 import "@/database/query"
 
@@ -43,27 +41,6 @@ fn selectOne<T>(sample: T, sql: string, bindings: json.Value = {}): T? throws Ex
     }
 
     return found[0]
-}
-
-// Each row of a dexqu query, written for the connection's database, read into the struct given by column name. For
-// what a dialect spells its own way, a date, a week, days between, a filtered count:
-// DB.rows(Week {}, dexqu.from("tasks").select([dexqu.weekStart(dexqu.col("created_at")).alias("week"), ...])).
-fn rows<T>(sample: T, from: dexqu.Select): T[] throws Exception {
-    let built: dexqu.Query = from.build(connection.grammar())
-    if (built.hasParams()) {
-        throw Exception("DB.rows takes values, as dexqu.text(from), not dexqu.param()")
-    }
-
-    let st: int = connection.prepare(built)
-    let out: T[] = []
-    while (db.next(st)) {
-        let row: T = sample
-        db.fill(row, st)
-        out.push(row)
-    }
-
-    connection.finalize(st)
-    return out
 }
 
 fn scalar(sql: string, bindings: json.Value = {}): long throws Exception {
