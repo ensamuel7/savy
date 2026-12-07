@@ -205,7 +205,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.67. An app is a Dex module that requires Savy. The smallest one is five files:</p>
+  <p>Savy needs dex 0.9.68. An app is a Dex module that requires Savy. The smallest one is five files:</p>
 <pre class="plain"><code>hello/
 ├── dex.mod
 ├── main.dx
@@ -214,10 +214,10 @@ fn register(): void {
 └── routes/api.dx</code></pre>
 <pre class="plain"><code>module github.com/you/hello
 
-dex 0.9.67
+dex 0.9.68
 
 require (
-    github.com/ensamuel7/savy v0.2.15 as savy
+    github.com/ensamuel7/savy v0.2.16 as savy
     github.com/ensamuel7/dex-modules/dexqu v0.3.0
     github.com/ensamuel7/dex-modules/livething v0.2.1
     github.com/ensamuel7/dex-modules/redis v0.1.0
@@ -313,10 +313,10 @@ curl localhost:8000/api/hello         # {"message":"Hello from Savy"}</code></pr
   <p>Savy is a dependency in <code>dex.mod</code>. Its own dependencies are listed too, because Dex reads only the app's <code>dex.mod</code>. <code>dex get</code> adds them for you.</p>
 <pre class="plain"><code>module github.com/you/myapp
 
-dex 0.9.67
+dex 0.9.68
 
 require (
-    github.com/ensamuel7/savy v0.2.15 as savy
+    github.com/ensamuel7/savy v0.2.16 as savy
     github.com/ensamuel7/dex-modules/dexqu v0.3.0
     github.com/ensamuel7/dex-modules/livething v0.2.1
     github.com/ensamuel7/dex-modules/redis v0.1.0

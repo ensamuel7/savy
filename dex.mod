@@ -1,6 +1,6 @@
 module github.com/ensamuel7/savy
 
-dex 0.9.67
+dex 0.9.68
 
 require (
     github.com/ensamuel7/dex-modules/dexqu v0.3.0
