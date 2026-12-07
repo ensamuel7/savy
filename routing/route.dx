@@ -98,10 +98,10 @@ fn wrap(mw: Middleware, next: Handler): Handler {
     }
 }
 
-// Lets one route take bodies up to maxBytes, such as an upload, while every other keeps app.max_body. The server
-// refuses a larger body with 413 from its headers alone, before reading any of it.
-fn bodyLimit(method: string, path: string, maxBytes: int): void {
-    bodyLimits.push(BodyLimit { method: method, path: joined(path), bytes: maxBytes })
+// Lets one route take bodies up to that many megabytes, such as an upload, while every other keeps app.max_body_mb.
+// The server refuses a larger body with 413 from its headers alone, before reading any of it.
+fn bodyLimit(method: string, path: string, megabytes: int): void {
+    bodyLimits.push(BodyLimit { method: method, path: joined(path), bytes: megabytes * 1024 * 1024 })
 }
 
 // Answers what no route matched, such as a single-page app's own paths.

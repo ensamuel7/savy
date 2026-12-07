@@ -1,0 +1,36 @@
+import "fmt"
+import "http"
+import "os"
+import "time"
+import "@/routing/route"
+
+fn ok(req: http.HttpRequest): http.HttpResponse {
+    return http.response(200, "{}", "application/json")
+}
+
+fn serve(): void {
+    route.serve(18433)
+}
+
+fn main(): void {
+    route.post("/notes", ok)
+    route.post("/uploads", ok)
+    // Every route takes up to 1 MB, and uploads up to 2.
+    http.limits(1024 * 1024, 0, 0)
+    route.bodyLimit("POST", "/uploads", 2)
+    spawn serve()
+    time.sleep(300)
+
+    let chunk = StringBuilder()
+    for (let i: int = 0; i < 1536 * 1024; i++) {
+        chunk.append("x")
+    }
+
+    let big: string = chunk.toString()
+    assert(http.post("http://127.0.0.1:18433/notes", "{}").statusCode == 200)
+    assert(http.post("http://127.0.0.1:18433/notes", big).statusCode == 413)
+    assert(http.post("http://127.0.0.1:18433/uploads", big).statusCode == 200)
+    assert(http.post("http://127.0.0.1:18433/uploads", big + big).statusCode == 413)
+    fmt.println("ok")
+    os.exit(0)
+}

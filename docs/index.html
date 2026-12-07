@@ -265,7 +265,7 @@ curl -H "Authorization: Bearer 1|..." localhost:8000/api/teams    # 200</code></
 dex 0.9.66
 
 require (
-    github.com/ensamuel7/savy v0.2.13 as savy
+    github.com/ensamuel7/savy v0.2.14 as savy
     github.com/ensamuel7/dex-modules/dexqu v0.3.0
     github.com/ensamuel7/dex-modules/livething v0.2.1
     github.com/ensamuel7/dex-modules/redis v0.1.0
@@ -677,7 +677,7 @@ fn store(req: http.HttpRequest, me: User): http.HttpResponse throws Exception {
   body: file,
   headers: { "Content-Type": file.type, Authorization: "Bearer " + token },
 })</code></pre>
-  <p>A request body may be up to 8 MB. <code>APP_MAX_BODY</code>, read into <code>app.max_body</code>, sets another limit in bytes, which <code>serve</code> applies; a larger body is answered 413.</p>
+  <p>A request body may be up to 8 MB. <code>APP_MAX_BODY_MB</code>, read into <code>app.max_body_mb</code>, sets another limit in megabytes, which <code>serve</code> applies; a larger body is answered 413 before it is read. One route can take more, such as an upload: <code>route.bodyLimit("POST", "/api/tasks/:task/attachments", 21)</code>.</p>
 </section>
 
 <section id="validation">

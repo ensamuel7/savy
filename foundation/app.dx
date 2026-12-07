@@ -38,7 +38,7 @@ struct Application {
             case "serve": {
                 let port: int = config.integer("app.port", 8000)
                 fmt.println("  " + name + " serving on http://localhost:" + port)
-                http.limits(config.integer("app.max_body", 0), 0, 0)
+                http.limits(config.integer("app.max_body_mb", 0) * 1024 * 1024, 0, 0)
                 // Bodies of more than about one packet go gzipped to clients that accept it; 0 turns it off.
                 let compressFrom: int = config.integer("app.compress_min", 1400)
                 if (compressFrom > 0) {
