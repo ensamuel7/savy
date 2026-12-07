@@ -1,5 +1,6 @@
 import "file"
 import "fmt"
+import "io"
 import "@/config/config"
 import "@/database/schema"
 import "@/database/inspect"
@@ -9,11 +10,14 @@ let dir: string = "app/models"
 // The migrations whose changes the models already have, one name to a line, kept beside the code so a fresh clone or
 // a migrate:fresh never applies them a second time.
 let ledger: string = "database/synced-migrations"
+// The columns and tables models:sync was told never to offer again, table.column or table, one to a line.
+let skipped: string = "database/skipped-columns"
 
 // Whether the app's models sit beside the binary to be kept in step: in development, not in a deployed image.
 fn enabled(): bool {
     dir = config.get("database.models", "app/models")
     ledger = config.get("database.synced", "database/synced-migrations")
+    skipped = config.get("database.skipped", "database/skipped-columns")
     return config.get("app.env", "production") != "production" && file.isDir(dir)
 }
 
@@ -340,16 +344,36 @@ private fn createModel(table: string, changes: schema.Change[]): void {
         return
     }
 
-    let out: string[] = ["struct " + name + " {"]
+    let fields: string[] = []
     foreach (changes as c) {
         if (c.kind == "add") {
-            out.push("    " + Str.camel(c.column.name) + ": " + typeOf(c.column))
+            fields.push(Str.camel(c.column.name) + ": " + typeOf(c.column))
         }
     }
 
-    out.push("}")
-    file.write(path, Str.join(out, "\n") + "\n")
+    file.write(path, modelFile(name, fields))
     fmt.println("  models     created " + path + " with struct " + name)
+}
+
+private fn modelFile(name: string, fields: string[]): string {
+    let out: string[] = [
+        "import \"savy/database/db\" as \"DB\"",
+        "import \"savy/database/query\" as \"builder\"",
+        "",
+        "struct " + name + " {"
+    ]
+    foreach (fields as f) {
+        out.push("    " + f)
+    }
+
+    out.push("}")
+    out.push("")
+    out.push("fn query(): builder.Query<" + name + "> {")
+    out.push("    return DB.model(" + name + " {})")
+    out.push("}")
+    out.push("")
+    out.push("forward query()")
+    return Str.join(out, "\n") + "\n"
 }
 
 // The word whose plural is the table's last word: categories gives category, people person.
@@ -423,4 +447,130 @@ fn check(): void throws Exception {
     if (count == 0) {
         fmt.println("  Every model reads each column of its table.")
     }
+}
+
+// Offers each column a model has no field for, and a model for each table of the app's that has an id and none; a
+// table without an id is a pivot, read through its relationships. y adds it, n is remembered and never offered again, and anything
+// else, or no terminal, passes it over this time. With listOnly it says what it would offer and writes nothing.
+fn sync(listOnly: bool): void throws Exception {
+    enabled()
+    let never: string[] = []
+    if (file.exists(skipped)) {
+        never = file.read(skipped).split("\n")
+    }
+
+    let modelled: string[] = []
+    let offered: int = 0
+    foreach (file.list(dir) as entry) {
+        if (!entry.endsWith(".dx")) {
+            continue
+        }
+
+        let path: string = dir + "/" + entry
+        let lines: string[] = file.read(path).split("\n")
+        let added: string[] = []
+        foreach (lines as line) {
+            let name: string = structName(line)
+            if (name.isEmpty()) {
+                continue
+            }
+
+            let table: string = Str.table(name)
+            modelled.push(table)
+            foreach (inspect.columns(table) as c) {
+                let key: string = table + "." + c.name
+                if (never.contains(key) || fieldLine(lines, name, c.name) >= 0) {
+                    continue
+                }
+
+                offered++
+                let answer: string = ask(name + " has no field for " + key + ". Add it? [y/N] ", listOnly)
+                if (answer == "y") {
+                    lines = insertField(lines, name, Str.camel(c.name) + ": " + inspect.fieldType(c))
+                    added.push(Str.camel(c.name))
+                } else if (answer == "n") {
+                    never.push(key)
+                }
+            }
+
+            if (added.len() > 0) {
+                file.write(path, Str.join(lines, "\n"))
+                fmt.println("  models     " + name + ": added " + Str.join(added, ", "))
+            }
+        }
+    }
+
+    // Savy's own tables are read through its modules: the queue, cache, notifications, warden and permission.
+    let framework: string[] = [
+        "migrations",
+        "jobs",
+        "failed_jobs",
+        "cache",
+        "notifications",
+        "personal_access_tokens",
+        "permissions",
+        "roles",
+        "permission_role",
+        "role_user"
+    ]
+    foreach (inspect.tables() as table) {
+        if (framework.contains(table) || modelled.contains(table) || never.contains(table)) {
+            continue
+        }
+
+        let columns: inspect.Column[] = inspect.columns(table)
+        let keyed: bool = false
+        foreach (columns as c) {
+            if (c.name == "id") {
+                keyed = true
+            }
+        }
+
+        if (!keyed) {
+            continue
+        }
+
+        offered++
+        let name: string = Str.studly(singular(table))
+        let path: string = dir + "/" + Str.camel(singular(table)) + ".dx"
+        let answer: string = ask(table + " has no model. Create " + path + "? [y/N] ", listOnly)
+        if (answer == "y" && !file.exists(path)) {
+            let fields: string[] = []
+            foreach (columns as c) {
+                fields.push(Str.camel(c.name) + ": " + inspect.fieldType(c))
+            }
+
+            file.write(path, modelFile(name, fields))
+            fmt.println("  models     created " + path + " with struct " + name)
+        } else if (answer == "n") {
+            never.push(table)
+        }
+    }
+
+    if (!listOnly) {
+        let kept: string[] = []
+        foreach (never as line) {
+            if (!line.trim().isEmpty()) {
+                kept.push(line)
+            }
+        }
+
+        if (kept.len() > 0) {
+            file.write(skipped, Str.join(kept, "\n") + "\n")
+        }
+    }
+
+    if (offered == 0) {
+        fmt.println("  Every model reads each column of its table, and every table has a model.")
+    }
+}
+
+private fn ask(question: string, listOnly: bool): string {
+    if (listOnly) {
+        fmt.println("  " + question.substring(0, question.indexOf("?") + 1))
+        return ""
+    }
+
+    io.prompt("  " + question)
+    return io.readLine().trim().toLower()
 }

@@ -1160,6 +1160,14 @@ fn register(): void {
     <li>A field no migration names is never touched, so computed fields, relationships and anything tagged <code>db:"-"</code> stay as you wrote them, and so does a column you chose to leave out.</li>
   </ul>
   <p><code>migrate:rollback</code> takes the batch's changes back out. <code>database/synced-migrations</code> lists the migrations the models already have, so a fresh clone, a <code>migrate:fresh</code> or a migrate on another machine never applies one twice; commit it with the code. The models themselves are yours: the build points at each use of a renamed field. <code>models:check</code> lists any column a model has no field for.</p>
+  <p><code>models:sync</code> brings every model up to date at once, asking rather than guessing, since a column left out, such as <code>password</code>, is often left out on purpose: a field is what the API sends back.</p>
+<pre class="plain"><code>$ ./build/main models:sync
+  User has no field for users.password. Add it? [y/N] n
+  Comment has no field for comments.client_id. Add it? [y/N] y
+  models     Comment: added clientId
+  invoices has no model. Create app/models/invoice.dx? [y/N] y
+  models     created app/models/invoice.dx with struct Invoice</code></pre>
+  <p><code>y</code> adds the field or writes the model. <code>n</code> goes into <code>database/skipped-columns</code> and is never offered again; commit it with the code. Anything else passes it over this time, as does running without a terminal. It never removes or retypes a field, which only a migration does, and it leaves Savy's own tables and pivot tables (those without an <code>id</code>) alone. <code>models:sync --check</code> lists what it would offer and writes nothing.</p>
   <h3 id="generators">Generators</h3>
   <p>Migrations, models, controllers and repositories start from a generator, which writes the file and never overwrites one that exists:</p>
 <pre class="plain"><code>./build/main make:migration create_invoices_table

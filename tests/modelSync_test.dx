@@ -3,6 +3,7 @@ import "fmt"
 import "@/config/config"
 import "@/database/db" as "DB"
 import "@/database/migrator"
+import "@/database/modelSync"
 import "@/database/schema"
 import "@/database/violation"
 import "@/support/env"
@@ -168,6 +169,16 @@ fn run(): void throws Exception {
     migrator.rollback()
     assert(file.read(models + "/category.dx").contains("    id: long\n    label: string\n    hidden: bool\n"))
     assert(DB.scalar("SELECT count(*) FROM categories WHERE label = 'Bugs'") == 1)
+
+    // models:sync --check only says what it would offer: the label column Category leaves out, and nothing it was
+    // told never to offer.
+    file.write(models + "/category.dx", file.read(models + "/category.dx").replace("    label: string\n", ""))
+    file.write("build/model-sync/skipped", "categories.hidden\n")
+    config.set("database.skipped", "build/model-sync/skipped")
+    let before2: string = file.read(models + "/category.dx")
+    modelSync.sync(true)
+    assert(file.read(models + "/category.dx") == before2)
+    assert(file.read("build/model-sync/skipped") == "categories.hidden\n")
 
     // A request scaffold takes its first rules from the columns.
     config.set("validation.requests", "build/model-sync/requests")

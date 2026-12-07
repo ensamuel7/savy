@@ -101,6 +101,60 @@ fn columns(table: string): Column[] throws Exception {
     return referenced(out, keys)
 }
 
+// The tables of this database's own schema, by name.
+fn tables(): string[] throws Exception {
+    let d: dexqu.Dialect = connection.grammar()
+    if (d == dexqu.Dialect.SQLite) {
+        return connection.texts(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            1
+        )
+    }
+
+    let schema: string = "current_schema()"
+    if (d == dexqu.Dialect.MySQL) {
+        schema = "DATABASE()"
+    }
+
+    return connection.texts(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = " +
+        schema +
+        " AND table_type = 'BASE TABLE' ORDER BY table_name",
+        1
+    )
+}
+
+// The model field's type for the column: optional when it may be NULL, except the timestamps, which are always set
+// once read.
+fn fieldType(c: Column): string {
+    let type: string = "string"
+    switch (c.type) {
+        case "bigint", "int8", "bigserial": {
+            type = "long"
+        }
+        case "integer", "int", "int4", "smallint", "int2", "mediumint", "tinyint": {
+            type = "int"
+        }
+        case "boolean", "bool": {
+            type = "bool"
+        }
+        case "double precision", "double", "real", "float", "float8", "numeric", "decimal": {
+            type = "double"
+        }
+    }
+
+    // SQLite's INTEGER PRIMARY KEY is a 64-bit rowid.
+    if (c.name == "id") {
+        return "long"
+    }
+
+    if (c.isNullable && c.name != "created_at" && c.name != "updated_at") {
+        return type + "?"
+    }
+
+    return type
+}
+
 private fn referenced(cols: Column[], keys: string[]): Column[] {
     for (let i: int = 0; i + 1 < keys.len(); i += 2) {
         for (let j: int = 0; j < cols.len(); j++) {
