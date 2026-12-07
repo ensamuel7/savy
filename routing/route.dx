@@ -2,6 +2,8 @@ import "fmt"
 import "http"
 import "@/config/config"
 import "@/http/response"
+import "@/database/violation"
+import "@/validation/validator"
 
 type Handler = fn(http.HttpRequest): http.HttpResponse
 type Middleware = fn(http.HttpRequest, Handler): http.HttpResponse
@@ -133,14 +135,17 @@ fn list(): void {
     }
 }
 
-// A response for whatever the handler throws: its own status for an HttpException, 422 for a failed validation, and
-// a 500 that names the error only under app.debug for anything else, which is logged.
+// A response for whatever the handler throws: its own status for an HttpException, 422 for a failed validation or a
+// write that broke a database constraint, and a 500 that names the error only under app.debug for anything else, which is logged.
 fn rescued(handler: Handler): Handler {
     return fn(req: http.HttpRequest): http.HttpResponse {
+        validator.forget()
         try {
             return handler(req)
         } catch (e: response.Invalid) {
             return http.response(422, e.message, "application/json")
+        } catch (e: violation.Violation) {
+            return validator.refused(e)
         } catch (e: response.HttpException) {
             return response.send(e.status, { message: e.message })
         } catch (e: Exception) {

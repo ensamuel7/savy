@@ -1,0 +1,422 @@
+import "file"
+import "fmt"
+import "@/config/config"
+import "@/database/schema"
+import "@/database/inspect"
+import "@/support/str" as "Str"
+
+let dir: string = "app/models"
+// The migrations whose changes the models already have, one name to a line, kept beside the code so a fresh clone or
+// a migrate:fresh never applies them a second time.
+let ledger: string = "database/synced-migrations"
+
+// Whether the app's models sit beside the binary to be kept in step: in development, not in a deployed image.
+fn enabled(): bool {
+    dir = config.get("database.models", "app/models")
+    ledger = config.get("database.synced", "database/synced-migrations")
+    return config.get("app.env", "production") != "production" && file.isDir(dir)
+}
+
+// Every migration the app has when the ledger is first made is taken as already in the models, which were written
+// by hand; a fresh database migrating from nothing then replays none of them.
+fn start(known: string[]): void {
+    if (!enabled() || file.exists(ledger)) {
+        return
+    }
+
+    file.write(ledger, Str.join(known, "\n") + "\n")
+}
+
+fn synced(name: string): bool {
+    if (!file.exists(ledger)) {
+        return false
+    }
+
+    return file.read(ledger).split("\n").contains(name)
+}
+
+// Brings the models in line with what the migration did, and notes it in the ledger: forward after migrating,
+// undone after rolling back.
+fn apply(name: string, changes: schema.Change[], forward: bool): void throws Exception {
+    if (!enabled()) {
+        return
+    }
+
+    if (forward == synced(name)) {
+        return
+    }
+
+    let tables: string[] = []
+    foreach (changes as c) {
+        if (!tables.contains(c.table)) {
+            tables.push(c.table)
+        }
+    }
+
+    foreach (tables as table) {
+        let mine: schema.Change[] = []
+        foreach (changes as c) {
+            if (c.table == table) {
+                mine.push(c)
+            }
+        }
+
+        syncTable(table, mine)
+    }
+
+    let names: string[] = []
+    if (file.exists(ledger)) {
+        foreach (file.read(ledger).split("\n") as line) {
+            if (!line.trim().isEmpty() && line != name) {
+                names.push(line)
+            }
+        }
+    }
+
+    if (forward) {
+        names.push(name)
+    }
+
+    file.write(ledger, Str.join(names, "\n") + "\n")
+}
+
+private fn syncTable(table: string, changes: schema.Change[]): void throws Exception {
+    let found: string[] = locate(table)
+    if (found.len() == 0) {
+        if (changes[0].kind == "create") {
+            createModel(table, changes)
+        } else if (changes[0].kind != "dropTable") {
+            fmt.println("  models     no struct for " + table + ", nothing to update")
+        }
+
+        return
+    }
+
+    let path: string = found[0]
+    let name: string = found[1]
+    let lines: string[] = file.read(path).split("\n")
+    let done: string[] = []
+    foreach (changes as c) {
+        switch (c.kind) {
+            case "add", "change": {
+                let at: int = fieldLine(lines, name, c.column.name)
+                if (at < 0) {
+                    lines = insertField(lines, name, Str.camel(c.column.name) + ": " + typeOf(c.column))
+                    done.push("added " + Str.camel(c.column.name))
+                } else if (c.kind == "change") {
+                    lines[at] = retyped(lines[at], typeOf(c.column))
+                    done.push("retyped " + Str.camel(c.column.name))
+                }
+            }
+            case "drop": {
+                let at: int = fieldLine(lines, name, c.column.name)
+                if (at >= 0) {
+                    lines = removeField(lines, at)
+                    done.push("removed " + Str.camel(c.column.name))
+                }
+            }
+            case "rename": {
+                let at: int = fieldLine(lines, name, c.from)
+                if (at >= 0) {
+                    lines[at] = renamed(lines[at], c.from, c.to)
+                    done.push("renamed " + Str.camel(c.from) + " to " + Str.camel(c.to))
+                }
+            }
+            case "dropTable": {
+                fmt.println("  models     " + table + " was dropped; " + path + " is left as it is")
+            }
+            case "renameTable": {
+                fmt.println("  models     " + c.from + " is now " + c.to + "; rename " + name + " in " + path + " to match")
+            }
+        }
+    }
+
+    if (done.len() > 0) {
+        file.write(path, Str.join(lines, "\n"))
+        fmt.println("  models     " + name + ": " + Str.join(done, ", "))
+    }
+}
+
+// The file and struct whose name makes the table, Task for tasks, as [path, name], or empty.
+private fn locate(table: string): string[] {
+    foreach (file.list(dir) as entry) {
+        if (!entry.endsWith(".dx")) {
+            continue
+        }
+
+        let path: string = dir + "/" + entry
+        foreach (file.read(path).split("\n") as line) {
+            let name: string = structName(line)
+            if (!name.isEmpty() && Str.table(name) == table) {
+                let found: string[] = [path, name]
+                return found
+            }
+        }
+    }
+
+    let none: string[] = []
+    return none
+}
+
+private fn structName(line: string): string {
+    if (!line.startsWith("struct ") || !line.trim().endsWith("{")) {
+        return ""
+    }
+
+    let name: string = line.substring(7, line.len())
+        .replace("{", "")
+        .trim()
+    if (name.contains(" ") || name.contains("<") || name.contains("(")) {
+        return ""
+    }
+
+    return name
+}
+
+// The struct's field lines run from its opening line to its first method or closing brace, as [first, end).
+private fn fieldRange(lines: string[], name: string): int[] {
+    let start: int = -1
+    for (let i: int = 0; i < lines.len(); i++) {
+        if (structName(lines[i]) == name) {
+            start = i + 1
+            break
+        }
+    }
+
+    if (start < 0) {
+        return [-1, -1]
+    }
+
+    let end: int = start
+    while (end < lines.len()) {
+        let t: string = lines[end].trim()
+        if (lines[end].startsWith("}") || t.startsWith("fn ") || t.startsWith("private fn ")) {
+            break
+        }
+
+        end++
+    }
+
+    return [start, end]
+}
+
+// The line of the field read from the column: named for it, or tagged db:"column".
+private fn fieldLine(lines: string[], name: string, column: string): int {
+    let range: int[] = fieldRange(lines, name)
+    for (let i: int = range[0]; i >= 0 && i < range[1]; i++) {
+        let field: string = fieldName(lines[i])
+        if (field.isEmpty()) {
+            continue
+        }
+
+        if (lines[i].contains("db:\"" + column + "\"")) {
+            return i
+        }
+
+        if (Str.snake(field) == column && !lines[i].contains("db:\"")) {
+            return i
+        }
+    }
+
+    return -1
+}
+
+private fn fieldName(line: string): string {
+    let t: string = line.trim()
+    let colon: int = t.indexOf(":")
+    if (t.startsWith("//") || colon <= 0) {
+        return ""
+    }
+
+    let name: string = t.substring(0, colon)
+    if (name.contains(" ")) {
+        return ""
+    }
+
+    return name
+}
+
+// A new column goes before the timestamps when the struct has them, else after its last field.
+private fn insertField(lines: string[], name: string, field: string): string[] {
+    let range: int[] = fieldRange(lines, name)
+    let at: int = range[1]
+    while (at > range[0] && lines[at - 1].trim().isEmpty()) {
+        at--
+    }
+
+    for (let i: int = range[0]; i < range[1]; i++) {
+        let column: string = Str.snake(fieldName(lines[i]))
+        if (column == "created_at" || column == "updated_at" || column == "deleted_at") {
+            at = i
+            break
+        }
+    }
+
+    let out: string[] = []
+    for (let i: int = 0; i < lines.len(); i++) {
+        if (i == at) {
+            out.push("    " + field)
+        }
+
+        out.push(lines[i])
+    }
+
+    return out
+}
+
+// The field's line goes, with the comment lines just above it.
+private fn removeField(lines: string[], at: int): string[] {
+    let from: int = at
+    while (from > 0 && lines[from - 1].trim().startsWith("//")) {
+        from--
+    }
+
+    let out: string[] = []
+    for (let i: int = 0; i < lines.len(); i++) {
+        if (i < from || i > at) {
+            out.push(lines[i])
+        }
+    }
+
+    return out
+}
+
+private fn renamed(line: string, from: string, to: string): string {
+    if (line.contains("db:\"" + from + "\"")) {
+        return line.replace("db:\"" + from + "\"", "db:\"" + to + "\"")
+    }
+
+    let indent: string = line.substring(0, line.indexOf(line.trim()))
+    let t: string = line.trim()
+    return indent + Str.camel(to) + t.substring(t.indexOf(":"), t.len())
+}
+
+// The field keeps its name and tag, with the column's new type.
+private fn retyped(line: string, type: string): string {
+    let colon: int = line.indexOf(":")
+    let tag: string = ""
+    let tick: int = line.indexOf("`")
+    if (tick > colon) {
+        tag = " " + line.substring(tick, line.len()).trim()
+    }
+
+    return line.substring(0, colon) + ": " + type + tag
+}
+
+private fn typeOf(c: schema.ColumnDefinition): string {
+    let type: string = "string"
+    switch (c.type) {
+        case "id", "bigInteger": {
+            type = "long"
+        }
+        case "integer": {
+            type = "int"
+        }
+        case "boolean": {
+            type = "bool"
+        }
+        case "double", "decimal": {
+            type = "double"
+        }
+    }
+
+    // Timestamps are nullable for the insert that sets them, and always set once read.
+    if (c.isNullable && c.type != "id" && c.name != "created_at" && c.name != "updated_at") {
+        return type + "?"
+    }
+
+    return type
+}
+
+private fn createModel(table: string, changes: schema.Change[]): void {
+    let name: string = Str.studly(singular(table))
+    let path: string = dir + "/" + Str.camel(singular(table)) + ".dx"
+    if (file.exists(path)) {
+        fmt.println("  models     " + path + " exists without a struct " + name + "; add it there for " + table)
+        return
+    }
+
+    let out: string[] = ["struct " + name + " {"]
+    foreach (changes as c) {
+        if (c.kind == "add") {
+            out.push("    " + Str.camel(c.column.name) + ": " + typeOf(c.column))
+        }
+    }
+
+    out.push("}")
+    file.write(path, Str.join(out, "\n") + "\n")
+    fmt.println("  models     created " + path + " with struct " + name)
+}
+
+// The word whose plural is the table's last word: categories gives category, people person.
+private fn singular(table: string): string {
+    let parts: string[] = table.split("_")
+    let last: string = parts[parts.len() - 1]
+    let n: int = last.len()
+    let tries: string[] = [last]
+    if (last.endsWith("ies")) {
+        tries.push(last.substring(0, n - 3) + "y")
+    }
+
+    if (last.endsWith("es")) {
+        tries.push(last.substring(0, n - 2))
+    }
+
+    if (last.endsWith("s")) {
+        tries.push(last.substring(0, n - 1))
+    }
+
+    tries.push("person")
+    tries.push("man")
+    tries.push("woman")
+    tries.push("child")
+    foreach (tries as word) {
+        if (Str.plural(word) == last && (word != last || Str.plural(last) == last)) {
+            parts[parts.len() - 1] = word
+            return Str.join(parts, "_")
+        }
+    }
+
+    return table
+}
+
+// Each column of the model's table that no field reads, for models:check.
+fn check(): void throws Exception {
+    enabled()
+    let count: int = 0
+    foreach (file.list(dir) as entry) {
+        if (!entry.endsWith(".dx")) {
+            continue
+        }
+
+        let path: string = dir + "/" + entry
+        let lines: string[] = file.read(path).split("\n")
+        foreach (lines as line) {
+            let name: string = structName(line)
+            if (name.isEmpty()) {
+                continue
+            }
+
+            let columns: inspect.Column[] = inspect.columns(Str.table(name))
+            if (columns.len() == 0) {
+                continue
+            }
+
+            let missing: string[] = []
+            foreach (columns as c) {
+                if (fieldLine(lines, name, c.name) < 0) {
+                    missing.push(c.name)
+                }
+            }
+
+            if (missing.len() > 0) {
+                fmt.println("  " + name + " (" + path + ") has no field for: " + Str.join(missing, ", "))
+                count++
+            }
+        }
+    }
+
+    if (count == 0) {
+        fmt.println("  Every model reads each column of its table.")
+    }
+}

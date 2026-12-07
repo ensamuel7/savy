@@ -3,6 +3,7 @@ import "fmt"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 import "@/database/schema"
+import "@/database/modelSync"
 
 struct Migration {
     name: string
@@ -26,6 +27,12 @@ fn migrate(): void throws Exception {
     let ran: Ran[] = history()
     let batch: int = lastBatch(ran) + 1
     let applied: int = 0
+    let known: string[] = []
+    foreach (migrations as m) {
+        known.push(m.name)
+    }
+
+    modelSync.start(known)
 
     foreach (migrations as m) {
         if (hasRun(ran, m.name)) {
@@ -33,7 +40,10 @@ fn migrate(): void throws Exception {
         }
 
         fmt.println("  migrating  " + m.name)
+        schema.record(true)
         connection.transaction(m.up)
+        schema.record(false)
+        modelSync.apply(m.name, schema.changes(), true)
         connection.run(
             dexqu.insertInto("migrations")
                 .set("migration", dexqu.text(m.name))
@@ -59,7 +69,7 @@ fn rollback(): void throws Exception {
         return
     }
 
-    revert(ran, batch)
+    revert(ran, batch, true)
     connection.forgetSchema()
 }
 
@@ -67,7 +77,7 @@ fn reset(): void throws Exception {
     ensureTable()
     let ran: Ran[] = history()
     for (let b: int = lastBatch(ran); b > 0; b--) {
-        revert(ran, b)
+        revert(ran, b, false)
     }
 
     connection.forgetSchema()
@@ -90,7 +100,8 @@ fn status(): void throws Exception {
     }
 }
 
-private fn revert(ran: Ran[], batch: int): void throws Exception {
+// Rolling one batch back takes its changes out of the models too; a reset, on its way to migrating again, leaves them.
+private fn revert(ran: Ran[], batch: int, sync: bool): void throws Exception {
     for (let i: int = migrations.len() - 1; i >= 0; i--) {
         let m: Migration = migrations[i]
         if (!inBatch(ran, m.name, batch)) {
@@ -98,7 +109,12 @@ private fn revert(ran: Ran[], batch: int): void throws Exception {
         }
 
         fmt.println("  rolling back  " + m.name)
+        schema.record(sync)
         connection.transaction(m.down)
+        schema.record(false)
+        if (sync) {
+            modelSync.apply(m.name, schema.changes(), false)
+        }
         connection.run(
             dexqu.deleteFrom("migrations")
                 .where(dexqu.col("migration").eq(dexqu.text(m.name)))

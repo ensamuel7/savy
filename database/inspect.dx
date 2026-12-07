@@ -1,0 +1,141 @@
+import "str"
+import "github.com/ensamuel7/dex-modules/dexqu"
+import "@/database/connection"
+
+// A column as the database describes it. type is the database's own name for it, lower case, such as varchar,
+// bigint or timestamp; length is a varchar's limit, 0 otherwise; references is the table a foreign key points at.
+struct Column {
+    name: string
+    type: string
+    length: int
+    isNullable: bool
+    hasDefault: bool
+    references: string
+}
+
+// The table's columns in order, empty when it has none or does not exist.
+fn columns(table: string): Column[] throws Exception {
+    if (!plain(table)) {
+        throw Exception("Invalid table name '" + table + "'")
+    }
+
+    let d: dexqu.Dialect = connection.grammar()
+    let out: Column[] = []
+    if (d == dexqu.Dialect.SQLite) {
+        let rows: string[] = connection.texts(
+            "SELECT name, lower(type), \"notnull\", coalesce(dflt_value, ''), pk FROM pragma_table_info('" + table + "')",
+            5
+        )
+        for (let i: int = 0; i < rows.len(); i += 5) {
+            let type: string = rows[i + 1]
+            out.push(
+                Column {
+                    name: rows[i],
+                    type: baseType(type),
+                    length: lengthOf(type),
+                    isNullable: rows[i + 2] == "0" && rows[i + 4] == "0",
+                    hasDefault: !rows[i + 3].isEmpty() || rows[i + 4] != "0"
+                }
+            )
+        }
+
+        let keys: string[] = connection.texts(
+            "SELECT \"from\", \"table\" FROM pragma_foreign_key_list('" + table + "')",
+            2
+        )
+        return referenced(out, keys)
+    }
+
+    let schema: string = "current_schema()"
+    if (d == dexqu.Dialect.MySQL) {
+        schema = "DATABASE()"
+    }
+
+    let rows: string[] = connection.texts(
+        "SELECT column_name, lower(data_type), is_nullable, coalesce(column_default, ''), coalesce(character_maximum_length, 0) FROM information_schema.columns WHERE table_schema = " +
+        schema +
+        " AND table_name = '" +
+        table +
+        "' ORDER BY ordinal_position",
+        5
+    )
+    for (let i: int = 0; i < rows.len(); i += 5) {
+        out.push(
+            Column {
+                name: rows[i],
+                type: rows[i + 1],
+                length: str.toInt(rows[i + 4]),
+                isNullable: rows[i + 2] == "YES",
+                hasDefault: !rows[i + 3].isEmpty()
+            }
+        )
+    }
+
+    let keys: string[] = []
+    if (d == dexqu.Dialect.MySQL) {
+        keys = connection.texts(
+            "SELECT column_name, referenced_table_name FROM information_schema.key_column_usage WHERE table_schema = DATABASE() AND table_name = '" +
+            table +
+            "' AND referenced_table_name IS NOT NULL",
+            2
+        )
+    } else {
+        keys = connection.texts(
+            "SELECT kcu.column_name, ccu.table_name FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = current_schema() AND tc.table_name = '" +
+            table +
+            "'",
+            2
+        )
+    }
+
+    return referenced(out, keys)
+}
+
+private fn referenced(cols: Column[], keys: string[]): Column[] {
+    for (let i: int = 0; i + 1 < keys.len(); i += 2) {
+        for (let j: int = 0; j < cols.len(); j++) {
+            if (cols[j].name == keys[i]) {
+                let c: Column = cols[j]
+                c.references = keys[i + 1]
+                cols[j] = c
+            }
+        }
+    }
+
+    return cols
+}
+
+// varchar(36) is varchar; SQLite keeps the type as the migration wrote it.
+private fn baseType(type: string): string {
+    let open: int = type.indexOf("(")
+    if (open < 0) {
+        return type.trim()
+    }
+
+    return type.substring(0, open).trim()
+}
+
+private fn lengthOf(type: string): int {
+    let open: int = type.indexOf("(")
+    let close: int = type.indexOf(")")
+    if (open < 0 || close < open || !type.startsWith("varchar")) {
+        return 0
+    }
+
+    return str.toInt(type.substring(open + 1, close))
+}
+
+private fn plain(name: string): bool {
+    if (name.isEmpty()) {
+        return false
+    }
+
+    for (let i: int = 0; i < name.len(); i++) {
+        let c: char = name.charAt(i)
+        if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '_') {
+            return false
+        }
+    }
+
+    return true
+}

@@ -63,7 +63,7 @@ Each part of Savy is a module, imported by its path.
 - `savy/http/request` Reads JSON, form and query input.
 - `savy/http/response` JSON responses with the right status.
 - `savy/http/resource` Shapes models for the API, one or a collection.
-- `savy/validation/validator` Rules on struct fields, with 422 errors listing each field's messages.
+- `savy/validation/validator` Rules on struct fields, with 422 errors listing each field's messages, for broken database constraints too.
 - `savy/http/client` Outgoing requests with tokens, timeouts and retries.
 
 **Data**
@@ -72,7 +72,7 @@ Each part of Savy is a module, imported by its path.
 - `savy/database/sql` Expressions for every database: dates, weeks, filtered counts, read with `getAs`.
 - `savy/database/relation` hasMany, hasOne, belongsTo and belongsToMany, loaded with `with()`.
 - `savy/database/schema` Tables and columns, for migrations.
-- `savy/database/migration` Migrations, run in batches and rolled back.
+- `savy/database/migration` Migrations, run in batches and rolled back; in development the model structs follow them.
 - `savy/filesystem/storage` Files on the local disk or S3.
 - `savy/cache/cache` A cache in memory, the database or Redis.
 
@@ -111,13 +111,13 @@ Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/mai
 
 ## Requirements
 
-dex 0.9.65. Savy is a dependency in the app's `dex.mod`. Its own dependencies are listed too, because Dex reads only the app's `dex.mod`:
+dex 0.9.66. Savy is a dependency in the app's `dex.mod`. Its own dependencies are listed too, because Dex reads only the app's `dex.mod`:
 
 ```
-dex 0.9.65
+dex 0.9.66
 
 require (
-    github.com/ensamuel7/savy v0.2.12 as savy
+    github.com/ensamuel7/savy v0.2.13 as savy
     github.com/ensamuel7/dex-modules/dexqu v0.3.0
     github.com/ensamuel7/dex-modules/livething v0.2.1
     github.com/ensamuel7/dex-modules/redis v0.1.0

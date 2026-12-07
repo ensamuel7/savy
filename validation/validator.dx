@@ -2,9 +2,11 @@ import "http"
 import "json"
 import "num"
 import "reflect"
+import "os"
 import "str"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
+import "@/database/violation"
 import "@/http/request"
 import "@/http/response"
 import "@/support/str" as "Str"
@@ -92,6 +94,7 @@ struct Errors {
 // message by field, so a handler goes on with valid data only.
 fn validate<T>(req: http.HttpRequest, sample: T): T throws Exception {
     let raw: json.Value = request.all(req)
+    remember(sample)
     let errs: Errors = check(raw, sample)
     if (errs.failed()) {
         throw response.Invalid(errs.toJson())
@@ -107,6 +110,86 @@ fn reject(key: string, message: string): never throws Exception {
     let errs: Errors = none()
     errs.add(key, message)
     throw response.Invalid(errs.toJson())
+}
+
+// The request keys of the input this thread's request validated last, by the column each field is written to, so a
+// write the database refuses is answered under the key the client sent.
+let asked: map[int, string] = {}
+let askedLock: mutex = mutex
+
+private fn remember<T>(sample: T): void {
+    let pairs: string[] = []
+    for (let i: int = 0; i < reflect.fieldCount(sample); i++) {
+        let name: string = reflect.fieldName(sample, i)
+        let key: string = reflect.fieldTag(sample, i, "json")
+        if (key.isEmpty()) {
+            key = name
+        }
+
+        pairs.push(Str.snake(name) + "=" + key)
+    }
+
+    askedLock.lock()
+    asked[os.threadId()] = Str.join(pairs, "\n")
+    askedLock.unlock()
+}
+
+// Forgets what this thread's last request validated, before the next one starts.
+fn forget(): void {
+    askedLock.lock()
+    asked.remove(os.threadId())
+    askedLock.unlock()
+}
+
+// The request key for the column, or "" when the request validated no field for it.
+private fn requestKey(column: string): string {
+    askedLock.lock()
+    let pairs: string = asked[os.threadId()]
+    askedLock.unlock()
+    foreach (pairs.split("\n") as pair) {
+        if (pair.startsWith(column + "=")) {
+            return pair.substring(column.len() + 1, pair.len())
+        }
+    }
+
+    return ""
+}
+
+// The 422 for a write the database refused, keyed by the request's field for the column that broke the constraint;
+// for a unique index over several columns, the last of them the request has a field for.
+fn refused(v: violation.Violation): http.HttpResponse {
+    let columns: string[] = violation.columns(v)
+    if (columns.len() == 0) {
+        let message: string = "The data was refused by the database."
+        if (v.code == 23503) {
+            message = "The selected record does not exist."
+        }
+
+        return http.response(422, "{\"message\":" + Str.quoted(message) + ",\"errors\":{}}", "application/json")
+    }
+
+    let key: string = Str.camel(columns[columns.len() - 1])
+    for (let i: int = columns.len() - 1; i >= 0; i--) {
+        let sent: string = requestKey(columns[i])
+        if (!sent.isEmpty()) {
+            key = sent
+            break
+        }
+    }
+
+    let name: string = Str.words(key)
+    let message: string = "The " + name + " field is invalid."
+    if (v.code == 23505) {
+        message = "The " + name + " has already been taken."
+    } else if (v.code == 23503) {
+        message = "The selected " + name + " is invalid."
+    } else if (v.code == 23502) {
+        message = "The " + name + " field is required."
+    }
+
+    let errs: Errors = none()
+    errs.add(key, message)
+    return errs.response()
 }
 
 fn check<T>(input: json.Value, sample: T): Errors throws Exception {

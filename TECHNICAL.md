@@ -269,12 +269,26 @@ schema.create("users", fn(table: &schema.Blueprint): void {
 
 A column's type is stored abstractly and written per dialect when the table is created, so `id` is `INTEGER PRIMARY KEY AUTOINCREMENT` on SQLite, `BIGSERIAL PRIMARY KEY` on Postgres and `BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY` on MySQL; `json` is `JSONB`, `JSON` or `TEXT`; and so on. `timestamps()` adds nullable `created_at` and `updated_at`. `constrained()` makes a `foreignId` reference a table's `id`, `users` for `user_id` unless another table is named; foreign keys are written as table constraints after the columns. A `default` value is written as a quoted literal, which every database reads as the column's type. Indexes are created after the table. Names are quoted with backticks on MySQL and double quotes elsewhere.
 
-`schema.table` alters an existing table, adding the new columns and dropping those named by `dropColumn`. `hasTable` asks `sqlite_master` on SQLite and `information_schema.tables` elsewhere, in the current schema only: Postgres lists every schema there, information_schema's own views among them, so `hasTable("columns")` was true on any database.
+`schema.table` alters an existing table: it adds the new columns, changes those marked `change()` (`ALTER COLUMN ... TYPE ... USING` with the nullability and default on Postgres, `MODIFY COLUMN` on MySQL; SQLite has no in-place change and throws), renames those named by `renameColumn` and drops those named by `dropColumn`. On SQLite it first reads `sqlite_master`: a pooled connection can hold the schema from before another connection altered the table, and SQLite's `DROP COLUMN` and `RENAME COLUMN` then report "no such column" rather than reading it again. `hasTable` asks `sqlite_master` on SQLite and `information_schema.tables` elsewhere, in the current schema only: Postgres lists every schema there, information_schema's own views among them, so `hasTable("columns")` was true on any database.
 
 An app's `database/migrations.dx` registers each migration, oldest first, with `migration.add(name, up, down)`. The migrator keeps a `migrations` table (created on first use) of names and batch numbers:
 
 - `migrate` applies every migration that has not run, all in one new batch. Each migration's `up` runs inside a transaction.
 - `rollback` reverts the last batch, newest migration first; `reset` reverts every batch; `fresh` resets and migrates again.
+
+#### Models following migrations
+
+`database/modelSync.dx`
+
+While a migration runs, `schema.record(true)` has `create`, `table`, `drop`, `dropIfExists` and `rename` note each change as a `schema.Change`: the table, the kind (`create`, `add`, `change`, `drop`, `rename`, `dropTable`, `renameTable`), the column's definition and, for a rename, the old and new names. After the migration commits, `modelSync.apply` replays them on the source of the struct whose `Str.table` name is the table, scanning `app/models/*.dx` (`database.models`). It edits lines, not a syntax tree: the fields are the lines between `struct Name {` and the first `fn` or closing brace, and a field is the column's when it is named for it in snake_case or tagged `db:"column"`.
+
+- `add` inserts `name: type` before the first timestamp field, or after the last field, unless a field for the column is already there; `change` rewrites the type and keeps the tag; `drop` removes the line and the comment lines above it; `rename` renames the field, or the tag when it has one.
+- A `create` for a table with no struct writes a new file named for the singular of the table, the word whose `Str.plural` is the table's last word.
+- Types follow the column: `id` and `bigInteger` are `long`, `integer` is `int`, `boolean` is `bool`, `double` and `decimal` are `double`, everything else `string`; nullable makes it optional, except `created_at` and `updated_at`, which are nullable only for the insert that sets them.
+
+It runs only when `app.env` is not `production` and the models folder exists, so a deployed binary never writes source. `database/synced-migrations` (`database.synced`) holds the migrations already applied to the models. It is started with every migration the app has at that moment, which the hand-written models are taken to have, so a fresh database migrating from nothing replays none of them; a migration in it is not applied again, which is what keeps `migrate:fresh`, a new clone or a second machine from replaying every change. `rollback` applies the reverted migration's `down` changes and takes it off the list; `reset` and `fresh` leave both the models and the list alone.
+
+`models:check` reads each model's table through `database/inspect.dx` and lists the columns no field reads. `inspect.columns` describes a table from `pragma_table_info` and `pragma_foreign_key_list` on SQLite and `information_schema` elsewhere: each column's type, length, nullability, whether it has a default, and the table a foreign key references.
 
 ## Validation
 
@@ -289,9 +303,15 @@ struct StoreUser {
 }
 ```
 
-A field's input key is its `json` tag, or its name. The result is a `Validated<T>`: the data, and the `Errors`.
+A field's input key is its `json` tag, or its name. It returns the data; input that breaks a rule throws `response.Invalid` with the 422 body, which the router answers.
 
 Rules run per key, in order. A value that is not present (null, an empty or blank string, an empty array) fails `required` and skips every other rule. The supported rules are `required`, `nullable`, `sometimes`, `string`, `integer`, `numeric`, `boolean`, `email`, `url`, `alpha`, `alpha_num`, `min`, `max`, `between`, `in`, `not_in`, `confirmed`, `same`, `different`, `unique` and `exists`; an unknown rule throws. `min`, `max` and `between` compare a number's value when the rules include `integer` or `numeric` (or the value is a JSON number), an array's length, or otherwise a string's length, and the message says "characters" or "items" to match. `unique` and `exists` take `table,column` and count matching rows; the column defaults to the input key.
+
+#### Constraints the database enforces
+
+A write the database refuses over a constraint is the client's input, not a fault. `connection.run` and `connection.insert` read `db.errorCode()` after the step, which reports Postgres's SQLSTATE and the same codes for SQLite and MySQL, and on a `23` class throw `violation.Violation`: the code as a number, and the columns, which each database names differently in `db.errorMessage()` (Postgres's detail `Key (email)=(...)`, SQLite's `UNIQUE constraint failed: users.email`, MySQL's key name or quoted column). The router answers it with `validator.refused`, a 422 keyed by the request's own key for the column: `validate` remembers, for the handler thread, which column each field of the request struct writes to and under which key it arrived. For a constraint over several columns it uses the last one the request has a field for; a column the request never sent is keyed by its camelCase name.
+
+`make:request Name --model=Model` (`validation/scaffold.dx`) writes a request struct from `inspect.columns` into `app/http/requests/<table>.dx`, appending when the file exists: `required` unless the column is nullable or has a default, the type rule, `max` for a `varchar`, `exists:table,id` for a foreign key. It skips `id`, the timestamps and `remember_token`, and is never regenerated.
 
 Messages are plain sentences, with the key turned into words (`first_name` and `firstName` both become "first name"). `Errors` keeps every message by key, in the order the rules ran, so a key can have several. `toJson` produces the 422 body: the first message as `message`, with "(and N more errors)" appended, and every message by key under `errors`. `response()` answers 422 with it.
 

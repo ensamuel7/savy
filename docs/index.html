@@ -204,7 +204,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.65. A starter template is coming; until then, <a href="https://github.com/ensamuel7/bridgeboard">BridgeBoard</a> is a full app built on Savy, with the folders, config and models in place, to read or start from:</p>
+  <p>Savy needs dex 0.9.66. A starter template is coming; until then, <a href="https://github.com/ensamuel7/bridgeboard">BridgeBoard</a> is a full app built on Savy, with the folders, config and models in place, to read or start from:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/bridgeboard
 cd bridgeboard/api
 cp .env.example .env      # point DB_* at a database
@@ -262,10 +262,10 @@ curl -H "Authorization: Bearer 1|..." localhost:8000/api/teams    # 200</code></
   <p>Savy is a dependency in <code>dex.mod</code>. Its own dependencies are listed too, because Dex reads only the app's <code>dex.mod</code>. <code>dex get</code> adds them for you.</p>
 <pre class="plain"><code>module github.com/you/myapp
 
-dex 0.9.65
+dex 0.9.66
 
 require (
-    github.com/ensamuel7/savy v0.2.12 as savy
+    github.com/ensamuel7/savy v0.2.13 as savy
     github.com/ensamuel7/dex-modules/dexqu v0.3.0
     github.com/ensamuel7/dex-modules/livething v0.2.1
     github.com/ensamuel7/dex-modules/redis v0.1.0
@@ -706,6 +706,21 @@ fn store(req: http.HttpRequest): http.HttpResponse throws Exception {
     validator.reject("name", "This team already has that tag.")
 }</code></pre>
   <p>Every other refusal is <code>response.abort(status, message)</code>, or <code>abortIf</code> and <code>abortUnless</code> with a condition. Both kinds throw, so a failure is never a value a handler has to pass back.</p>
+  <h3>What the database refuses</h3>
+  <p>A write that breaks one of the table's own constraints, such as a unique email two requests sent at once or a <code>board_id</code> whose board was just deleted, answers the same 422 rather than a 500. The error goes under the request's key for the column: the field of the struct <code>validate</code> read that is written to that column, by its <code>json</code> tag or its name, so <code>email</code> stays <code>email</code> and <code>board_id</code> is <code>boardId</code>:</p>
+<pre class="plain"><code>{"message":"The email has already been taken.",
+ "errors":{"email":["The email has already been taken."]}}</code></pre>
+  <p>A unique value taken says so, a missing foreign key says the selection is invalid, and a missing value says the field is required, on SQLite, Postgres and MySQL alike. A rule like <code>unique:users,email</code> still gives the friendlier message before the write, and the constraint is what holds when two writes race past it.</p>
+  <h3>A first draft of the rules</h3>
+  <p><code>make:request</code> writes a request struct from a table's columns into <code>app/http/requests/</code>: <code>required</code> or <code>nullable</code>, the type, a <code>varchar</code>'s length as <code>max</code>, and <code>exists</code> for a foreign key.</p>
+<pre class="plain"><code>./build/main make:request SaveTask --model=Task</code></pre>
+<pre><code>struct SaveTask {
+    boardId: long `validate:"required|integer|exists:boards,id"`
+    title: string `validate:"required|string|max:255"`
+    priority: string? `validate:"nullable|string|max:16"`
+    dueOn: string? `validate:"nullable|date"`
+}</code></pre>
+  <p>It is written once and is yours after that: rename a key the client sends differently, drop what the endpoint does not take, and add what only you know. Nothing writes it again.</p>
 </section>
 
 <section id="database">
@@ -1075,6 +1090,25 @@ fn register(): void {
   <p>Which have run is kept in a <code>migrations</code> table, in batches. Each runs in a transaction, so one that fails part-way leaves the schema as it was on databases whose DDL is transactional (SQLite and Postgres). On SQLite, <code>migrate</code> ends with <code>PRAGMA optimize</code>, which runs <code>ANALYZE</code> on tables whose statistics are missing or out of date, so the planner picks the index a query was written for. Migrating runs on every deploy, so the statistics keep up with the data.</p>
   <h3>Columns</h3>
   <p><code>id</code>, <code>string</code>, <code>text</code>, <code>integer</code>, <code>bigInteger</code>, <code>boolean</code>, <code>double</code>, <code>decimal</code>, <code>json</code>, <code>date</code>, <code>timestamp</code>, <code>timestamps</code>, <code>softDeletes</code>, <code>rememberToken</code> and <code>foreignId</code>, each written for the connection's database. After a column: <code>nullable</code>, <code>unique</code>, <code>index</code>, <code>default</code>, and on a <code>foreignId</code>, <code>constrained</code>, <code>cascadeOnDelete</code> and <code>nullOnDelete</code>.</p>
+  <p>In <code>schema.table</code>, a column described and then <code>change()</code>d replaces the one of that name, <code>renameColumn</code> renames one and <code>dropColumn</code> drops one:</p>
+<pre><code>schema.table("tasks", fn(table: &amp;schema.Blueprint): void {
+    table.integer("estimate").nullable()
+    table.text("summary").nullable().change()
+    table.renameColumn("due_on", "due_at")
+    table.dropColumn("legacy_ref")
+})</code></pre>
+  <p>SQLite cannot change a column in place, so <code>change()</code> there throws: add the new column, copy the data across and drop the old one.</p>
+  <h3>Models follow migrations</h3>
+  <p>The migration is where a table's shape is decided, and the model's struct follows it. Run in development (<code>APP_ENV</code> other than <code>production</code>), <code>migrate</code> makes each migration's changes to the struct for its table, found by name, <code>Task</code> for <code>tasks</code>:</p>
+<pre class="plain"><code>  migrating  2026_12_07_101500_add_estimate_to_tasks
+  models     Task: added estimate, renamed dueOn to dueAt</code></pre>
+  <ul>
+    <li>An added column is a new field of the matching type, optional when the column is nullable, placed before the timestamps.</li>
+    <li>A renamed column renames its field where it is, keeping its comment and tag; a dropped one takes its field away; a changed one gives its field the new type.</li>
+    <li>A new table with no struct gets a model file of its own, <code>app/models/category.dx</code> for <code>categories</code>.</li>
+    <li>A field no migration names is never touched, so computed fields, relationships and anything tagged <code>db:"-"</code> stay as you wrote them, and so does a column you chose to leave out.</li>
+  </ul>
+  <p><code>migrate:rollback</code> takes the batch's changes back out. <code>database/synced-migrations</code> lists the migrations the models already have, so a fresh clone, a <code>migrate:fresh</code> or a migrate on another machine never applies one twice; commit it with the code. The models themselves are yours: the build points at each use of a renamed field. <code>models:check</code> lists any column a model has no field for.</p>
   <h3>Indexes</h3>
   <p><code>index()</code> and <code>unique()</code> after a column mark that column. Given a list of columns, they make one index over them together, in that order:</p>
 <pre><code>schema.create("tasks", fn(table: &amp;schema.Blueprint): void {

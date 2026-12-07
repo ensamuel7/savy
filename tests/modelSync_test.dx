@@ -1,0 +1,194 @@
+import "file"
+import "fmt"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/database/migrator"
+import "@/database/schema"
+import "@/database/violation"
+import "@/support/env"
+import "@/validation/scaffold"
+import "@/validation/validator"
+
+let models: string = "build/model-sync/models"
+
+fn connect(): void throws Exception {
+    file.removeAll("build/model-sync")
+    file.mkdirp(models)
+    file.remove("build/model-sync.sqlite")
+    config.set("app.env", "local")
+    config.set("database.models", models)
+    config.set("database.synced", "build/model-sync/synced")
+    // DB_CONNECTION=postgres or mysql, with DB_DATABASE, DB_USERNAME and DB_PASSWORD, runs it on that database.
+    let name: string = env.get("DB_CONNECTION", "sqlite")
+    let base: string = "database.connections." + name + "."
+    config.set("database.default", name)
+    config.set(base + "driver", name)
+    config.set(base + "database", env.get("DB_DATABASE", "build/model-sync.sqlite"))
+    config.set(base + "host", env.get("DB_HOST", "127.0.0.1"))
+    config.set(base + "port", env.get("DB_PORT", "5432"))
+    config.set(base + "username", env.get("DB_USERNAME", ""))
+    config.set(base + "password", env.get("DB_PASSWORD", ""))
+    DB.connect()
+    schema.dropIfExists("categories")
+    schema.dropIfExists("tasks")
+    schema.dropIfExists("migrations")
+}
+
+fn createTasks(): void throws Exception {
+    schema.create("tasks", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("title")
+        t.timestamps()
+    })
+}
+
+fn dropTasks(): void throws Exception {
+    schema.dropIfExists("tasks")
+}
+
+fn reshape(): void throws Exception {
+    schema.table("tasks", fn(t: &schema.Blueprint): void {
+        t.integer("estimate").nullable()
+        t.foreignId("owner_id")
+            .nullable()
+        t.renameColumn("title", "name")
+    })
+}
+
+fn unshape(): void throws Exception {
+    schema.table("tasks", fn(t: &schema.Blueprint): void {
+        t.renameColumn("name", "title")
+        t.dropColumn("owner_id")
+        t.dropColumn("estimate")
+    })
+}
+
+fn dropEstimate(): void throws Exception {
+    schema.table("tasks", fn(t: &schema.Blueprint): void {
+        t.dropColumn("estimate")
+    })
+}
+
+fn addEstimate(): void throws Exception {
+    schema.table("tasks", fn(t: &schema.Blueprint): void {
+        t.integer("estimate").nullable()
+    })
+}
+
+fn createCategories(): void throws Exception {
+    schema.create("categories", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("label").unique()
+        t.boolean("hidden").default("0")
+        t.timestamps()
+    })
+}
+
+fn dropCategories(): void throws Exception {
+    schema.dropIfExists("categories")
+}
+
+fn loosenLabel(): void throws Exception {
+    schema.table("categories", fn(t: &schema.Blueprint): void {
+        t.text("label")
+            .nullable()
+            .change()
+    })
+}
+
+fn tightenLabel(): void throws Exception {
+    schema.table("categories", fn(t: &schema.Blueprint): void {
+        t.string("label")
+            .change()
+    })
+}
+
+fn run(): void throws Exception {
+    connect()
+    file.write(
+        models + "/task.dx",
+        "struct Task {\n    id: long\n    title: string\n    // Joined from boards.\n    boardKey: string\n    createdAt: string\n    updatedAt: string\n\n    fn label(): string {\n        return title\n    }\n}\n"
+    )
+
+    // The migrations the app has when the ledger starts are taken as already in the models.
+    migrator.add("1_create_tasks", createTasks, dropTasks)
+    migrator.migrate()
+    assert(file.read("build/model-sync/synced") == "1_create_tasks\n")
+    assert(file.read(models + "/task.dx").contains("    title: string\n"))
+
+    migrator.add("2_reshape_tasks", reshape, unshape)
+    migrator.migrate()
+    let task: string = file.read(models + "/task.dx")
+    assert(task.contains("    name: string\n"))
+    assert(!task.contains("title: string"))
+    assert(task.contains("    estimate: int?\n    ownerId: long?\n    createdAt: string\n"))
+    assert(task.contains("    // Joined from boards.\n    boardKey: string\n"))
+    assert(task.contains("return title"))
+
+    migrator.add("3_drop_estimate", dropEstimate, addEstimate)
+    migrator.migrate()
+    assert(!file.read(models + "/task.dx").contains("estimate"))
+
+    // Rolling the batch back puts the field back.
+    migrator.rollback()
+    assert(file.read(models + "/task.dx").contains("    estimate: int?\n"))
+    assert(!file.read("build/model-sync/synced").contains("3_drop_estimate"))
+    migrator.migrate()
+    assert(!file.read(models + "/task.dx").contains("estimate"))
+
+    // A new table with no struct gets a model file of its own.
+    migrator.add("4_create_categories", createCategories, dropCategories)
+    migrator.migrate()
+    let category: string = file.read(models + "/category.dx")
+    assert(category.contains("struct Category {"))
+    assert(category.contains("    label: string\n    hidden: bool\n    createdAt: string\n"))
+
+    // A fresh start replays nothing into the models: the ledger has every migration.
+    let before: string = file.read(models + "/task.dx")
+    migrator.fresh()
+    assert(file.read(models + "/task.dx") == before)
+
+    // A unique value already taken comes back as the column and a 422 under its field.
+    DB.table("categories").insert({ label: "Bugs" })
+    let refused: bool = false
+    try {
+        DB.table("categories").insert({ label: "Bugs" })
+    } catch (e: violation.Violation) {
+        refused = true
+        assert(e.code == 23505)
+        assert(violation.columns(e).len() == 1 && violation.columns(e)[0] == "label")
+        let res = validator.refused(e)
+        assert(res.statusCode == 422)
+        assert(res.body.contains("\"label\":[\"The label has already been taken.\"]"))
+    }
+
+    assert(refused)
+
+    // SQLite cannot change a column in place; elsewhere the field takes the new type and keeps its place.
+    if (env.get("DB_CONNECTION", "sqlite") != "sqlite") {
+        migrator.add("5_loosen_label", loosenLabel, tightenLabel)
+        migrator.migrate()
+        assert(file.read(models + "/category.dx").contains("    id: long\n    label: string?\n    hidden: bool\n"))
+        migrator.rollback()
+        assert(file.read(models + "/category.dx").contains("    id: long\n    label: string\n    hidden: bool\n"))
+    }
+
+    // A request scaffold takes its first rules from the columns.
+    config.set("validation.requests", "build/model-sync/requests")
+    scaffold.request("SaveCategory", "Category")
+    let request: string = file.read("build/model-sync/requests/categories.dx")
+    assert(request.contains("    label: string `validate:\"required|string|max:255\"`\n"))
+    assert(request.contains("    hidden: bool? `validate:\"nullable|boolean\"`\n"))
+    assert(!request.contains("createdAt"))
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+
+    fmt.println("ok")
+}

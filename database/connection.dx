@@ -1,8 +1,11 @@
 import "db"
 import "os"
+import "str"
 import "time"
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/config/config"
+import "@/database/violation"
+import "@/support/str" as "Str"
 
 let conn: int = -1
 let dialect: dexqu.Dialect = dexqu.Dialect.SQLite
@@ -216,13 +219,14 @@ fn grammar(): dexqu.Dialect {
 fn statement(sql: string): int throws Exception {
     let c: int = acquire()
     let n: int = db.exec(c, sql)
+    let why: string = db.errorMessage()
     release(c)
     if (changesSchema(sql)) {
         forgetSchema()
     }
 
     if (n < 0) {
-        throw Exception("Could not run: " + sql)
+        throw Exception("Could not run: " + sql + " (" + why + ")")
     }
 
     return n
@@ -315,7 +319,10 @@ fn insert(q: dexqu.Query): long throws Exception {
             id = db.col(st, 0)
         }
 
+        let failure: string = db.errorCode()
+        let why: string = db.errorMessage()
         finalize(st)
+        refused(failure, why, q.sql)
         return id
     }
 
@@ -334,7 +341,10 @@ fn insert(q: dexqu.Query): long throws Exception {
         }
     }
 
+    let code: string = db.errorCode()
+    let text: string = db.errorMessage()
     finalize(st)
+    refused(code, text, q.sql)
     return id
 }
 
@@ -353,8 +363,95 @@ fn run(q: dexqu.Query): int throws Exception {
     let st: int = prepare(q)
     db.step(st)
     let n: int = db.affected(st)
+    let code: string = db.errorCode()
+    let text: string = db.errorMessage()
     finalize(st)
+    refused(code, text, q.sql)
     return n
+}
+
+// A broken constraint is the caller's input, not a fault, so it is thrown as a Violation naming the columns, which
+// the router answers 422.
+private fn refused(code: string, text: string, sql: string): void throws violation.Violation {
+    if (!code.startsWith("23")) {
+        return
+    }
+
+    throw violation.of(str.toInt(code), violatedColumns(code, text, sql), text)
+}
+
+// The columns each database names in its message: Postgres in its detail, "Key (email)=(...)", SQLite after
+// "failed:" as table.column, MySQL in quotes.
+private fn violatedColumns(code: string, text: string, sql: string): string[] {
+    let out: string[] = []
+    if (dialect == dexqu.Dialect.Postgres) {
+        if (code == "23502") {
+            push(out, between(text, "column \"", "\""))
+            return out
+        }
+
+        foreach (between(text, "Key (", ")=").split(", ") as c) {
+            push(out, c.replace("\"", ""))
+        }
+
+        return out
+    }
+
+    if (dialect == dexqu.Dialect.SQLite) {
+        let at: int = text.indexOf("failed: ")
+        if (at < 0) {
+            return out
+        }
+
+        foreach (text.substring(at + 8, text.len()).split(", ") as c) {
+            push(out, c.substring(Str.lastIndexOf(c, ".") + 1, c.len()).trim())
+        }
+
+        return out
+    }
+
+    if (code == "23502") {
+        push(out, between(text, "Column '", "'"))
+    } else if (code == "23503") {
+        push(out, between(text, "FOREIGN KEY (`", "`)"))
+    } else {
+        let key: string = between(text, "for key '", "'")
+        key = key.substring(Str.lastIndexOf(key, ".") + 1, key.len())
+        // unique() over columns names its index table_columns_unique; a column's own UNIQUE takes the column's name.
+        if (key.endsWith("_unique")) {
+            key = key.substring(0, key.len() - 7)
+            let table: string = between(sql, "INTO `", "`") + "_"
+            if (key.startsWith(table)) {
+                key = key.substring(table.len(), key.len())
+            }
+        }
+
+        push(out, key)
+    }
+
+    return out
+}
+
+private fn push(out: string[], column: string): void {
+    if (!column.isEmpty()) {
+        out.push(column)
+    }
+}
+
+private fn between(text: string, from: string, to: string): string {
+    let start: int = text.indexOf(from)
+    if (start < 0) {
+        return ""
+    }
+
+    start = start + from.len()
+    let rest: string = text.substring(start, text.len())
+    let end: int = rest.indexOf(to)
+    if (end < 0) {
+        return ""
+    }
+
+    return rest.substring(0, end)
 }
 
 // Encrypting a connection that never leaves the machine costs every query a TLS round of its own, so a local database

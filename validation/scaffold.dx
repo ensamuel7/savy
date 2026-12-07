@@ -1,0 +1,113 @@
+import "file"
+import "fmt"
+import "@/config/config"
+import "@/database/inspect"
+import "@/support/str" as "Str"
+
+// Writes a first request struct for the model's table into app/http/requests (validation.requests), with the rules its columns imply:
+// required or nullable, the type, a varchar's length, and exists for a foreign key. It is a start for the developer
+// to edit, never written again; a key the client sends under another name is renamed there.
+fn request(name: string, model: string): void throws Exception {
+    let table: string = Str.table(model)
+    let columns: inspect.Column[] = inspect.columns(table)
+    if (columns.len() == 0) {
+        throw Exception("The " + table + " table does not exist; migrate first")
+    }
+
+    let dir: string = config.get("validation.requests", "app/http/requests")
+    let path: string = dir + "/" + Str.camel(table) + ".dx"
+    let existing: string = ""
+    if (file.exists(path)) {
+        existing = file.read(path)
+        if (existing.contains("struct " + name + " {")) {
+            throw Exception(path + " already has a struct " + name)
+        }
+    }
+
+    let skip: string[] = ["id", "created_at", "updated_at", "deleted_at", "remember_token"]
+    let out: string[] = ["struct " + name + " {"]
+    foreach (columns as c) {
+        if (skip.contains(c.name)) {
+            continue
+        }
+
+        let optional: bool = c.isNullable || c.hasDefault
+        let type: string = dexType(c.type)
+        let rules: string[] = []
+        if (optional) {
+            rules.push("nullable")
+            type = type + "?"
+        } else {
+            rules.push("required")
+        }
+
+        let kind: string = rule(c.type)
+        if (!kind.isEmpty()) {
+            rules.push(kind)
+        }
+
+        if (c.length > 0) {
+            rules.push("max:" + c.length)
+        }
+
+        if (!c.references.isEmpty()) {
+            rules.push("exists:" + c.references + ",id")
+        }
+
+        out.push("    " + Str.camel(c.name) + ": " + type + " `validate:\"" + Str.join(rules, "|") + "\"`")
+    }
+
+    out.push("}")
+    let text: string = Str.join(out, "\n") + "\n"
+    if (!existing.isEmpty()) {
+        text = existing.trim() + "\n\n" + text
+    } else {
+        file.mkdirp(dir)
+    }
+
+    file.write(path, text)
+    fmt.println("  Wrote " + name + " to " + path + ". It is yours from here: rename keys and change rules as the endpoint needs.")
+}
+
+private fn dexType(type: string): string {
+    switch (type) {
+        case "bigint", "int8", "bigserial": {
+            return "long"
+        }
+        case "integer", "int", "int4", "smallint", "int2", "mediumint", "tinyint": {
+            return "int"
+        }
+        case "boolean", "bool": {
+            return "bool"
+        }
+        case "double precision", "double", "real", "float", "float8", "numeric", "decimal": {
+            return "double"
+        }
+    }
+
+    return "string"
+}
+
+private fn rule(type: string): string {
+    switch (dexType(type)) {
+        case "long", "int": {
+            return "integer"
+        }
+        case "bool": {
+            return "boolean"
+        }
+        case "double": {
+            return "numeric"
+        }
+    }
+
+    if (type == "date" || type.startsWith("timestamp") || type == "datetime") {
+        return "date"
+    }
+
+    if (type == "json" || type == "jsonb") {
+        return ""
+    }
+
+    return "string"
+}

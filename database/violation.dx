@@ -1,0 +1,29 @@
+import "@/support/str" as "Str"
+
+// A write the database refused over one of its constraints. code is the SQLSTATE as a number, such as 23505 for a
+// unique value already taken; the message is the columns involved, comma separated, then the database's own text on
+// the lines after.
+struct Violation(message: string, code: int) {}
+
+fn columns(v: Violation): string[] {
+    let first: string = v.message.split("\n")[0]
+    if (first.isEmpty()) {
+        let none: string[] = []
+        return none
+    }
+
+    return first.split(",")
+}
+
+fn reason(v: Violation): string {
+    let at: int = v.message.indexOf("\n")
+    if (at < 0) {
+        return ""
+    }
+
+    return v.message.substring(at + 1, v.message.len())
+}
+
+fn of(code: int, columns: string[], text: string): Violation {
+    return Violation(Str.join(columns, ",") + "\n" + text, code)
+}

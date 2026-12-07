@@ -13,6 +13,17 @@ struct ColumnDefinition {
     isUnique: bool
     isIndexed: bool
     hasFallback: bool
+    isChange: bool
+}
+
+// What one migration step did to a table, as the model sync replays it: create, add, change, drop, rename,
+// dropTable or renameTable. from and to are the old and new names of a rename.
+struct Change {
+    table: string
+    kind: string
+    column: ColumnDefinition
+    from: string
+    to: string
 }
 
 struct Composite {
@@ -28,6 +39,7 @@ struct Blueprint {
     drops: string[]
     composites: Composite[]
     droppedIndexes: Composite[]
+    renames: string[]
 
     fn id(name: string = "id"): &Blueprint {
         return add(name, "id")
@@ -176,8 +188,22 @@ struct Blueprint {
         return self
     }
 
+    // Makes the column just described replace the existing column of that name: its type, nullability and default.
+    fn change(): &Blueprint {
+        let c: ColumnDefinition = self.pending
+        c.isChange = true
+        self.pending = c
+        return self
+    }
+
     fn dropColumn(name: string): &Blueprint {
         self.drops.push(name)
+        return self
+    }
+
+    fn renameColumn(from: string, to: string): &Blueprint {
+        self.renames.push(from)
+        self.renames.push(to)
         return self
     }
 
@@ -208,11 +234,38 @@ struct Blueprint {
     }
 }
 
+let recording: bool = false
+let journal: Change[] = []
+
+// Keeps what create(), table() and the rest do from here on, for changes() to hand back until the next start;
+// migrating turns it on.
+fn record(on: bool): void {
+    recording = on
+    if (on) {
+        let none: Change[] = []
+        journal = none
+    }
+}
+
+fn changes(): Change[] {
+    return journal
+}
+
+private fn note(table: string, kind: string, column: ColumnDefinition, from: string = "", to: string = ""): void {
+    if (recording) {
+        journal.push(Change { table: table, kind: kind, column: column, from: from, to: to })
+    }
+}
+
 fn create(table: string, body: fn(&Blueprint): void): void throws Exception {
     let t: Blueprint = newBlueprint(table)
     let ref: &Blueprint = t
     body(ref)
     t.flush()
+    note(table, "create", ColumnDefinition {})
+    foreach (t.columns as c) {
+        note(table, "add", c)
+    }
 
     let defs: string[] = []
     let after: string[] = []
@@ -242,9 +295,22 @@ fn table(table: string, body: fn(&Blueprint): void): void throws Exception {
     let ref: &Blueprint = t
     body(ref)
     t.flush()
+    freshSchema()
 
     foreach (t.columns as c) {
+        if (c.isChange) {
+            changeColumn(table, c)
+            note(table, "change", c)
+            continue
+        }
+
         exec("ALTER TABLE " + quote(table) + " ADD COLUMN " + definition(c))
+        note(table, "add", c)
+    }
+
+    for (let i: int = 0; i + 1 < t.renames.len(); i += 2) {
+        exec("ALTER TABLE " + quote(table) + " RENAME COLUMN " + quote(t.renames[i]) + " TO " + quote(t.renames[i + 1]))
+        note(table, "rename", ColumnDefinition {}, t.renames[i], t.renames[i + 1])
     }
 
     foreach (t.droppedIndexes as idx) {
@@ -258,6 +324,7 @@ fn table(table: string, body: fn(&Blueprint): void): void throws Exception {
 
     foreach (t.drops as name) {
         exec("ALTER TABLE " + quote(table) + " DROP COLUMN " + quote(name))
+        note(table, "drop", ColumnDefinition { name: name })
     }
 
     indexes(t)
@@ -272,16 +339,66 @@ private fn indexName(table: string, idx: Composite): string {
     return table + "_" + join(idx.columns, "_") + "_" + kind
 }
 
+// SQLite rewrites a table to change a column, which takes every index, trigger and foreign key with it; a migration
+// there adds the new column, copies the data across and drops the old one instead.
+private fn changeColumn(table: string, c: ColumnDefinition): void throws Exception {
+    let d: dexqu.Dialect = connection.grammar()
+    if (d == dexqu.Dialect.SQLite) {
+        throw Exception(
+            "SQLite cannot change " +
+            table +
+            "." +
+            c.name +
+            " in place: add a new column, copy the data across, and drop the old one"
+        )
+    }
+
+    if (d == dexqu.Dialect.MySQL) {
+        exec("ALTER TABLE " + quote(table) + " MODIFY COLUMN " + definition(c))
+        return
+    }
+
+    let column: string = quote(c.name)
+    let type: string = columnType(c, d)
+    let parts: string[] = ["ALTER COLUMN " + column + " TYPE " + type + " USING " + column + "::" + type]
+    if (c.isNullable) {
+        parts.push("ALTER COLUMN " + column + " DROP NOT NULL")
+    } else {
+        parts.push("ALTER COLUMN " + column + " SET NOT NULL")
+    }
+
+    if (c.hasFallback) {
+        parts.push("ALTER COLUMN " + column + " SET DEFAULT '" + c.fallback.replace("'", "''") + "'")
+    } else {
+        parts.push("ALTER COLUMN " + column + " DROP DEFAULT")
+    }
+
+    exec("ALTER TABLE " + quote(table) + " " + join(parts, ", "))
+}
+
+// A pooled SQLite connection can hold the schema as it was before another connection altered it, and SQLite's
+// DROP COLUMN and RENAME COLUMN then fail with "no such column" instead of reading it again; a read of sqlite_master
+// brings it up to date.
+private fn freshSchema(): void throws Exception {
+    if (connection.grammar() == dexqu.Dialect.SQLite) {
+        connection.texts("SELECT count(*) FROM sqlite_master", 1)
+    }
+}
+
 fn drop(table: string): void throws Exception {
     exec("DROP TABLE " + quote(table))
+    note(table, "dropTable", ColumnDefinition {})
 }
 
 fn dropIfExists(table: string): void throws Exception {
     exec("DROP TABLE IF EXISTS " + quote(table))
+    note(table, "dropTable", ColumnDefinition {})
 }
 
 fn rename(from: string, to: string): void throws Exception {
+    freshSchema()
     exec("ALTER TABLE " + quote(from) + " RENAME TO " + quote(to))
+    note(from, "renameTable", ColumnDefinition {}, from, to)
 }
 
 fn hasTable(table: string): bool throws Exception {
@@ -310,6 +427,7 @@ private fn newBlueprint(table: string): Blueprint {
     let names: string[] = []
     let composites: Composite[] = []
     let dropped: Composite[] = []
+    let renames: string[] = []
     return Blueprint {
         table: table,
         columns: none,
@@ -317,7 +435,8 @@ private fn newBlueprint(table: string): Blueprint {
         started: false,
         drops: names,
         composites: composites,
-        droppedIndexes: dropped
+        droppedIndexes: dropped,
+        renames: renames
     }
 }
 
