@@ -189,6 +189,9 @@ private fn pruneAfterMinute(now: long): void throws Exception {
         return
     }
 
-    let lapsed: dexqu.Expr = dexqu.and([dexqu.col("expiration").neq(dexqu.bigint(0)), dexqu.col("expiration").lte(dexqu.bigint(now))])
+    let lapsed: dexqu.Expr = dexqu.and([
+        dexqu.col("expiration").neq(dexqu.bigint(0)),
+        dexqu.col("expiration").lte(dexqu.bigint(now))
+    ])
     connection.run(dexqu.deleteFrom("cache").where(lapsed).build(connection.grammar()))
 }

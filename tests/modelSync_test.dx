@@ -49,8 +49,7 @@ fn dropTasks(): void throws Exception {
 fn reshape(): void throws Exception {
     schema.table("tasks", fn(t: &schema.Blueprint): void {
         t.integer("estimate").nullable()
-        t.foreignId("owner_id")
-            .nullable()
+        t.foreignId("owner_id").nullable()
         t.renameColumn("title", "name")
     })
 }
@@ -90,16 +89,13 @@ fn dropCategories(): void throws Exception {
 
 fn loosenLabel(): void throws Exception {
     schema.table("categories", fn(t: &schema.Blueprint): void {
-        t.text("label")
-            .nullable()
-            .change()
+        t.text("label").nullable().change()
     })
 }
 
 fn tightenLabel(): void throws Exception {
     schema.table("categories", fn(t: &schema.Blueprint): void {
-        t.string("label")
-            .change()
+        t.string("label").change()
     })
 }
 

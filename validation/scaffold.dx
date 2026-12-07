@@ -66,7 +66,13 @@ fn request(name: string, model: string): void throws Exception {
     }
 
     file.write(path, text)
-    fmt.println("  Wrote " + name + " to " + path + ". It is yours from here: rename keys and change rules as the endpoint needs.")
+    fmt.println(
+        "  Wrote " +
+        name +
+        " to " +
+        path +
+        ". It is yours from here: rename keys and change rules as the endpoint needs."
+    )
 }
 
 private fn dexType(type: string): string {

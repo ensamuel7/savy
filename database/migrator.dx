@@ -115,6 +115,7 @@ private fn revert(ran: Ran[], batch: int, sync: bool): void throws Exception {
         if (sync) {
             modelSync.apply(m.name, schema.changes(), false)
         }
+
         connection.run(
             dexqu.deleteFrom("migrations")
                 .where(dexqu.col("migration").eq(dexqu.text(m.name)))

@@ -32,7 +32,9 @@ fn synced(name: string): bool {
         return false
     }
 
-    return file.read(ledger).split("\n").contains(name)
+    return file.read(ledger)
+        .split("\n")
+        .contains(name)
 }
 
 // Brings the models in line with what the migration did, and notes it in the ledger: forward after migrating,
@@ -126,7 +128,9 @@ private fn syncTable(table: string, changes: schema.Change[]): void throws Excep
                 fmt.println("  models     " + table + " was dropped; " + path + " is left as it is")
             }
             case "renameTable": {
-                fmt.println("  models     " + c.from + " is now " + c.to + "; rename " + name + " in " + path + " to match")
+                fmt.println(
+                    "  models     " + c.from + " is now " + c.to + "; rename " + name + " in " + path + " to match"
+                )
             }
         }
     }

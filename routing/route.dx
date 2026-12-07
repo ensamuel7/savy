@@ -229,7 +229,7 @@ struct GuardedRoute<C> {
     at: int
     method: string
     path: string
-    from: Guarded < C >
+    from: Guarded<C>
     handler: fn(http.HttpRequest, C): http.HttpResponse
 
     // The guard's gate must allow the ability, or the request is refused before the handler runs.

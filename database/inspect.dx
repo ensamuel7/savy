@@ -23,7 +23,9 @@ fn columns(table: string): Column[] throws Exception {
     let out: Column[] = []
     if (d == dexqu.Dialect.SQLite) {
         let rows: string[] = connection.texts(
-            "SELECT name, lower(type), \"notnull\", coalesce(dflt_value, ''), pk FROM pragma_table_info('" + table + "')",
+            "SELECT name, lower(type), \"notnull\", coalesce(dflt_value, ''), pk FROM pragma_table_info('" +
+            table +
+            "')",
             5
         )
         for (let i: int = 0; i < rows.len(); i += 5) {
@@ -39,10 +41,8 @@ fn columns(table: string): Column[] throws Exception {
             )
         }
 
-        let keys: string[] = connection.texts(
-            "SELECT \"from\", \"table\" FROM pragma_foreign_key_list('" + table + "')",
-            2
-        )
+        let keys: string[] =
+            connection.texts("SELECT \"from\", \"table\" FROM pragma_foreign_key_list('" + table + "')", 2)
         return referenced(out, keys)
     }
 
