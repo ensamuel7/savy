@@ -1013,7 +1013,7 @@ struct Query<T> {
             )
         }
 
-        if (pending.len() == 1 || connection.inTransaction()) {
+        if (pending.len() <= 1 || connection.inTransaction()) {
             foreach (pending as r) {
                 define(r)
             }
@@ -2258,10 +2258,14 @@ private fn columnName(name: string): string throws Exception {
     return name
 }
 
-// Every relationship's loader on a thread of its own, all finished before any returns; the first failure is thrown.
+// Every relationship's loader side by side, all finished before any returns; the first failure is thrown. The last
+// runs on the calling thread, which would only wait otherwise: under load each spawn is a trip through the runtime's
+// shared queue and a wake-up.
 fn readTogether<T>(define: fn(Relations<T>): void, pending: Relations<T>[]): void throws Exception {
     let done = channel(string)
-    foreach (pending as r) {
+    let last: int = pending.len() - 1
+    for (let i: int = 0; i < last; i++) {
+        let r: Relations<T> = pending[i]
         spawn {
             try {
                 define(r)
@@ -2273,7 +2277,13 @@ fn readTogether<T>(define: fn(Relations<T>): void, pending: Relations<T>[]): voi
     }
 
     let failure: string = ""
-    for (let i: int = 0; i < pending.len(); i++) {
+    try {
+        define(pending[last])
+    } catch (e: Exception) {
+        failure = e.message
+    }
+
+    for (let i: int = 0; i < last; i++) {
         let message: string = receive(done)
         if (failure.isEmpty()) {
             failure = message

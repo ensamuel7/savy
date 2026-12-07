@@ -1,0 +1,104 @@
+import "file"
+import "fmt"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/database/schema"
+import "@/database/violation"
+import "@/support/env"
+import "@/support/str" as "Str"
+
+// DB_CONNECTION=postgres or mysql, with DB_DATABASE, DB_USERNAME and DB_PASSWORD, runs it on that database.
+fn connect(): void throws Exception {
+    let name: string = env.get("DB_CONNECTION", "sqlite")
+    if (name == "sqlite") {
+        file.remove("build/violations-test.sqlite")
+    }
+
+    let base: string = "database.connections." + name + "."
+    config.set("database.default", name)
+    config.set(base + "driver", name)
+    config.set(base + "database", env.get("DB_DATABASE", "build/violations-test.sqlite"))
+    config.set(base + "host", env.get("DB_HOST", "127.0.0.1"))
+    config.set(base + "port", env.get("DB_PORT", "5432"))
+    config.set(base + "username", env.get("DB_USERNAME", ""))
+    config.set(base + "password", env.get("DB_PASSWORD", ""))
+    DB.connect()
+}
+
+// The refused write's code and columns, as "23505 title", or "" when step is not refused.
+fn refusal(step: fn(): void): string {
+    try {
+        step()
+    } catch (e: violation.Violation) {
+        return e.code + " " + Str.join(violation.columns(e), ",")
+    }
+
+    return ""
+}
+
+fn run(): void throws Exception {
+    connect()
+    let sqlite: bool = env.get("DB_CONNECTION", "sqlite") == "sqlite"
+    schema.dropIfExists("vio_items")
+    schema.dropIfExists("vio_owners")
+    schema.create("vio_owners", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("email").unique()
+    })
+    schema.create("vio_items", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("title")
+        t.string("sku").unique()
+        t.foreignId("owner_id").constrained("vio_owners")
+        t.integer("shelf")
+        t.integer("slot")
+        t.unique(["shelf", "slot"])
+    })
+    DB.table("vio_owners").insert({ email: "ann@example.com" })
+    DB.table("vio_items").insert({ title: "Lamp", sku: "L-1", owner_id: 1, shelf: 1, slot: 1 })
+
+    assert(refusal(fn(): void {
+        DB.table("vio_owners").insert({ email: "ann@example.com" })
+    }) == "23505 email")
+    assert(refusal(fn(): void {
+        DB.table("vio_items").insert({ title: "Desk", sku: "L-1", owner_id: 1, shelf: 1, slot: 2 })
+    }) == "23505 sku")
+    assert(refusal(fn(): void {
+        DB.table("vio_items").insert({ title: "Desk", sku: "D-1", owner_id: 1, shelf: 1, slot: 1 })
+    }) == "23505 shelf,slot")
+    assert(refusal(fn(): void {
+        DB.table("vio_items").insert({ title: null, sku: "D-1", owner_id: 1, shelf: 1, slot: 2 })
+    }) == "23502 title")
+    assert(refusal(fn(): void {
+        DB.table("vio_items").insert({ sku: "D-1", owner_id: 1, shelf: 1, slot: 2 })
+    }) == "23502 title")
+
+    // SQLite's foreign key message names no column.
+    let missingOwner: string = refusal(fn(): void {
+        DB.table("vio_items").insert({ title: "Desk", sku: "D-1", owner_id: 99, shelf: 1, slot: 2 })
+    })
+    if (sqlite) {
+        assert(missingOwner == "23503 ")
+    } else {
+        assert(missingOwner == "23503 owner_id")
+    }
+
+    let stillOwned: string = refusal(fn(): void {
+        DB.affectingStatement("DELETE FROM vio_owners WHERE id = 1")
+    })
+    assert(stillOwned.startsWith("23503"))
+
+    schema.drop("vio_items")
+    schema.drop("vio_owners")
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+
+    fmt.println("ok")
+}

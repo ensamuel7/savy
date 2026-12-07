@@ -1,0 +1,290 @@
+import "file"
+import "fmt"
+import "str"
+import "time"
+import "@/config/config"
+import "@/support/str" as "Str"
+
+// Writes database/migrations/<timestamp>_<name>.dx (database.migrations). The name says what it starts as:
+// create_invoices_table creates the table, add_paid_at_to_invoices_table adds a column, anything else is empty.
+fn migration(name: string): string throws Exception {
+    if (!snakeCase(name)) {
+        throw Exception("A migration name is lower snake case, like create_invoices_table")
+    }
+
+    let dir: string = config.get("database.migrations", "database/migrations")
+    let latest: long = 0
+    if (file.isDir(dir)) {
+        foreach (file.list(dir) as entry) {
+            if (entry.endsWith("_" + name + ".dx")) {
+                throw Exception(dir + "/" + entry + " already exists")
+            }
+
+            if (entry.len() > 17 && stampOf(entry.substring(0, 17)) > latest) {
+                latest = stampOf(entry.substring(0, 17))
+            }
+        }
+    }
+
+    // Migrations run in name order, so one made in the same second as the last must still sort after it.
+    let at: long = time.unixNow()
+    let stamp: string = time.format(at, "%Y_%m_%d_%H%M%S")
+    for (let i: int = 0; i < 3600 && stampOf(stamp) <= latest; i++) {
+        at = at + 1
+        stamp = time.format(at, "%Y_%m_%d_%H%M%S")
+    }
+
+    let path: string = dir + "/" + stamp + "_" + name + ".dx"
+    write(dir, path, migrationText(name))
+    fmt.println("  Wrote " + path + ". Migrations are compiled into the app: build it again, then run migrate.")
+    return path
+}
+
+private fn stampOf(prefix: string): long {
+    return str.toLong(prefix.replace("_", ""))
+}
+
+private fn migrationText(name: string): string {
+    let table: string = tableIn(name)
+    let column: string = ""
+    if (name.startsWith("add_") && name.contains("_to_")) {
+        column = name.substring(4, Str.lastIndexOf(name, "_to_"))
+    }
+
+    let up: string[] = []
+    let down: string[] = []
+    if (name.startsWith("create_") && !table.isEmpty()) {
+        up = [
+            "    schema.create(\"" + table + "\", fn(table: &schema.Blueprint): void {",
+            "        table.id()",
+            "        table.timestamps()",
+            "    })"
+        ]
+        down = ["    schema.dropIfExists(\"" + table + "\")"]
+    } else if (!column.isEmpty() && !table.isEmpty()) {
+        up = [
+            "    schema.table(\"" + table + "\", fn(table: &schema.Blueprint): void {",
+            "        table.string(\"" + column + "\").nullable()",
+            "    })"
+        ]
+        down = [
+            "    schema.table(\"" + table + "\", fn(table: &schema.Blueprint): void {",
+            "        table.dropColumn(\"" + column + "\")",
+            "    })"
+        ]
+    }
+
+    let out: string[] = ["import \"savy/database/schema\"", "", "fn up(): void throws Exception {"]
+    foreach (up as line) {
+        out.push(line)
+    }
+
+    out.push("}")
+    out.push("")
+    out.push("fn down(): void throws Exception {")
+    foreach (down as line) {
+        out.push(line)
+    }
+
+    out.push("}")
+    return Str.join(out, "\n") + "\n"
+}
+
+// The table a migration name is about: create_X_table and ..._to_X_table or ..._to_X give X.
+private fn tableIn(name: string): string {
+    let rest: string = ""
+    if (name.startsWith("create_")) {
+        rest = name.substring(7, name.len())
+    } else if (name.contains("_to_")) {
+        rest = name.substring(Str.lastIndexOf(name, "_to_") + 4, name.len())
+    }
+
+    if (rest.endsWith("_table")) {
+        rest = rest.substring(0, rest.len() - 6)
+    }
+
+    return rest
+}
+
+// Writes app/models/<name>.dx (database.models) with the struct and its query; with a migration, the
+// create migration for its table as well.
+fn model(name: string, withMigration: bool): string throws Exception {
+    let studly: string = Str.studly(name)
+    let dir: string = config.get("database.models", "app/models")
+    let path: string = dir + "/" + Str.camel(studly) + ".dx"
+    refuseExisting(path)
+    let out: string[] = [
+        "import \"savy/database/db\" as \"DB\"",
+        "import \"savy/database/query\" as \"builder\"",
+        "",
+        "struct " + studly + " {",
+        "    id: long",
+        "    createdAt: string",
+        "    updatedAt: string",
+        "}",
+        "",
+        "fn query(): builder.Query<" + studly + "> {",
+        "    return DB.model(" + studly + " {})",
+        "}",
+        "",
+        "forward query()"
+    ]
+    write(dir, path, Str.join(out, "\n") + "\n")
+    fmt.println("  Wrote " + studly + " to " + path + ".")
+    if (withMigration) {
+        migration("create_" + Str.table(studly) + "_table")
+    }
+
+    return path
+}
+
+// Writes app/repositories/<model>Repository.dx (database.repositories): the writes a controller hands over.
+fn repository(model: string): string throws Exception {
+    let studly: string = Str.studly(model)
+    let dir: string = config.get("database.repositories", "app/repositories")
+    let path: string = dir + "/" + Str.camel(studly) + "Repository.dx"
+    refuseExisting(path)
+    let row: string = Str.camel(studly)
+    let out: string[] = [
+        "import \"json\"",
+        "import \"" + modelImport(studly) + "\" as \"" + studly + "\"",
+        "",
+        "fn create(values: json.Value): " + studly + " throws Exception {",
+        "    return " + studly + ".create(values)",
+        "}",
+        "",
+        "fn update(" + row + ": " + studly + ", changes: json.Value): " + studly + " throws Exception {",
+        "    return " + studly + ".updateOrFail(" + row + ".id, changes)",
+        "}",
+        "",
+        "fn delete(" + row + ": " + studly + "): void throws Exception {",
+        "    " + studly + ".deleteOrFail(" + row + ".id)",
+        "}"
+    ]
+    write(dir, path, Str.join(out, "\n") + "\n")
+    fmt.println("  Wrote " + studly + "Repository to " + path + ".")
+    return path
+}
+
+// Writes app/http/controllers/<name>.dx (http.controllers) with index, show, store, update and destroy for the
+// model, which is the name without Controller unless given. Writes go through the model's repository, made here
+// when it is missing; input is checked against Save<Model> from make:request.
+fn controller(name: string, model: string): string throws Exception {
+    let studly: string = Str.studly(name)
+    if (!studly.endsWith("Controller")) {
+        studly = studly + "Controller"
+    }
+
+    let m: string = Str.studly(model)
+    if (m.isEmpty()) {
+        m = studly.substring(0, studly.len() - 10)
+    }
+
+    if (m.isEmpty()) {
+        throw Exception("Name the model the controller is for: --model=Invoice")
+    }
+
+    let dir: string = config.get("http.controllers", "app/http/controllers")
+    let path: string = dir + "/" + Str.camel(studly) + ".dx"
+    refuseExisting(path)
+    let table: string = Str.table(m)
+    let requests: string = Str.camel(table)
+    let requestsDir: string = config.get("validation.requests", "app/http/requests")
+    let repoDir: string = config.get("database.repositories", "app/repositories")
+    let repo: string = m + "Repository"
+    let param: string = Str.camel(m)
+    let row: string = param
+    if (row == requests) {
+        row = "record"
+    }
+
+    let found: string = m + ".findOrFail(request.id(req, \"" + param + "\"))"
+    let validated: string = "    let input = validator.validate(req, " + requests + ".Save" + m + " {})"
+    let out: string[] = [
+        "import \"json\"",
+        "import \"http\"",
+        "import \"savy/http/request\"",
+        "import \"savy/http/response\"",
+        "import \"savy/validation/validator\"",
+        "import \"@/" + requestsDir + "/" + requests + "\"",
+        "import \"" + modelImport(m) + "\" as \"" + m + "\"",
+        "import \"@/" + repoDir + "/" + Str.camel(repo) + "\" as \"" + repo + "\"",
+        "",
+        "fn index(req: http.HttpRequest): http.HttpResponse throws Exception {",
+        "    return response.ok(" + m + ".latest().paginate(req))",
+        "}",
+        "",
+        "fn show(req: http.HttpRequest): http.HttpResponse throws Exception {",
+        "    return response.ok(" + found + ")",
+        "}",
+        "",
+        "fn store(req: http.HttpRequest): http.HttpResponse throws Exception {",
+        validated,
+        "",
+        "    return response.created(" + repo + ".create(json.of(input)))",
+        "}",
+        "",
+        "fn update(req: http.HttpRequest): http.HttpResponse throws Exception {",
+        validated,
+        "",
+        "    let " + row + ": " + m + " = " + found,
+        "    return response.ok(" + repo + ".update(" + row + ", json.of(input)))",
+        "}",
+        "",
+        "fn destroy(req: http.HttpRequest): http.HttpResponse throws Exception {",
+        "    " + repo + ".delete(" + found + ")",
+        "    return response.noContent()",
+        "}"
+    ]
+    write(dir, path, Str.join(out, "\n") + "\n")
+    fmt.println("  Wrote " + studly + " to " + path + ".")
+    if (!file.exists(repoDir + "/" + Str.camel(repo) + ".dx")) {
+        repository(m)
+    }
+
+    let requestFile: string = requestsDir + "/" + requests + ".dx"
+    if (!file.exists(requestFile) || !file.read(requestFile).contains("struct Save" + m + " {")) {
+        fmt.println(
+            "  It checks input against Save" + m + ": after migrating, run make:request Save" + m + " --model=" + m
+        )
+    }
+
+    let base: string = "/" + table.replace("_", "-")
+    fmt.println("  Its routes:")
+    fmt.println("    route.get(\"" + base + "\", " + studly + ".index)")
+    fmt.println("    route.get(\"" + base + "/:" + param + "\", " + studly + ".show)")
+    fmt.println("    route.post(\"" + base + "\", " + studly + ".store)")
+    fmt.println("    route.patch(\"" + base + "/:" + param + "\", " + studly + ".update)")
+    fmt.println("    route.delete(\"" + base + "/:" + param + "\", " + studly + ".destroy)")
+    return path
+}
+
+private fn modelImport(model: string): string {
+    return "@/" + config.get("database.models", "app/models") + "/" + Str.camel(model)
+}
+
+private fn refuseExisting(path: string): void throws Exception {
+    if (file.exists(path)) {
+        throw Exception(path + " already exists; it is left as it is")
+    }
+}
+
+private fn write(dir: string, path: string, text: string): void {
+    file.mkdirp(dir)
+    file.write(path, text)
+}
+
+private fn snakeCase(name: string): bool {
+    if (name.isEmpty()) {
+        return false
+    }
+
+    for (let i: int = 0; i < name.len(); i++) {
+        let c: char = name.charAt(i)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) {
+            return false
+        }
+    }
+
+    return true
+}

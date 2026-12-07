@@ -224,7 +224,7 @@ fn run(): void throws Exception {
     assert(titles(found) == "[\"alpha\",\"gamma\"]")
     let tally: Tally? = DB.selectOne(
         Tally {},
-        "SELECT count(*) AS total FROM tasks WHERE title IN (:names) AND CAST(points AS TEXT) <> '1:2'",
+        "SELECT count(*) AS total FROM tasks WHERE title IN (:names) AND title <> '1:2'",
         { names: ["alpha", "gamma", "zeta"] }
     )
     assert(tally != null && tally.total == 2)

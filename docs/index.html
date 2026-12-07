@@ -176,6 +176,7 @@ th{color:var(--heading);font-weight:600}
       <div class="nav-group-toggle label-further" onclick="toggleGroup(this)">Going further <span class="chevron">&#9660;</span></div>
       <div class="nav-group-links">
         <a data-section="commands">Commands</a>
+        <a data-section="testing">Testing</a>
         <a data-section="imports">Imports</a>
         <a data-section="native">Native to Dex</a>
         <a data-section="performance">What it costs</a>
@@ -204,21 +205,71 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.66. A starter template is coming; until then, <a href="https://github.com/ensamuel7/bridgeboard">BridgeBoard</a> is a full app built on Savy, with the folders, config and models in place, to read or start from:</p>
-<pre class="plain"><code>git clone https://github.com/ensamuel7/bridgeboard
-cd bridgeboard/api
-cp .env.example .env      # point DB_* at a database
-dex mod download
-dex build main.dx
+  <p>Savy needs dex 0.9.67. An app is a Dex module that requires Savy. The smallest one is five files:</p>
+<pre class="plain"><code>hello/
+├── dex.mod
+├── main.dx
+├── bootstrap/app.dx
+├── config/app.dx
+└── routes/api.dx</code></pre>
+<pre class="plain"><code>module github.com/you/hello
 
-./build/main migrate      # create the tables
-./build/main db:seed      # add the demo team
-./build/main              # serve on APP_PORT, 8000 by default</code></pre>
-  <p>Try it:</p>
-<pre class="plain"><code>curl localhost:8000/api/teams                                     # 401: no token
-curl -X POST localhost:8000/api/auth/login -H "Content-Type: application/json" \
-  -d '{"email":"demo@bridgeboard.app","password":"bridgeboard"}'    # {"token":"1|..."}
-curl -H "Authorization: Bearer 1|..." localhost:8000/api/teams    # 200</code></pre>
+dex 0.9.67
+
+require (
+    github.com/ensamuel7/savy v0.2.15 as savy
+    github.com/ensamuel7/dex-modules/dexqu v0.3.0
+    github.com/ensamuel7/dex-modules/livething v0.2.1
+    github.com/ensamuel7/dex-modules/redis v0.1.0
+)</code></pre>
+<pre><code>// main.dx
+import "fmt"
+import "os"
+import "@/bootstrap/app"
+
+fn main(): void {
+    try {
+        app.create().run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        os.exit(1)
+    }
+}</code></pre>
+<pre><code>// bootstrap/app.dx
+import "savy/foundation/app"
+import "@/config/app" as "appConfig"
+import "@/routes/api"
+
+fn create(): app.Application throws Exception {
+    return app.configure()
+        .withConfig([appConfig.load])
+        .withRouting([api.register])
+        .create()
+}</code></pre>
+<pre><code>// config/app.dx
+import "savy/config/config"
+import "savy/support/env"
+
+fn load(): void {
+    config.set("app.name", env.get("APP_NAME", "Hello"))
+    config.set("app.env", env.get("APP_ENV", "production"))
+    config.set("app.port", env.get("APP_PORT", "8000"))
+}</code></pre>
+<pre><code>// routes/api.dx
+import "http"
+import "savy/routing/route"
+import "savy/http/response"
+
+fn register(): void {
+    route.get("/api/hello", fn(req: http.HttpRequest): http.HttpResponse {
+        return response.ok({ message: "Hello from Savy" })
+    })
+}</code></pre>
+<pre class="plain"><code>dex mod download
+dex build main.dx
+./build/main                          # serve on APP_PORT, 8000 by default
+curl localhost:8000/api/hello         # {"message":"Hello from Savy"}</code></pre>
+  <p>A database is one more config file and <code>.withConfig([appConfig.load, database.load])</code>; migrations are <code>.withMigrations([migrations.register])</code>, and <code>./build/main migrate</code> creates a SQLite file on first run. Each part, from queues to broadcasting, is added the same way, and <a href="#structure">App structure</a> shows where its files live.</p>
 </section>
 
 <section id="structure">
@@ -262,10 +313,10 @@ curl -H "Authorization: Bearer 1|..." localhost:8000/api/teams    # 200</code></
   <p>Savy is a dependency in <code>dex.mod</code>. Its own dependencies are listed too, because Dex reads only the app's <code>dex.mod</code>. <code>dex get</code> adds them for you.</p>
 <pre class="plain"><code>module github.com/you/myapp
 
-dex 0.9.66
+dex 0.9.67
 
 require (
-    github.com/ensamuel7/savy v0.2.14 as savy
+    github.com/ensamuel7/savy v0.2.15 as savy
     github.com/ensamuel7/dex-modules/dexqu v0.3.0
     github.com/ensamuel7/dex-modules/livething v0.2.1
     github.com/ensamuel7/dex-modules/redis v0.1.0
@@ -1097,7 +1148,7 @@ fn register(): void {
     table.renameColumn("due_on", "due_at")
     table.dropColumn("legacy_ref")
 })</code></pre>
-  <p>SQLite cannot change a column in place, so <code>change()</code> there throws: add the new column, copy the data across and drop the old one.</p>
+  <p>SQLite has no in-place column change, so there <code>change()</code> builds the table again: a new table with the changed column and every other column, constraint and foreign key as they were, the rows copied across, the old table dropped and the new one renamed, then its indexes and triggers created again. A column that was unique stays unique. A migration runs it with foreign keys off, because dropping a table they protect would run its children's <code>ON DELETE</code> actions, and checks them with <code>PRAGMA foreign_key_check</code> before it commits. Outside a migration, a change to a table other tables reference throws inside a transaction of your own.</p>
   <h3>Models follow migrations</h3>
   <p>The migration is where a table's shape is decided, and the model's struct follows it. Run in development (<code>APP_ENV</code> other than <code>production</code>), <code>migrate</code> makes each migration's changes to the struct for its table, found by name, <code>Task</code> for <code>tasks</code>:</p>
 <pre class="plain"><code>  migrating  2026_12_07_101500_add_estimate_to_tasks
@@ -1109,6 +1160,24 @@ fn register(): void {
     <li>A field no migration names is never touched, so computed fields, relationships and anything tagged <code>db:"-"</code> stay as you wrote them, and so does a column you chose to leave out.</li>
   </ul>
   <p><code>migrate:rollback</code> takes the batch's changes back out. <code>database/synced-migrations</code> lists the migrations the models already have, so a fresh clone, a <code>migrate:fresh</code> or a migrate on another machine never applies one twice; commit it with the code. The models themselves are yours: the build points at each use of a renamed field. <code>models:check</code> lists any column a model has no field for.</p>
+  <h3 id="generators">Generators</h3>
+  <p>Migrations, models, controllers and repositories start from a generator, which writes the file and never overwrites one that exists:</p>
+<pre class="plain"><code>./build/main make:migration create_invoices_table
+./build/main make:model Invoice --migration
+./build/main make:controller InvoiceController
+./build/main make:repository Invoice</code></pre>
+  <ul>
+    <li><code>make:migration</code> writes <code>database/migrations/&lt;date&gt;_&lt;name&gt;.dx</code>, starting from what the name says: <code>create_invoices_table</code> creates the table with <code>id()</code> and <code>timestamps()</code> and drops it in <code>down</code>; <code>add_paid_at_to_invoices_table</code> (or <code>..._to_invoices</code>) adds a <code>paid_at</code> column for you to give its real type, and drops it in <code>down</code>; any other name has an empty <code>up</code> and <code>down</code>.</li>
+    <li><code>make:model</code> writes <code>app/models/invoice.dx</code> with the struct, its <code>query()</code> and <code>forward query()</code>. <code>--migration</code> (or <code>-m</code>) writes the create migration for its table too.</li>
+    <li><code>make:controller</code> writes <code>app/http/controllers/invoiceController.dx</code> with <code>index</code>, <code>show</code>, <code>store</code>, <code>update</code> and <code>destroy</code> for the model in its name, or the one <code>--model=Invoice</code> names. Input is validated against <code>SaveInvoice</code> from <code>make:request</code>, writes go through the model's repository, written alongside when it is missing, and the routes to add are printed.</li>
+  </ul>
+  <p>Migrations are compiled into the app, so a generated one runs after a rebuild. A table from nothing to an API:</p>
+<pre class="plain"><code>./build/main make:model Invoice -m
+# add the columns to the migration
+dex build main.dx &amp;&amp; ./build/main migrate
+./build/main make:request SaveInvoice --model=Invoice
+./build/main make:controller InvoiceController</code></pre>
+  <p>Each folder follows a config key, <code>database.migrations</code>, <code>database.models</code>, <code>database.repositories</code> and <code>http.controllers</code>, with <code>validation.requests</code> for requests.</p>
   <h3>Indexes</h3>
   <p><code>index()</code> and <code>unique()</code> after a column mark that column. Given a list of columns, they make one index over them together, in that order:</p>
 <pre><code>schema.create("tasks", fn(table: &amp;schema.Blueprint): void {
@@ -1664,6 +1733,38 @@ fn register(): void {
     commands.add("demo:reset", "Puts the demo back to its seed", resetDemo)
 }</code></pre>
   <p>An unknown command lists the built-in ones and the app's.</p>
+</section>
+
+<section id="testing">
+  <h2>Testing</h2>
+  <p><code>savy/testing/http</code> sends requests to the app's routes inside the test, with no server to start. A request goes through the same route matching, path parameters, middleware, guards and <code>.can()</code> as one from the network, and an exception is answered as <code>serve</code> answers it: 422 for a failed validation or a broken constraint, the status of an abort, 500 for anything else.</p>
+<pre><code>import "savy/support/env"
+import "savy/database/migrator"
+import "savy/testing/http" as "test"
+import "@/bootstrap/app"
+import "@/database/seeders/databaseSeeder"
+
+fn main(): void {
+    env.set("DB_CONNECTION", "sqlite")
+    env.set("DB_DATABASE", "build/test.sqlite")
+    env.set("CACHE_STORE", "array")
+    app.create()
+    migrator.migrate()
+    databaseSeeder.run()
+
+    let res = test.post("/api/auth/login", { email: "ada@example.com", password: "secret-password" })
+    res.assertStatus(200)
+    let token: string = res.json()["token"].asString()
+
+    let invalid = test.post("/api/tasks", { title: "" }, token: token)
+    invalid.assertStatus(422)
+    assert(invalid.json()["errors"]["title"].len() == 1)
+
+    test.get("/api/tasks/999", token: token).assertStatus(404)
+    test.delete("/api/tasks/1").assertStatus(401)
+}</code></pre>
+  <p><code>get</code>, <code>post</code>, <code>put</code>, <code>patch</code> and <code>delete</code> take the path, with any query string; the three that send a body take a <code>json.Value</code>, <code>{}</code> when left out. <code>token</code> sends <code>Authorization: Bearer</code>, and <code>headers</code> takes a block as <code>http.header()</code> builds. <code>request(method, path, body, headers)</code> sends any other body as it is. The response has <code>status</code>, <code>body</code>, <code>headers</code>, <code>json()</code>, <code>header(name)</code> and <code>assertStatus(code)</code>, which prints the body when the status is not the one expected.</p>
+  <p><code>env.set</code> wins over the environment and <code>.env</code>, so a suite set up before <code>app.create()</code> boots on its own database and never opens the one <code>.env</code> names. Each test file is a program of its own, run by <code>dex test</code>, so give each its own database file.</p>
 </section>
 
 <section id="imports">

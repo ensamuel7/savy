@@ -1,0 +1,171 @@
+import "file"
+import "fmt"
+import "@/config/config"
+import "@/database/connection"
+import "@/database/db" as "DB"
+import "@/database/schema"
+import "@/database/violation"
+
+struct Task {
+    id: long
+    title: string
+    notes: string?
+    ownerId: long
+    points: long
+}
+
+fn connect(): void throws Exception {
+    file.remove("build/schema-change-test.sqlite")
+    config.set("database.default", "sqlite")
+    config.set("database.connections.sqlite.driver", "sqlite")
+    config.set("database.connections.sqlite.database", "build/schema-change-test.sqlite")
+    DB.connect()
+}
+
+fn build(): void throws Exception {
+    schema.create("owners", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("name").unique()
+        t.integer("rank").nullable()
+    })
+    schema.create("tasks", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("title").unique()
+        t.string("notes", 20)
+        t.foreignId("owner_id")
+            .constrained("owners")
+            .cascadeOnDelete()
+        t.integer("points")
+            .default("0")
+            .index()
+        t.unique(["owner_id", "notes"])
+    })
+    DB.statement(
+        "CREATE TRIGGER \"tasks_points_floor\" AFTER INSERT ON \"tasks\" WHEN NEW.points < 0 BEGIN UPDATE \"tasks\" SET points = 0 WHERE id = NEW.id; END"
+    )
+    DB.table("owners").insert({ name: "Ann" })
+    DB.table("owners").insert({ name: "Bo" })
+    DB.table("tasks").insert({ title: "one", notes: "a", owner_id: 1, points: 3 })
+    DB.table("tasks").insert({ title: "two", notes: "b", owner_id: 2, points: 5 })
+    DB.table("tasks").insert({ title: "three", notes: "c", owner_id: 1, points: 8 })
+    // A deleted last row leaves the AUTOINCREMENT sequence ahead of max(id), which the rebuild must keep.
+    DB.affectingStatement("DELETE FROM tasks WHERE title = 'three'")
+}
+
+// The message step throws as a Violation, or "" when it throws none.
+fn refusal(step: fn(): void): string {
+    try {
+        step()
+    } catch (e: violation.Violation) {
+        return violation.columns(e).len() + ":" + e.message
+    } catch (e: Exception) {
+        return "exception:" + e.message
+    }
+
+    return ""
+}
+
+fn names(sql: string): string throws Exception {
+    let out: string[] = connection.texts(sql, 1)
+    let all: string = ""
+    foreach (out as n) {
+        all = all + n + ";"
+    }
+
+    return all
+}
+
+fn run(): void throws Exception {
+    connect()
+    schema.dropIfExists("tasks")
+    schema.dropIfExists("owners")
+    build()
+
+    schema.table("tasks", fn(t: &schema.Blueprint): void {
+        t.text("notes").nullable().change()
+        t.string("title", 100).change()
+    })
+
+    let tasks: Task[] = DB.select(Task {}, "SELECT id, title, notes, owner_id, points FROM tasks ORDER BY id")
+    assert(tasks.len() == 2)
+    let notes: string? = tasks[0].notes
+    assert(tasks[0].id == 1 && tasks[0].title == "one" && notes != null && notes == "a" && tasks[0].ownerId == 1)
+    assert(tasks[1].id == 2 && tasks[1].title == "two" && tasks[1].points == 5)
+
+    let definition: string = names("SELECT sql FROM sqlite_master WHERE name = 'tasks'")
+    assert(definition.contains("\"notes\" TEXT,"))
+    assert(definition.contains("\"title\" VARCHAR(100) NOT NULL UNIQUE"))
+    assert(definition.contains("AUTOINCREMENT"))
+    assert(!definition.contains("__rebuild"))
+    assert(names("SELECT name FROM sqlite_master WHERE name LIKE '%__rebuild%'") == "")
+
+    // The column now takes null, and the indexes, the trigger and the old UNIQUE all came across.
+    DB.table("tasks").insert({ title: "four", owner_id: 2, points: -4 })
+    let four: Task[] = DB.select(Task {}, "SELECT id, title, notes, owner_id, points FROM tasks WHERE title = 'four'")
+    assert(four.len() == 1 && four[0].notes == null && four[0].points == 0)
+    assert(four[0].id == 4)
+    assert(
+        names(
+            "SELECT name FROM sqlite_master WHERE tbl_name = 'tasks' AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY name"
+        ) ==
+        "tasks_owner_id_notes_unique;tasks_points_floor;tasks_points_index;"
+    )
+    assert(refusal(fn(): void {
+        DB.table("tasks").insert({ title: "one", notes: "z", owner_id: 1 })
+    }).startsWith("1:title"))
+    assert(refusal(fn(): void {
+        DB.table("tasks").insert({ title: "five", notes: "a", owner_id: 1 })
+    }).startsWith("2:owner_id,notes"))
+
+    // The foreign key still refuses a missing owner and still cascades.
+    assert(names("SELECT \"table\" || ' ' || on_delete FROM pragma_foreign_key_list('tasks')") == "owners CASCADE;")
+    assert(refusal(fn(): void {
+        DB.table("tasks").insert({ title: "six", notes: "q", owner_id: 99 })
+    }) != "")
+
+    // Rebuilding the parent leaves its children's rows alone, though dropping it would otherwise cascade to them.
+    schema.table("owners", fn(t: &schema.Blueprint): void {
+        t.bigInteger("rank")
+            .nullable()
+            .default("1")
+            .change()
+    })
+    assert(DB.scalar("SELECT count(*) FROM tasks") == 3)
+    assert(DB.scalar("SELECT count(*) FROM owners WHERE rank IS NULL") == 2)
+    assert(refusal(fn(): void {
+        DB.table("owners").insert({ name: "Ann" })
+    }).startsWith("1:name"))
+    DB.affectingStatement("DELETE FROM owners WHERE name = 'Bo'")
+    assert(DB.scalar("SELECT count(*) FROM tasks") == 1)
+
+    // A transaction that enforces foreign keys cannot drop a parent, so it refuses the rebuild instead.
+    let refused: bool = false
+    try {
+        DB.transaction(fn(): bool {
+            schema.table("owners", fn(t: &schema.Blueprint): void {
+                t.string("name", 50).change()
+            })
+            return true
+        })
+    } catch (e: Exception) {
+        refused = e.message.contains("Cannot rebuild owners")
+    }
+
+    assert(refused)
+    assert(DB.scalar("SELECT count(*) FROM tasks") == 1)
+    assert(names("SELECT sql FROM sqlite_master WHERE name = 'owners'").contains("\"name\" VARCHAR(255)"))
+
+    schema.drop("tasks")
+    schema.drop("owners")
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+
+    fmt.println("ok")
+}

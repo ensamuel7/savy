@@ -146,6 +146,17 @@ private fn release(c: int): void {
 
 // Runs step on one connection between BEGIN and COMMIT, rolling back if it throws. Only this thread's queries join it; one inside another joins the outer one.
 fn transaction(step: fn(): void): void throws Exception {
+    begin(step, false)
+}
+
+// transaction() for a schema change. Rebuilding a SQLite table drops it, and with foreign keys on, DROP TABLE deletes
+// its rows through every child's ON DELETE action; SQLite ignores turning them off inside a transaction, so on SQLite
+// they are off from before BEGIN, and foreign_key_check stands in for them just before COMMIT.
+fn schemaTransaction(step: fn(): void): void throws Exception {
+    begin(step, driver == "sqlite")
+}
+
+private fn begin(step: fn(): void, keysOff: bool): void throws Exception {
     let tid: int = os.threadId()
     lock.lock()
     let open: bool = pinned[tid] > 0
@@ -161,6 +172,10 @@ fn transaction(step: fn(): void): void throws Exception {
     lock.unlock()
     // SQLite's plain BEGIN takes the write lock only at the first write, and a reader that then finds another
     // writer gets SQLITE_BUSY at once instead of waiting out busy_timeout; IMMEDIATE takes it up front.
+    if (keysOff) {
+        db.exec(c, "PRAGMA foreign_keys = OFF")
+    }
+
     if (driver == "sqlite") {
         db.exec(c, "BEGIN IMMEDIATE")
     } else {
@@ -170,6 +185,10 @@ fn transaction(step: fn(): void): void throws Exception {
     let committed: bool = false
     try {
         step()
+        if (keysOff) {
+            checkKeys(c)
+        }
+
         committed = db.exec(c, "COMMIT") >= 0
         if (!committed) {
             throw Exception("Could not commit the transaction")
@@ -179,7 +198,30 @@ fn transaction(step: fn(): void): void throws Exception {
             db.exec(c, "ROLLBACK")
         }
 
+        if (keysOff) {
+            db.exec(c, "PRAGMA foreign_keys = ON")
+        }
+
         unpin(c)
+    }
+}
+
+private fn checkKeys(c: int): void throws Exception {
+    let rows: int = db.query(c, "PRAGMA foreign_key_check")
+    if (rows < 0) {
+        throw Exception("Could not check foreign keys (" + db.errorMessage() + ")")
+    }
+
+    let broken: string = ""
+    if (db.next(rows)) {
+        let child: string = db.col(rows, 0)
+        let parent: string = db.col(rows, 2)
+        broken = child + " has a row whose " + parent + " is missing"
+    }
+
+    db.free(rows)
+    if (!broken.isEmpty()) {
+        throw Exception("Foreign key check failed: " + broken)
     }
 }
 
@@ -381,7 +423,7 @@ private fn refused(code: string, text: string, sql: string): void throws violati
 }
 
 // The columns each database names in its message: Postgres in its detail, "Key (email)=(...)", SQLite after
-// "failed:" as table.column, MySQL in quotes.
+// "failed:" as table.column, MySQL in quotes, or for a unique key, the key's own name.
 private fn violatedColumns(code: string, text: string, sql: string): string[] {
     let out: string[] = []
     if (dialect == dexqu.Dialect.Postgres) {
@@ -412,24 +454,45 @@ private fn violatedColumns(code: string, text: string, sql: string): string[] {
 
     if (code == "23502") {
         push(out, between(text, "Column '", "'"))
+        push(out, between(text, "Field '", "'"))
     } else if (code == "23503") {
         push(out, between(text, "FOREIGN KEY (`", "`)"))
     } else {
+        // The key is table.index, and a unique() over several columns names its index after all of them.
         let key: string = between(text, "for key '", "'")
-        key = key.substring(Str.lastIndexOf(key, ".") + 1, key.len())
-        // unique() over columns names its index table_columns_unique; a column's own UNIQUE takes the column's name.
-        if (key.endsWith("_unique")) {
-            key = key.substring(0, key.len() - 7)
-            let table: string = between(sql, "INTO `", "`") + "_"
-            if (key.startsWith(table)) {
-                key = key.substring(table.len(), key.len())
-            }
+        let dot: int = Str.lastIndexOf(key, ".")
+        let table: string = between(sql, "INTO `", "`")
+        if (dot >= 0) {
+            table = key.substring(0, dot)
         }
 
-        push(out, key)
+        key = key.substring(dot + 1, key.len())
+        foreach (indexColumns(table, key) as c) {
+            push(out, c)
+        }
+
+        if (out.len() == 0) {
+            push(out, key)
+        }
     }
 
     return out
+}
+
+private fn indexColumns(table: string, index: string): string[] {
+    try {
+        return texts(
+            "SELECT column_name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = '" +
+            table.replace("'", "''") +
+            "' AND index_name = '" +
+            index.replace("'", "''") +
+            "' ORDER BY seq_in_index",
+            1
+        )
+    } catch (e: Exception) {
+        let none: string[] = []
+        return none
+    }
 }
 
 private fn push(out: string[], column: string): void {

@@ -1,0 +1,120 @@
+import "file"
+import "fmt"
+import "@/config/config"
+import "@/console/make"
+
+let root: string = "build/make"
+
+fn refused(step: fn(): void): string {
+    try {
+        step()
+    } catch (e: Exception) {
+        return e.message
+    }
+
+    return ""
+}
+
+fn migrationIn(suffix: string): string {
+    foreach (file.list(root + "/migrations") as entry) {
+        if (entry.endsWith(suffix)) {
+            return file.read(root + "/migrations/" + entry)
+        }
+    }
+
+    return ""
+}
+
+fn run(): void throws Exception {
+    let created: string = make.migration("create_invoices_table")
+    assert(created.startsWith(root + "/migrations/20"))
+    assert(created.endsWith("_create_invoices_table.dx"))
+    // 2026_12_07_101500_: four digits, two, two and six.
+    assert(created.substring(root.len() + 12, created.len()).indexOf("_create") == 17)
+    let text: string = file.read(created)
+    assert(text.contains("import \"savy/database/schema\""))
+    assert(text.contains("schema.create(\"invoices\", fn(table: &schema.Blueprint): void {"))
+    assert(text.contains("table.id()"))
+    assert(text.contains("table.timestamps()"))
+    assert(text.contains("schema.dropIfExists(\"invoices\")"))
+    assert(refused(fn(): void {
+        make.migration("create_invoices_table")
+    }).contains("already exists"))
+
+    make.migration("add_paid_at_to_invoices_table")
+    let added: string = migrationIn("_add_paid_at_to_invoices_table.dx")
+    assert(added.contains("schema.table(\"invoices\""))
+    assert(added.contains("table.string(\"paid_at\").nullable()"))
+    assert(added.contains("table.dropColumn(\"paid_at\")"))
+    make.migration("add_two_factor_secret_to_users")
+    let toUsers: string = migrationIn("_add_two_factor_secret_to_users.dx")
+    assert(toUsers.contains("schema.table(\"users\""))
+    assert(toUsers.contains("table.dropColumn(\"two_factor_secret\")"))
+    make.migration("backfill_totals")
+    let order: string[] = file.list(root + "/migrations")
+    order.sort("asc")
+    assert(order[0].endsWith("_create_invoices_table.dx"))
+    assert(order[1].endsWith("_add_paid_at_to_invoices_table.dx"))
+    assert(order[3].endsWith("_backfill_totals.dx"))
+    let empty: string = migrationIn("_backfill_totals.dx")
+    assert(empty.contains("fn up(): void throws Exception {\n}"))
+    assert(empty.contains("fn down(): void throws Exception {\n}"))
+    assert(refused(fn(): void {
+        make.migration("Create Invoices")
+    }).contains("snake case"))
+
+    let model: string = make.model("LineItem", true)
+    assert(model == root + "/models/lineItem.dx")
+    let source: string = file.read(model)
+    assert(source.contains("struct LineItem {\n    id: long\n    createdAt: string\n    updatedAt: string\n}"))
+    assert(source.contains("fn query(): builder.Query<LineItem> {\n    return DB.model(LineItem {})\n}"))
+    assert(source.contains("\nforward query()\n"))
+    assert(migrationIn("_create_line_items_table.dx").contains("schema.create(\"line_items\""))
+    file.write(model, "edited")
+    assert(refused(fn(): void {
+        make.model("LineItem", false)
+    }).contains("already exists"))
+    assert(file.read(model) == "edited")
+
+    let controller: string = make.controller("InvoiceController", "")
+    assert(controller == root + "/controllers/invoiceController.dx")
+    let code: string = file.read(controller)
+    assert(code.contains("import \"@/" + root + "/models/invoice\" as \"Invoice\""))
+    assert(code.contains("import \"@/" + root + "/requests/invoices\""))
+    assert(code.contains("as \"InvoiceRepository\""))
+    assert(code.contains("validator.validate(req, invoices.SaveInvoice {})"))
+    assert(code.contains("Invoice.findOrFail(request.id(req, \"invoice\"))"))
+    foreach (["index", "show", "store", "update", "destroy"] as handler) {
+        assert(code.contains("fn " + handler + "(req: http.HttpRequest): http.HttpResponse throws Exception {"))
+    }
+
+    let repository: string = file.read(root + "/repositories/invoiceRepository.dx")
+    assert(repository.contains("fn create(values: json.Value): Invoice throws Exception {"))
+    assert(repository.contains("Invoice.updateOrFail(invoice.id, changes)"))
+    assert(repository.contains("Invoice.deleteOrFail(invoice.id)"))
+    assert(refused(fn(): void {
+        make.controller("InvoiceController", "")
+    }).contains("already exists"))
+    assert(refused(fn(): void {
+        make.repository("Invoice")
+    }).contains("already exists"))
+
+    let billing: string = file.read(make.controller("Billing", "Invoice"))
+    assert(billing.contains("InvoiceRepository.delete(Invoice.findOrFail"))
+    assert(file.exists(root + "/controllers/billingController.dx"))
+}
+
+fn main(): void {
+    file.removeAll(root)
+    config.set("database.migrations", root + "/migrations")
+    config.set("database.models", root + "/models")
+    config.set("database.repositories", root + "/repositories")
+    config.set("http.controllers", root + "/controllers")
+    config.set("validation.requests", root + "/requests")
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+}

@@ -125,6 +125,79 @@ fn serve(port: int): void {
     http.listen(port)
 }
 
+// Answers a request the way serve's server would, without one: the first route whose method and path match, with its
+// path parameters, the middleware around everything and the same rescue; then the fallback, then a 404.
+fn dispatch(req: http.HttpRequest): http.HttpResponse {
+    foreach (routes as r) {
+        if (r.method == req.method && matches(r.path, req.path)) {
+            fillParams(r.path, req.path, req.params)
+            let handler: Handler = rescued(through(everywhere, r.handler))
+            return handler(req)
+        }
+    }
+
+    if (fallbacks.len() > 0) {
+        let handler: Handler = rescued(through(everywhere, fallbacks[fallbacks.len() - 1]))
+        return handler(req)
+    }
+
+    return http.response(404, "{\"error\": \"Not Found\"}", "application/json")
+}
+
+private fn matches(pattern: string, path: string): bool {
+    if (!pattern.contains(":")) {
+        return pattern == path
+    }
+
+    let want: string[] = segments(pattern)
+    let got: string[] = segments(path)
+    if (want.len() != got.len()) {
+        return false
+    }
+
+    for (let i: int = 0; i < want.len(); i++) {
+        if (want[i].startsWith(":")) {
+            if (got[i].isEmpty()) {
+                return false
+            }
+        } else if (want[i] != got[i]) {
+            return false
+        }
+    }
+
+    return true
+}
+
+private fn fillParams(pattern: string, path: string, into: map[string, string]): void {
+    let want: string[] = segments(pattern)
+    let got: string[] = segments(path)
+    for (let i: int = 0; i < want.len(); i++) {
+        if (want[i].startsWith(":")) {
+            into[want[i].substring(1, want[i].len())] = got[i]
+        }
+    }
+}
+
+// Split as the server splits: one leading slash dropped, and nothing after a trailing one.
+private fn segments(path: string): string[] {
+    let rest: string = path
+    if (rest.startsWith("/")) {
+        rest = rest.substring(1, rest.len())
+    }
+
+    let parts: string[] = []
+    if (rest.isEmpty()) {
+        return parts
+    }
+
+    parts = rest.split("/")
+    if (parts[parts.len() - 1].isEmpty()) {
+        parts.remove(parts.len() - 1)
+    }
+
+    return parts
+}
+
 fn registered(): Route[] {
     return routes
 }

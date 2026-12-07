@@ -1,0 +1,106 @@
+import "fmt"
+import "http"
+import "json"
+import "@/routing/route"
+
+struct TestResponse {
+    status: int
+    body: string
+    contentType: string
+    headers: string
+
+    fn assertStatus(expected: int): void {
+        if (status != expected) {
+            fmt.println("Expected status " + expected + ", got " + status + ": " + body)
+        }
+
+        assert(status == expected)
+    }
+
+    fn json(): json.Value {
+        return json.decode(body)
+    }
+
+    // The value of a response header, matched without regard to case; "" when it was not sent.
+    fn header(name: string): string {
+        let wanted: string = name.toLower()
+        if (wanted == "content-type") {
+            return contentType
+        }
+
+        foreach (headers.split("\n") as line) {
+            let colon: int = line.indexOf(":")
+            if (colon > 0 && line.substring(0, colon).trim().toLower() == wanted) {
+                return line.substring(colon + 1, line.len()).trim()
+            }
+        }
+
+        return ""
+    }
+}
+
+fn get(path: string, token: string = "", headers: string = ""): TestResponse {
+    return request("GET", path, "", withToken(headers, token))
+}
+
+fn post(path: string, body: json.Value = {}, token: string = "", headers: string = ""): TestResponse {
+    return request("POST", path, json.encode(body), withToken(headers, token))
+}
+
+fn put(path: string, body: json.Value = {}, token: string = "", headers: string = ""): TestResponse {
+    return request("PUT", path, json.encode(body), withToken(headers, token))
+}
+
+fn patch(path: string, body: json.Value = {}, token: string = "", headers: string = ""): TestResponse {
+    return request("PATCH", path, json.encode(body), withToken(headers, token))
+}
+
+fn delete(path: string, token: string = "", headers: string = ""): TestResponse {
+    return request("DELETE", path, "", withToken(headers, token))
+}
+
+// Sends a request through the app's routes in this process, as the server would hand it to them. headers is a block
+// as http.header() builds; a body defaults to JSON.
+fn request(method: string, path: string, body: string, headers: string): TestResponse {
+    let sent: map[string, string] = {}
+    if (!body.isEmpty()) {
+        sent["content-type"] = "application/json"
+    }
+
+    foreach (headers.split("\n") as line) {
+        let colon: int = line.indexOf(":")
+        if (colon > 0) {
+            sent[line.substring(0, colon).trim().toLower()] = line.substring(colon + 1, line.len()).trim()
+        }
+    }
+
+    let target: string = path
+    let query: string = ""
+    let mark: int = path.indexOf("?")
+    if (mark >= 0) {
+        target = path.substring(0, mark)
+        query = path.substring(mark + 1, path.len())
+    }
+
+    let params: map[string, string] = {}
+    let req: http.HttpRequest = http.HttpRequest {
+        method: method,
+        path: target,
+        body: body,
+        query: query,
+        params: params,
+        headers: sent,
+        remoteAddr: "127.0.0.1"
+    }
+
+    let res: http.HttpResponse = route.dispatch(req)
+    return TestResponse { status: res.statusCode, body: res.body, contentType: res.contentType, headers: res.headers }
+}
+
+private fn withToken(headers: string, token: string): string {
+    if (token.isEmpty()) {
+        return headers
+    }
+
+    return http.header(headers, "Authorization", "Bearer " + token)
+}

@@ -20,6 +20,7 @@ import "@/notifications/notify"
 import "@/encryption/crypt"
 import "@/scheduling/schedule"
 import "@/console/commands"
+import "@/console/make"
 
 type Step = fn(): void
 
@@ -82,6 +83,24 @@ struct Application {
                 }
 
                 scaffold.request(args[1], model)
+            }
+            case "make:migration": {
+                make.migration(named(args, "make:migration create_invoices_table"))
+            }
+            case "make:model": {
+                make.model(
+                    named(args, "make:model Invoice --migration"),
+                    args.contains("--migration") || args.contains("-m")
+                )
+            }
+            case "make:controller": {
+                make.controller(
+                    named(args, "make:controller InvoiceController --model=Invoice"),
+                    option(args, "model", "")
+                )
+            }
+            case "make:repository": {
+                make.repository(named(args, "make:repository Invoice"))
             }
             case "db:seed": {
                 foreach (seeders as step) {
@@ -153,7 +172,7 @@ struct Application {
 
                 fmt.println("  Unknown command '" + command + "'")
                 fmt.println(
-                    "  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, models:check, make:request, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, cache:clear, event:list, key:generate, schedule:run, schedule:work, schedule:list"
+                    "  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, models:check, make:request, make:migration, make:model, make:controller, make:repository, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, cache:clear, event:list, key:generate, schedule:run, schedule:work, schedule:list"
                 )
                 commands.list()
                 os.exit(1)
@@ -412,4 +431,13 @@ private fn option(args: string[], name: string, fallback: string): string {
     }
 
     return fallback
+}
+
+private fn named(args: string[], usage: string): string {
+    if (args.len() < 2 || args[1].startsWith("-")) {
+        fmt.println("  Usage: " + usage)
+        os.exit(1)
+    }
+
+    return args[1]
 }

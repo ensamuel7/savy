@@ -41,7 +41,7 @@ fn migrate(): void throws Exception {
 
         fmt.println("  migrating  " + m.name)
         schema.record(true)
-        connection.transaction(m.up)
+        connection.schemaTransaction(m.up)
         schema.record(false)
         modelSync.apply(m.name, schema.changes(), true)
         connection.run(
@@ -110,7 +110,7 @@ private fn revert(ran: Ran[], batch: int, sync: bool): void throws Exception {
 
         fmt.println("  rolling back  " + m.name)
         schema.record(sync)
-        connection.transaction(m.down)
+        connection.schemaTransaction(m.down)
         schema.record(false)
         if (sync) {
             modelSync.apply(m.name, schema.changes(), false)

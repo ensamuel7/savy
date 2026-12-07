@@ -1,10 +1,8 @@
 # Savy
 
-[![Tests](https://github.com/ensamuel7/savy/actions/workflows/tests.yml/badge.svg)](https://github.com/ensamuel7/savy/actions/workflows/tests.yml)
-
 A full-stack web framework for Dex: routes, controllers, models, migrations, queues, events, notifications and broadcasting, compiled to a single native binary.
 
-This repository is the framework itself. [BridgeBoard](https://github.com/ensamuel7/bridgeboard) is a full app built on it, and the example to start from; a starter template is coming.
+This repository is the framework itself. The docs (`docs/index.html`, Getting started) build an app from five files.
 
 ```dex
 import "savy/routing/route"
@@ -65,6 +63,7 @@ Each part of Savy is a module, imported by its path.
 - `savy/http/resource` Shapes models for the API, one or a collection.
 - `savy/validation/validator` Rules on struct fields, with 422 errors listing each field's messages, for broken database constraints too.
 - `savy/http/client` Outgoing requests with tokens, timeouts and retries.
+- `savy/testing/http` Requests to the app's own routes from a test, with no server, and assertions on the response.
 
 **Data**
 
@@ -90,6 +89,7 @@ Each part of Savy is a module, imported by its path.
 - `savy/queue/queue` Jobs on the database or Redis, with retries.
 - `savy/scheduling/schedule` Scheduled tasks, run inside `serve`.
 - `savy/console/commands` The app's own commands, such as `./build/main demo:reset`.
+- `savy/console/make` Generators for migrations, models, controllers and repositories.
 - `savy/events/event` Events and listeners, run now or queued.
 - `savy/mail/mail` Email over SMTP, sent now or queued.
 - `savy/notifications/notify` Notifications by mail, database or broadcast.
@@ -111,13 +111,13 @@ Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/mai
 
 ## Requirements
 
-dex 0.9.66. Savy is a dependency in the app's `dex.mod`. Its own dependencies are listed too, because Dex reads only the app's `dex.mod`:
+dex 0.9.67. Savy is a dependency in the app's `dex.mod`. Its own dependencies are listed too, because Dex reads only the app's `dex.mod`:
 
 ```
-dex 0.9.66
+dex 0.9.67
 
 require (
-    github.com/ensamuel7/savy v0.2.14 as savy
+    github.com/ensamuel7/savy v0.2.15 as savy
     github.com/ensamuel7/dex-modules/dexqu v0.3.0
     github.com/ensamuel7/dex-modules/livething v0.2.1
     github.com/ensamuel7/dex-modules/redis v0.1.0

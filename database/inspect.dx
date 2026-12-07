@@ -3,7 +3,8 @@ import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
 
 // A column as the database describes it. type is the database's own name for it, lower case, such as varchar,
-// bigint or timestamp; length is a varchar's limit, 0 otherwise; references is the table a foreign key points at.
+// bigint or timestamp, with MySQL's tinyint(1) as boolean; length is a varchar's limit, 0 otherwise; references is
+// the table a foreign key points at.
 struct Column {
     name: string
     type: string
@@ -47,12 +48,21 @@ fn columns(table: string): Column[] throws Exception {
     }
 
     let schema: string = "current_schema()"
+    let type: string = "lower(data_type)"
+    let fallback: string = "coalesce(column_default, '')"
+    // MySQL keeps BOOLEAN as tinyint(1), and an AUTO_INCREMENT column's default in extra, not column_default.
     if (d == dexqu.Dialect.MySQL) {
         schema = "DATABASE()"
+        type = "CASE WHEN column_type = 'tinyint(1)' THEN 'boolean' ELSE lower(data_type) END"
+        fallback = "coalesce(column_default, CASE WHEN extra LIKE '%auto_increment%' THEN extra ELSE '' END)"
     }
 
     let rows: string[] = connection.texts(
-        "SELECT column_name, lower(data_type), is_nullable, coalesce(column_default, ''), coalesce(character_maximum_length, 0) FROM information_schema.columns WHERE table_schema = " +
+        "SELECT column_name, " +
+        type +
+        ", is_nullable, " +
+        fallback +
+        ", coalesce(character_maximum_length, 0) FROM information_schema.columns WHERE table_schema = " +
         schema +
         " AND table_name = '" +
         table +

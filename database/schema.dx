@@ -339,18 +339,18 @@ private fn indexName(table: string, idx: Composite): string {
     return table + "_" + join(idx.columns, "_") + "_" + kind
 }
 
-// SQLite rewrites a table to change a column, which takes every index, trigger and foreign key with it; a migration
-// there adds the new column, copies the data across and drops the old one instead.
 private fn changeColumn(table: string, c: ColumnDefinition): void throws Exception {
     let d: dexqu.Dialect = connection.grammar()
     if (d == dexqu.Dialect.SQLite) {
-        throw Exception(
-            "SQLite cannot change " +
-            table +
-            "." +
-            c.name +
-            " in place: add a new column, copy the data across, and drop the old one"
-        )
+        if (connection.inTransaction()) {
+            rebuild(table, c)
+        } else {
+            connection.schemaTransaction(fn(): void {
+                rebuild(table, c)
+            })
+        }
+
+        return
     }
 
     if (d == dexqu.Dialect.MySQL) {
@@ -374,6 +374,243 @@ private fn changeColumn(table: string, c: ColumnDefinition): void throws Excepti
     }
 
     exec("ALTER TABLE " + quote(table) + " " + join(parts, ", "))
+}
+
+// SQLite has no way to change a column in place, so the table is built again with the new definition, the documented
+// way: the CREATE TABLE text with that one column's definition replaced, rows copied across, the old table dropped,
+// the new one renamed, and its indexes and triggers created again. The column keeps a UNIQUE it had, as it keeps its
+// unique index through a change on Postgres and MySQL.
+private fn rebuild(table: string, c: ColumnDefinition): void throws Exception {
+    let name: string = literal(table)
+    let found: string[] = connection.texts("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = " + name, 1)
+    if (found.len() == 0) {
+        throw Exception("No table " + table + " to change " + c.name + " in")
+    }
+
+    if (connection.texts("PRAGMA foreign_keys", 1)[0] == "1" && referencedBy(table)) {
+        throw Exception(
+            "Cannot rebuild " +
+            table +
+            " to change " +
+            c.name +
+            " inside a transaction that enforces foreign keys: dropping it would run its children's ON DELETE actions; run it as a migration"
+        )
+    }
+
+    let sql: string = found[0]
+    let open: int = topLevel(sql, 0, '(')
+    let close: int = matching(sql, open)
+    if (open < 0 || close < 0) {
+        throw Exception("Cannot read the definition of " + table)
+    }
+
+    let items: string[] = splitTopLevel(sql.substring(open + 1, close))
+    let replaced: bool = false
+    for (let i: int = 0; i < items.len(); i++) {
+        if (leadingName(items[i]).toLower() != c.name.toLower()) {
+            continue
+        }
+
+        let def: string = definition(c)
+        if (!c.isUnique && hasWord(items[i], "UNIQUE")) {
+            def = def + " UNIQUE"
+        }
+
+        items[i] = def
+        replaced = true
+    }
+
+    if (!replaced) {
+        throw Exception("No column " + c.name + " in " + table + " to change")
+    }
+
+    let others: string[] = connection.texts(
+        "SELECT sql FROM sqlite_master WHERE tbl_name = " +
+        name +
+        " AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name",
+        1
+    )
+    let columns: string[] = []
+    foreach (connection.texts("SELECT name FROM pragma_table_info(" + name + ")", 1) as column) {
+        columns.push(quote(column))
+    }
+
+    let sequence: string[] = []
+    if (connection.texts("SELECT name FROM sqlite_master WHERE name = 'sqlite_sequence'", 1).len() > 0) {
+        sequence = connection.texts("SELECT seq FROM sqlite_sequence WHERE name = " + name, 1)
+    }
+
+    // legacy_alter_table makes the rename leave views and triggers that name the table alone, instead of checking
+    // them against a schema the table is briefly missing from.
+    let legacy: string = connection.texts("PRAGMA legacy_alter_table", 1)[0]
+    let fresh: string = table + "__rebuild"
+    let list: string = join(columns, ", ")
+    exec("CREATE TABLE " + quote(fresh) + " (" + join(items, ", ") + ")" + sql.substring(close + 1, sql.len()))
+    exec("INSERT INTO " + quote(fresh) + " (" + list + ") SELECT " + list + " FROM " + quote(table))
+    exec("DROP TABLE " + quote(table))
+    exec("PRAGMA legacy_alter_table = ON")
+    exec("ALTER TABLE " + quote(fresh) + " RENAME TO " + quote(table))
+    exec("PRAGMA legacy_alter_table = " + legacy)
+    if (sequence.len() > 0) {
+        exec("DELETE FROM sqlite_sequence WHERE name = " + name)
+        exec("INSERT INTO sqlite_sequence (name, seq) VALUES (" + name + ", " + sequence[0] + ")")
+    }
+
+    foreach (others as statement) {
+        exec(statement)
+    }
+}
+
+private fn referencedBy(table: string): bool throws Exception {
+    let children: string[] = connection.texts(
+        "SELECT m.name FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND m.name <> " +
+        literal(table) +
+        " AND f.\"table\" = " +
+        literal(table) +
+        " COLLATE NOCASE",
+        1
+    )
+    return children.len() > 0
+}
+
+// The index of the first want at depth 0 from start, outside quotes and brackets; -1 when there is none.
+private fn topLevel(sql: string, start: int, want: char): int {
+    let depth: int = 0
+    let i: int = start
+    while (i < sql.len()) {
+        let ch: char = sql.charAt(i)
+        if (ch == '\'' || ch == '"' || ch == '`' || ch == '[') {
+            i = skipQuoted(sql, i)
+            continue
+        }
+
+        if (depth == 0 && ch == want) {
+            return i
+        }
+
+        if (ch == '(') {
+            depth++
+        } else if (ch == ')') {
+            depth--
+        }
+
+        i++
+    }
+
+    return -1
+}
+
+private fn matching(sql: string, open: int): int {
+    if (open < 0) {
+        return -1
+    }
+
+    return topLevel(sql, open + 1, ')')
+}
+
+// The index just past the quoted name or string that starts at i; a doubled quote stands for one inside it.
+private fn skipQuoted(sql: string, i: int): int {
+    let quoteChar: char = sql.charAt(i)
+    if (quoteChar == '[') {
+        quoteChar = ']'
+    }
+
+    let j: int = i + 1
+    while (j < sql.len()) {
+        if (sql.charAt(j) == quoteChar) {
+            if (j + 1 < sql.len() && sql.charAt(j + 1) == quoteChar && quoteChar != ']') {
+                j += 2
+                continue
+            }
+
+            return j + 1
+        }
+
+        j++
+    }
+
+    return j
+}
+
+private fn splitTopLevel(body: string): string[] {
+    let out: string[] = []
+    let start: int = 0
+    let comma: int = topLevel(body, 0, ',')
+    while (comma >= 0) {
+        out.push(body.substring(start, comma).trim())
+        start = comma + 1
+        comma = topLevel(body, start, ',')
+    }
+
+    out.push(body.substring(start, body.len()).trim())
+    return out
+}
+
+// The name a column definition starts with, unquoted; for a table constraint it is the constraint's first keyword.
+private fn leadingName(item: string): string {
+    if (item.isEmpty()) {
+        return ""
+    }
+
+    let first: char = item.charAt(0)
+    if (first == '"' || first == '`' || first == '[') {
+        let end: int = skipQuoted(item, 0)
+        let inner: string = item.substring(1, end - 1)
+        if (first == '"') {
+            return inner.replace("\"\"", "\"")
+        }
+
+        if (first == '`') {
+            return inner.replace("``", "`")
+        }
+
+        return inner
+    }
+
+    let end: int = 0
+    while (end < item.len() && item.charAt(end) != ' ' && item.charAt(end) != '\t' && item.charAt(end) != '\n') {
+        end++
+    }
+
+    return item.substring(0, end)
+}
+
+// Whether word appears in sql as a keyword of its own, outside quotes.
+private fn hasWord(sql: string, word: string): bool {
+    let upper: string = sql.toUpper()
+    let i: int = 0
+    while (i < upper.len()) {
+        let ch: char = upper.charAt(i)
+        if (ch == '\'' || ch == '"' || ch == '`' || ch == '[') {
+            i = skipQuoted(upper, i)
+            continue
+        }
+
+        if (wordChar(ch)) {
+            let start: int = i
+            while (i < upper.len() && wordChar(upper.charAt(i))) {
+                i++
+            }
+
+            if (upper.substring(start, i) == word) {
+                return true
+            }
+
+            continue
+        }
+
+        i++
+    }
+
+    return false
+}
+
+private fn wordChar(ch: char): bool {
+    return (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
+}
+
+private fn literal(text: string): string {
+    return "'" + text.replace("'", "''") + "'"
 }
 
 // A pooled SQLite connection can hold the schema as it was before another connection altered it, and SQLite's

@@ -1,0 +1,105 @@
+import "fmt"
+import "http"
+import "json"
+import "@/http/request"
+import "@/http/response"
+import "@/routing/route"
+import "@/testing/http" as "test"
+import "@/validation/validator"
+
+struct Person {
+    id: long
+}
+
+struct Note {
+    title: string `validate:"required|string|max:10"`
+}
+
+fn who(req: http.HttpRequest): Person? {
+    if (req.headers.get("authorization") != "Bearer secret") {
+        return null
+    }
+
+    return Person { id: 7 }
+}
+
+fn gate(req: http.HttpRequest, me: Person, ability: string): void throws Exception {
+    response.abortUnless(ability == "notes.view", 403)
+}
+
+fn show(req: http.HttpRequest, me: Person): http.HttpResponse {
+    return response.ok({ note: req.params.get("note"), by: me.id, sort: request.query(req, "sort") })
+}
+
+fn store(req: http.HttpRequest, me: Person): http.HttpResponse throws Exception {
+    let input = validator.validate(req, Note {})
+    return response.created({ title: input.title, method: req.method })
+}
+
+fn stamped(req: http.HttpRequest, next: route.Handler): http.HttpResponse {
+    let res: http.HttpResponse = next(req)
+    res.headers = http.header(res.headers, "X-Stamp", "yes")
+    return res
+}
+
+fn main(): void {
+    route.aroundEverything([stamped])
+    route.get("/ping", fn(req: http.HttpRequest): http.HttpResponse {
+        return response.ok({ ok: true, agent: req.headers.get("x-agent") })
+    })
+
+    let api = route.guard(who)
+        .prefix("/api")
+        .authorizeWith(gate)
+    api.get("/notes/:note", show).can("notes.view")
+    api.post("/notes", store)
+    api.patch("/notes/:note", store)
+    api.put("/notes/:note", store)
+    api.delete("/notes/:note", show).can("notes.delete")
+
+    let ping = test.get("/ping", headers: http.header("", "X-Agent", "suite"))
+    ping.assertStatus(200)
+    assert(ping.json()["ok"].asBool())
+    assert(ping.json()["agent"].asString() == "suite")
+    assert(ping.header("x-stamp") == "yes")
+    assert(ping.header("Content-Type") == "application/json")
+
+    test.get("/api/notes/4").assertStatus(401)
+
+    let shown = test.get("/api/notes/4?sort=title", token: "secret")
+    shown.assertStatus(200)
+    assert(shown.json()["note"].asString() == "4")
+    assert(shown.json()["by"].asInt() == 7)
+    assert(shown.json()["sort"].asString() == "title")
+
+    test.delete("/api/notes/4", token: "secret").assertStatus(403)
+
+    let made = test.post("/api/notes", { title: "groceries" }, token: "secret")
+    made.assertStatus(201)
+    assert(made.json()["title"].asString() == "groceries")
+
+    let invalid = test.post("/api/notes", { title: "far too long a title" }, token: "secret")
+    invalid.assertStatus(422)
+    assert(invalid.json()["errors"]["title"].len() == 1)
+    test.post("/api/notes", token: "secret").assertStatus(422)
+
+    assert(test.patch("/api/notes/4", { title: "a" }, token: "secret").json()["method"].asString() == "PATCH")
+    assert(test.put("/api/notes/4", { title: "a" }, token: "secret").json()["method"].asString() == "PUT")
+
+    let missing = test.get("/nowhere")
+    missing.assertStatus(404)
+    test.get("/api/notes/", token: "secret").assertStatus(404)
+
+    route.fallback(fn(req: http.HttpRequest): http.HttpResponse {
+        return http.response(200, "<p>app</p>", "text/html; charset=utf-8")
+    })
+    let page = test.get("/anything/else")
+    page.assertStatus(200)
+    assert(page.body == "<p>app</p>" && page.header("x-stamp") == "yes")
+
+    let raw =
+        test.request("POST", "/api/notes", "{\"title\":\"raw\"}", http.header("", "Authorization", "Bearer secret"))
+    let echoed: json.Value = json.decode(raw.body)
+    assert(raw.status == 201 && echoed["title"].asString() == "raw")
+    fmt.println("ok")
+}

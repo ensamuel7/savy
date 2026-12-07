@@ -11,6 +11,7 @@ Savy is a full-stack web framework for Dex: routes, controllers, models, migrati
 - [Foundation: the application](#foundation-the-application)
 - [Configuration and the environment](#configuration-and-the-environment)
 - [Routing](#routing)
+  - [Testing](#testing)
 - [HTTP](#http)
 - [Database](#database)
   - [The connection pool](#the-connection-pool)
@@ -72,7 +73,7 @@ Two details:
 
 Configuration is one flat map of strings keyed by dotted names, such as `app.name` or `database.connections.sqlite.database`. The config files call `config.set` while the app boots. Nothing should call it once requests are being served, since the map is not locked. `config.get`, `config.integer` and `config.boolean` read it with a fallback; `config.boolean` is true only for the text `"true"`.
 
-`env.load` reads a `.env` file into the values `env.get` falls back to. It skips blank lines and `#` comments, accepts an `export ` prefix, strips matching single or double quotes, and cuts an unquoted value at ` #`. A variable already set in the process environment wins over the file, so a deployment can override any value without editing it. `env.boolean` accepts `true`, `1`, `yes` and `on`.
+`env.load` reads a `.env` file into the values `env.get` falls back to. It skips blank lines and `#` comments, accepts an `export ` prefix, strips matching single or double quotes, and cuts an unquoted value at ` #`. A variable already set in the process environment wins over the file, so a deployment can override any value without editing it. `env.boolean` accepts `true`, `1`, `yes` and `on`. `env.set` records a value that wins over both, which is how a test suite points the app at its own database before it boots.
 
 ## Routing
 
@@ -83,6 +84,12 @@ Routes are kept in a list as they are registered: method, full path and handler.
 `route.serve` hands every route to Dex's `http` module and starts listening. Each handler is wrapped in `rescued`: an exception that escapes a handler, such as a database error, is printed with the method and path and answered with a 500 JSON error, rather than ending the server.
 
 `route.guard(check)` builds a `Guarded<C>`, a small router whose handlers take a second argument, the context `check` returns for the request (typically the signed-in user). If `check` returns null the request is answered 401 and the handler never runs. A guarded router can take a prefix and extra middleware, which wrap the guard.
+
+### Testing
+
+`testing/http.dx`
+
+`route.dispatch(req)` answers an `http.HttpRequest` the way the server would: it walks the routes in registration order, matches the method and the path segment by segment (a `:name` segment takes any one non-empty segment and fills `req.params`), and calls the handler wrapped as `serve` wraps it, in the middleware around everything and in `rescued`. A path nothing matches goes to the fallback, then to the server's own 404 body. `savy/testing/http` builds the request from a path, query string, JSON body, bearer token and header block, dispatches it, and returns a `TestResponse` with `assertStatus`, `json()` and a case-insensitive `header(name)`. Nothing listens on a port, so a test runs its requests one after another in its own process.
 
 ## HTTP
 
@@ -269,7 +276,9 @@ schema.create("users", fn(table: &schema.Blueprint): void {
 
 A column's type is stored abstractly and written per dialect when the table is created, so `id` is `INTEGER PRIMARY KEY AUTOINCREMENT` on SQLite, `BIGSERIAL PRIMARY KEY` on Postgres and `BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY` on MySQL; `json` is `JSONB`, `JSON` or `TEXT`; and so on. `timestamps()` adds nullable `created_at` and `updated_at`. `constrained()` makes a `foreignId` reference a table's `id`, `users` for `user_id` unless another table is named; foreign keys are written as table constraints after the columns. A `default` value is written as a quoted literal, which every database reads as the column's type. Indexes are created after the table. Names are quoted with backticks on MySQL and double quotes elsewhere.
 
-`schema.table` alters an existing table: it adds the new columns, changes those marked `change()` (`ALTER COLUMN ... TYPE ... USING` with the nullability and default on Postgres, `MODIFY COLUMN` on MySQL; SQLite has no in-place change and throws), renames those named by `renameColumn` and drops those named by `dropColumn`. On SQLite it first reads `sqlite_master`: a pooled connection can hold the schema from before another connection altered the table, and SQLite's `DROP COLUMN` and `RENAME COLUMN` then report "no such column" rather than reading it again. `hasTable` asks `sqlite_master` on SQLite and `information_schema.tables` elsewhere, in the current schema only: Postgres lists every schema there, information_schema's own views among them, so `hasTable("columns")` was true on any database.
+`schema.table` alters an existing table: it adds the new columns, changes those marked `change()` (`ALTER COLUMN ... TYPE ... USING` with the nullability and default on Postgres, `MODIFY COLUMN` on MySQL, a table rebuild on SQLite, described below), renames those named by `renameColumn` and drops those named by `dropColumn`. On SQLite it first reads `sqlite_master`: a pooled connection can hold the schema from before another connection altered the table, and SQLite's `DROP COLUMN` and `RENAME COLUMN` then report "no such column" rather than reading it again. `hasTable` asks `sqlite_master` on SQLite and `information_schema.tables` elsewhere, in the current schema only: Postgres lists every schema there, information_schema's own views among them, so `hasTable("columns")` was true on any database.
+
+SQLite's `change()` follows SQLite's documented rebuild (`schema.rebuild`): it reads the table's `CREATE TABLE` text and its index and trigger SQL from `sqlite_master`, splits the column list at top-level commas (outside quotes and parentheses), and replaces the one item whose leading name is the column with the new definition, adding `UNIQUE` when the old one had it. Every other item, the `FOREIGN KEY` table constraints and anything after the closing parenthesis stay byte for byte. It creates `<table>__rebuild` from that text, copies the rows by column name, drops the table, renames the new one with `legacy_alter_table` on (so the rename does not re-check views and triggers against a schema the table is briefly missing from), puts back the `sqlite_sequence` value so an `AUTOINCREMENT` id is never reused, and runs the index and trigger SQL again. The text, not `pragma_table_info`, is the source because it keeps what the pragmas drop: `AUTOINCREMENT`, quoted names, `ON DELETE` actions and table options. Migrations run in `connection.schemaTransaction`, which on SQLite turns `foreign_keys` off before `BEGIN` and runs `PRAGMA foreign_key_check` before `COMMIT`: the pragma is ignored inside a transaction, and with foreign keys on, `DROP TABLE` on a parent deletes its rows through each child's `ON DELETE` action (`defer_foreign_keys` defers the checks but not the actions). A `change()` outside any transaction runs in a `schemaTransaction` of its own; inside an ordinary transaction, on a table another table references, it throws rather than cascade.
 
 An app's `database/migrations.dx` registers each migration, oldest first, with `migration.add(name, up, down)`. The migrator keeps a `migrations` table (created on first use) of names and batch numbers:
 
@@ -289,6 +298,12 @@ While a migration runs, `schema.record(true)` has `create`, `table`, `drop`, `dr
 It runs only when `app.env` is not `production` and the models folder exists, so a deployed binary never writes source. `database/synced-migrations` (`database.synced`) holds the migrations already applied to the models. It is started with every migration the app has at that moment, which the hand-written models are taken to have, so a fresh database migrating from nothing replays none of them; a migration in it is not applied again, which is what keeps `migrate:fresh`, a new clone or a second machine from replaying every change. `rollback` applies the reverted migration's `down` changes and takes it off the list; `reset` and `fresh` leave both the models and the list alone.
 
 `models:check` reads each model's table through `database/inspect.dx` and lists the columns no field reads. `inspect.columns` describes a table from `pragma_table_info` and `pragma_foreign_key_list` on SQLite and `information_schema` elsewhere: each column's type, length, nullability, whether it has a default, and the table a foreign key references.
+
+#### Generators
+
+`console/make.dx`
+
+`make:migration`, `make:model`, `make:controller` and `make:repository` write files from line lists, as `make:request` does, and throw rather than overwrite. Each folder is a config key (`database.migrations`, `database.models`, `database.repositories`, `http.controllers`), and the generated imports are built from the same keys. A migration's stamp is `time.format(time.unixNow(), "%Y_%m_%d_%H%M%S")`, moved past the newest stamp already in the folder, since migrations run in name order and two made in one second would otherwise sort by name. Its body comes from the name: `create_X[_table]` creates `X` with `id()` and `timestamps()`; `add_Y_to_X[_table]` adds a nullable string `Y` to `X` and drops it in `down`. A generated model already has the `id` and timestamp fields, so the create migration's model sync finds nothing to add. `make:controller` takes the model from `--model` or its own name without `Controller`, writes the repository when it is missing, and prints the `make:request` to run when `Save<Model>` is not in the requests file yet.
 
 ## Validation
 
