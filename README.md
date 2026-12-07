@@ -1,8 +1,8 @@
 # Savy
 
-A Laravel-style framework for Dex. Routing, typed models, queues, broadcasting, auth and more, compiled to a single native binary.
+A full-stack web framework for Dex: routes, controllers, models, migrations, queues, events, notifications and broadcasting, compiled to a single native binary.
 
-This repository is the framework, as `laravel/framework` is for Laravel. Start a new app from [savy-app](https://github.com/ensamuel7/savy-app), the skeleton, as you would from `laravel/laravel`. [BridgeBoard](https://github.com/ensamuel7/bridgeboard) is a full app built on it.
+This repository is the framework itself. Start a new app from [savy-app](https://github.com/ensamuel7/savy-app), the skeleton. [BridgeBoard](https://github.com/ensamuel7/bridgeboard) is a full app built on it.
 
 ```dex
 import "savy/routing/route"
@@ -52,7 +52,7 @@ myapp/
 
 ## Batteries included
 
-Each part of Savy matches a Laravel component and is imported by its path.
+Each part of Savy is a module, imported by its path.
 
 **Requests and responses**
 
@@ -61,7 +61,7 @@ Each part of Savy matches a Laravel component and is imported by its path.
 - `savy/http/request` Reads JSON, form and query input.
 - `savy/http/response` JSON responses with the right status.
 - `savy/http/resource` Shapes models for the API, one or a collection.
-- `savy/validation/validator` Rules on struct fields, with Laravel's 422 errors.
+- `savy/validation/validator` Rules on struct fields, with 422 errors listing each field's messages.
 - `savy/http/client` Outgoing requests with tokens, timeouts and retries.
 
 **Data**
@@ -75,7 +75,7 @@ Each part of Savy matches a Laravel component and is imported by its path.
 
 **Users and security**
 
-- `savy/auth/warden` API tokens with abilities and expiry, like Sanctum.
+- `savy/auth/warden` API tokens with abilities and expiry.
 - `savy/auth/permission` Roles and permissions, per team, checked by `.can()` on a route.
 - `savy/hashing/hash` Password hashing.
 - `savy/encryption/crypt` Encryption with the app's key.
@@ -89,7 +89,7 @@ Each part of Savy matches a Laravel component and is imported by its path.
 - `savy/events/event` Events and listeners, run now or queued.
 - `savy/mail/mail` Email over SMTP, sent now or queued.
 - `savy/notifications/notify` Notifications by mail, database or broadcast.
-- `savy/broadcasting/broadcast` Live events over WebSockets, for Laravel Echo or LiveThing.
+- `savy/broadcasting/broadcast` Live events over WebSockets, for any Pusher client or LiveThing.
 
 **Support**
 
@@ -102,6 +102,8 @@ Each part of Savy matches a Laravel component and is imported by its path.
 Where a part has more than one backend, each lives in its `drivers/` folder, such as `cache/drivers/redisDriver.dx`. Your app talks to the part; configuration picks the driver.
 
 Queries are built with [dexqu](https://github.com/ensamuel7/dex-modules/tree/main/dexqu). Names are quoted, values are bound, and the SQL fits SQLite, Postgres or MySQL.
+
+[Emmanuel Sunday Akomaning](https://github.com/duixe) built many of the first-party libraries Savy is built on, such as dexqu (queries) and the Redis client. Thank you, Sunday.
 
 ## Requirements
 

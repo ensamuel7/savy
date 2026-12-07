@@ -187,8 +187,8 @@ th{color:var(--heading);font-weight:600}
 <main>
 <section id="introduction">
   <h1>Savy</h1>
-  <p class="tagline">A web framework for Dex in the shape of Laravel: routes, controllers, middleware, guards, config, a query builder, models and migrations, compiled to one native binary.</p>
-  <p>Savy is to a Dex app what <code>laravel/framework</code> is to a Laravel one. The app is its own project, laid out the way a Laravel app is, and requires Savy as a package. Everything compiles together, so there is no runtime to install and no interpreter between a request and your code.</p>
+  <p class="tagline">A full-stack web framework for Dex: routes, controllers, models, migrations, queues, events, notifications and broadcasting, compiled to one native binary.</p>
+  <p>Savy is the framework a Dex app is built on. The app is its own project, with a folder for each kind of file, and requires Savy as a package. Everything compiles together, so there is no runtime to install and no interpreter between a request and your code.</p>
 <pre><code>import "savy/routing/route"
 import "@/app/http/controllers/userController" as "UserController"
 import "@/app/http/middleware/auth"
@@ -204,7 +204,7 @@ fn register(): void {
 
 <section id="install">
   <h2>Getting started</h2>
-  <p>Savy needs dex 0.9.64. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, the way a Laravel project starts from <code>laravel/laravel</code>:</p>
+  <p>Savy needs dex 0.9.64. Start from the app skeleton, <a href="https://github.com/ensamuel7/savy-app">savy-app</a>, which has the folders, config and first models in place:</p>
 <pre class="plain"><code>git clone https://github.com/ensamuel7/savy-app myapp
 cd myapp
 cp .env.example .env
@@ -223,7 +223,7 @@ curl -H "Authorization: Bearer 1|..." localhost:8000/api/users   # 200</code></p
 
 <section id="structure">
   <h2>App structure.</h2>
-  <p>A Savy app is laid out like a Laravel app. If you know one, you know your way around the other.</p>
+  <p>A Savy app keeps each kind of file in its own folder, so you always know where to look.</p>
 <pre class="plain"><code>myapp/
 ├── .env                        Local settings. Copied from .env.example.
 ├── dex.mod                     The module and its dependencies.
@@ -269,7 +269,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
 
 <section id="framework">
   <h2>Batteries included.</h2>
-  <p>Each part of Savy matches a Laravel component and is imported by its path.</p>
+  <p>Each part of Savy is a module, imported by its path.</p>
   <h3>Requests and responses</h3>
   <ul class="parts">
     <li><code>savy/foundation/app</code> Boots the app and runs its commands.</li>
@@ -277,7 +277,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
     <li><code>savy/http/request</code> Reads JSON, form and query input.</li>
     <li><code>savy/http/response</code> JSON responses with the right status.</li>
     <li><code>savy/http/resource</code> Shapes models for the API, one or a collection.</li>
-    <li><code>savy/validation/validator</code> Rules on struct fields, with Laravel's 422 errors.</li>
+    <li><code>savy/validation/validator</code> Rules on struct fields, with 422 errors listing each field's messages.</li>
     <li><code>savy/http/client</code> Outgoing requests with tokens, timeouts and retries.</li>
   </ul>
   <h3>Data</h3>
@@ -291,7 +291,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
   </ul>
   <h3>Users and security</h3>
   <ul class="parts">
-    <li><code>savy/auth/warden</code> API tokens with abilities and expiry, like Sanctum.</li>
+    <li><code>savy/auth/warden</code> API tokens with abilities and expiry.</li>
     <li><code>savy/auth/permission</code> Roles and permissions, per team, checked by <code>.can()</code> on a route.</li>
     <li><code>savy/hashing/hash</code> Password hashing.</li>
     <li><code>savy/encryption/crypt</code> Encryption with the app's key.</li>
@@ -304,7 +304,7 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
     <li><code>savy/events/event</code> Events and listeners, run now or queued.</li>
     <li><code>savy/mail/mail</code> Email over SMTP, sent now or queued.</li>
     <li><code>savy/notifications/notify</code> Notifications by mail, database or broadcast.</li>
-    <li><code>savy/broadcasting/broadcast</code> Live events over WebSockets, for Laravel Echo or LiveThing.</li>
+    <li><code>savy/broadcasting/broadcast</code> Live events over WebSockets, for any Pusher client or LiveThing.</li>
   </ul>
   <h3>Support</h3>
   <ul class="parts">
@@ -334,12 +334,12 @@ require github.com/ensamuel7/dex-modules/livething v0.2.0 // indirect</code></pr
     └── drivers/
         ├── pusherDriver.dx
         └── livethingDriver.dx</code></pre>
-  <p>File names are lowercase, as Dex module names are. To use a capitalized name like Laravel's facades, alias the import: <code>import "savy/database/db" as "DB"</code>.</p>
+  <p>File names are lowercase, as Dex module names are. To use a capitalized name, alias the import: <code>import "savy/database/db" as "DB"</code>.</p>
 </section>
 
 <section id="configuration">
   <h2>Configuration</h2>
-  <p><code>.env</code> holds what differs between machines. A variable already set in the environment wins over the file, as it does in Laravel, so a container or a CI job can override any of it.</p>
+  <p><code>.env</code> holds what differs between machines. A variable already set in the environment wins over the file, so a container or a CI job can override any of it.</p>
 <pre class="plain"><code>APP_NAME=Savy
 APP_PORT=8000
 DB_CONNECTION=sqlite
@@ -352,7 +352,7 @@ fn load(): void {
     config.set("app.name", env.get("APP_NAME", "Savy"))
     config.set("app.port", env.get("APP_PORT", "8000"))
 }</code></pre>
-  <p>Read a setting anywhere with <code>config.get("app.name")</code>, <code>config.integer("app.port", 8000)</code> or <code>config.boolean("app.debug")</code>. <code>env.get</code>, <code>env.integer</code> and <code>env.boolean</code> read <code>.env</code> the same way, but as in Laravel, only config files should: the rest of the app reads config.</p>
+  <p>Read a setting anywhere with <code>config.get("app.name")</code>, <code>config.integer("app.port", 8000)</code> or <code>config.boolean("app.debug")</code>. <code>env.get</code>, <code>env.integer</code> and <code>env.boolean</code> read <code>.env</code> the same way, but only config files should: the rest of the app reads config.</p>
   <h3>The server</h3>
   <p><code>serve</code> reads three settings for how it serves:</p>
   <table>
@@ -366,7 +366,7 @@ fn load(): void {
 
 <section id="bootstrap">
   <h2>Booting the app</h2>
-  <p><code>bootstrap/app.dx</code> says what the app is made of, in the style of Laravel 11's <code>bootstrap/app.php</code>:</p>
+  <p><code>bootstrap/app.dx</code> says what the app is made of, in one chain:</p>
 <pre><code>import "savy/foundation/app"
 import "@/config/app" as "appConfig"
 import "@/config/database"
@@ -467,7 +467,7 @@ fn check(req: http.HttpRequest, next: route.Handler): http.HttpResponse throws E
 
 <section id="guards">
   <h2>Guards</h2>
-  <p>Middleware can let a request through or refuse it, but it cannot tell the handler <em>who</em> is asking. A guard can. It reads the request and returns who is asking, or <code>null</code> to refuse. The skeleton's guard is Laravel's token guard: the user whose <code>api_token</code> the request carries.</p>
+  <p>Middleware can let a request through or refuse it, but it cannot tell the handler <em>who</em> is asking. A guard can. It reads the request and returns who is asking, or <code>null</code> to refuse. The skeleton's guard is a token guard: the user whose <code>api_token</code> the request carries.</p>
 <pre><code>import "http"
 import "@/app/models/user" as "User"
 
@@ -479,7 +479,7 @@ fn user(req: http.HttpRequest): User? throws Exception {
 
     return User.where("api_token", header.substring(7, header.len())).first()
 }</code></pre>
-  <p>A guarded handler takes what the guard returned as its second argument, the way Laravel's <code>$request-&gt;user()</code> hands it over:</p>
+  <p>A guarded handler takes what the guard returned as its second argument:</p>
 <pre><code>fn show(req: http.HttpRequest, me: User): http.HttpResponse {
     return response.ok(me)
 }</code></pre>
@@ -607,7 +607,7 @@ fn show(req: http.HttpRequest): http.HttpResponse throws Exception {
     return response.ok(User.findOrFail(request.id(req, "id")))
 }</code></pre>
   <p>A user that does not exist is answered 404 by <code>findOrFail</code>, so the handler is the happy path only.</p>
-  <p>Import it under the controller's name and the routes read as Laravel's <code>[UserController::class, 'index']</code> do:</p>
+  <p>Import it under the controller's name and each route names its controller and function:</p>
 <pre><code>import "@/app/http/controllers/userController" as "UserController"
 
 route.get("/users", UserController.index)
@@ -635,7 +635,7 @@ let page: string = request.query(req, "page", "1")
 let name: string = request.input(req, "name")
 let all: json.Value = request.all(req)       // body, then the query string
 let token: string = request.bearerToken(req)</code></pre>
-  <p>A form body is decoded (<code>+</code> and <code>%XX</code>), and a key the body has wins over the same key in the query string, as in Laravel.</p>
+  <p>A form body is decoded (<code>+</code> and <code>%XX</code>), and a key the body has wins over the same key in the query string.</p>
   <h3>Partial updates</h3>
   <p><code>request.only</code> gives the keys named that the request sent, nulls included, and leaves out the rest, so a PATCH changes only what it was given:</p>
 <pre><code>let changes: json.Value = request.only(req, ["title", "description", "dueOn"])
@@ -673,7 +673,7 @@ fn store(req: http.HttpRequest, me: User): http.HttpResponse throws Exception {
 
 <section id="validation">
   <h2>Validation</h2>
-  <p>The input a route accepts is a struct, and its rules are tags on the fields, so what is accepted and how it is checked are written in one place. In Laravel's terms the struct is a form request:</p>
+  <p>The input a route accepts is a struct, and its rules are tags on the fields, so what is accepted and how it is checked are written in one place:</p>
 <pre><code>// app/http/requests/storeUser.dx
 struct StoreUser {
     name: string `validate:"required|string|max:255"`
@@ -715,14 +715,14 @@ DB_PASSWORD=secret</code></pre>
 
 <section id="queries">
   <h2>Queries</h2>
-  <p>There are two ways to start a query. <code>DB.table</code> takes a table name, as Laravel's <code>DB::table</code> does, and reads plain rows: JSON objects with every column. They can be returned from a controller as they are:</p>
+  <p>There are two ways to start a query. <code>DB.table</code> takes a table name and reads plain rows: JSON objects with every column. They can be returned from a controller as they are:</p>
 <pre><code>import "savy/database/db" as "DB"
 
 let rows: json.Value = DB.table("users").where("is_admin", true).orderBy("name").get()
 let ada: json.Value = DB.table("users").where("email", "ada@example.com").first()
 let name: string = ada["name"].asString()</code></pre>
   <p><code>first</code> and <code>find</code> give JSON <code>null</code> when no row matches (<code>ada.isNull()</code>). Integer, decimal and boolean columns arrive as numbers and booleans, everything else as strings. The table's columns are read from the database the first time it is named; a table that does not exist throws.</p>
-  <p><code>DB.model</code> takes a struct instead and reads each row into it, as Eloquent does. The table is the struct's name in snake_case and plural, as Eloquent works it out: <code>User</code> is <code>users</code>, <code>BlogPost</code> is <code>blog_posts</code>, <code>Category</code> is <code>categories</code>. A second argument names any other table, as <code>$table</code> does. The struct's fields are the columns, each the snake_case of its name (<code>createdAt</code> is <code>created_at</code>), or its <code>db</code> tag:</p>
+  <p><code>DB.model</code> takes a struct instead and reads each row into it. The table is the struct's name in snake_case and plural: <code>User</code> is <code>users</code>, <code>BlogPost</code> is <code>blog_posts</code>, <code>Category</code> is <code>categories</code>. A second argument names any other table. The struct's fields are the columns, each the snake_case of its name (<code>createdAt</code> is <code>created_at</code>), or its <code>db</code> tag:</p>
 <pre><code>struct User {
     id: long
     name: string
@@ -751,7 +751,7 @@ let matching: User[] = User.whereAny(["name ilike", "email ilike"], "%" + term +
 let newest: User = users.latest().firstOrFail()</code></pre>
   <p>Both kinds of query take the same methods, and each returns a new query, so a base query can be kept and narrowed two ways without the two interfering.</p>
   <h3>Joins and raw expressions</h3>
-  <p>As on Laravel's builder, <code>join</code> and <code>leftJoin</code> take the table, then the two columns and the operator between them. Given only two arguments, the second is the whole <code>ON</code> condition. Name the model's table with an alias to join it; its own fields are then read through the alias, so they never clash with a joined table's columns:</p>
+  <p><code>join</code> and <code>leftJoin</code> take the table, then the two columns and the operator between them. Given only two arguments, the second is the whole <code>ON</code> condition. Name the model's table with an alias to join it; its own fields are then read through the alias, so they never clash with a joined table's columns:</p>
 <pre><code>let grants: AccessGrant[] = DB.model(AccessGrant {}, "charger_access a")
     .join("chargers c", "c.id", "=", "a.charger_id")
     .leftJoin("drivers d", "a.subject_type = 'driver' AND d.id = a.subject_id")
@@ -762,7 +762,7 @@ let newest: User = users.latest().firstOrFail()</code></pre>
     .get()</code></pre>
   <p><code>selectRaw("&lt;expression&gt; as &lt;field&gt;")</code> reads one field of the struct from an expression, for a computed or joined column. <code>whereRaw</code> and <code>havingRaw</code> take SQL with <code>:name</code> placeholders and an object of bindings, as raw queries do. <code>groupBy</code> takes columns or expressions, and <code>count()</code> on a grouped query counts the groups.</p>
   <h3>Raw queries</h3>
-  <p>A query that is easier written as SQL, a report's aggregate for instance, goes through <code>DB.select</code>, Laravel's <code>DB::select</code>, which reads each row into the struct given, by column name. Each <code>:name</code> in the SQL is bound to that key of the bindings, typed as its value is, and a name may be written as often as the query needs it. An array value becomes one parameter per element, for <code>IN (:ids)</code>. Text in quotes and a <code>::type</code> cast are left as they are, and a name the bindings lack throws. A backtick string spans lines with nothing escaped, so the query is laid out as SQL is:</p>
+  <p>A query that is easier written as SQL, a report's aggregate for instance, goes through <code>DB.select</code>, which reads each row into the struct given, by column name. Each <code>:name</code> in the SQL is bound to that key of the bindings, typed as its value is, and a name may be written as often as the query needs it. An array value becomes one parameter per element, for <code>IN (:ids)</code>. Text in quotes and a <code>::type</code> cast are left as they are, and a name the bindings lack throws. A backtick string spans lines with nothing escaped, so the query is laid out as SQL is:</p>
 <pre><code>struct DailyEnergy {
     day: string
     wattHours: long
@@ -813,7 +813,7 @@ let weeks: Week[] = DB.rows(Week {}, byWeek)</code></pre>
   </table>
   <p>A model query takes the same expressions in <code>whereExpr</code>: <code>Task.whereExpr(q.date(q.col("completed_at")).eq(q.text(today)))</code>. For a series of days or weeks, read the counts grouped and fill the gaps in code rather than with <code>generate_series</code>.</p>
   <h3>Pagination</h3>
-  <p><code>paginate</code> reads one page in place of <code>get</code>, the page the request's <code>?page=</code> names, as Laravel's <code>paginate()</code>. The request's <code>?perPage=</code> picks how many rows a page holds, the second argument when it gives none, and never more than the third, 100 unless named, so a client cannot ask for the whole table at once. It runs two queries, the count and the page, and loads the relationships <code>with()</code> named for that page's rows only:</p>
+  <p><code>paginate</code> reads one page in place of <code>get</code>, the page the request's <code>?page=</code> names. The request's <code>?perPage=</code> picks how many rows a page holds, the second argument when it gives none, and never more than the third, 100 unless named, so a client cannot ask for the whole table at once. It runs two queries, the count and the page, and loads the relationships <code>with()</code> named for that page's rows only:</p>
 <pre><code>fn index(req: http.HttpRequest): http.HttpResponse throws Exception {
     return response.ok(User.orderBy("name").paginate(req, 15))
 }</code></pre>
@@ -827,7 +827,7 @@ let weeks: Week[] = DB.rows(Week {}, byWeek)</code></pre>
 }</code></pre>
   <p>A page past the last has no rows. A page that is not a number, or below 1, is page 1, and a <code>perPage</code> that is not a number, or below 1, is the default.</p>
   <h3>Choosing columns</h3>
-  <p><code>select</code> reads only the columns named, as Laravel's <code>select()</code>. The struct still comes back whole: a field whose column was not named is empty. A column no field maps to throws <code>Unknown column</code>.</p>
+  <p><code>select</code> reads only the columns named. The struct still comes back whole: a field whose column was not named is empty. A column no field maps to throws <code>Unknown column</code>.</p>
 <pre><code>let names: User[] = users.select(["id", "name"]).orderBy("name").get()</code></pre>
   <h3>Writing</h3>
 <pre><code>let id: long = users.insert({ name: "Ada", email: "ada@example.com" })
@@ -871,7 +871,7 @@ fn query(): builder.Query&lt;User&gt; {
 }
 
 forward query()</code></pre>
-  <p><code>forward query()</code> hands the model's query every call the model does not declare itself. Import the model under its name and it reads like Eloquent: <code>User.where(...)</code>, <code>User.findOrFail(1)</code>, <code>User.create({ ... })</code>, <code>User.with(["posts"]).paginate(req, 15)</code>, each of them <code>User.query()</code> and then the call. The model declares only its struct, its <code>query()</code> and its relationships: <code>find</code>, <code>first</code>, <code>get</code>, <code>paginate</code>, <code>count</code>, <code>create</code>, <code>updateOrFail</code> and the rest all come from the query. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response: what Laravel's <code>$hidden</code> is for. A field tagged <code>db:"-"</code> is not a column: it holds a relationship.</p>
+  <p><code>forward query()</code> hands the model's query every call the model does not declare itself. Import the model under its name and every query starts from it: <code>User.where(...)</code>, <code>User.findOrFail(1)</code>, <code>User.create({ ... })</code>, <code>User.with(["posts"]).paginate(req, 15)</code>, each of them <code>User.query()</code> and then the call. The model declares only its struct, its <code>query()</code> and its relationships: <code>find</code>, <code>first</code>, <code>get</code>, <code>paginate</code>, <code>count</code>, <code>create</code>, <code>updateOrFail</code> and the rest all come from the query. Only the fields are read back, so a column no field names, such as <code>api_token</code>, never leaves the database in a response. A field tagged <code>db:"-"</code> is not a column: it holds a relationship.</p>
   <p>Each field reads the column named in snake_case: <code>isAdmin</code> is <code>is_admin</code>, <code>createdAt</code> is <code>created_at</code>. For any other name, tag the field: <code>isAdmin: bool `db:"admin_flag"`</code>. JSON responses use the field name, so the API returns <code>isAdmin</code>.</p>
   <p>A name the table does not have fails before any SQL runs, naming the model, the column and the nearest one: <code>Model [Task] has a field "titel", but the tasks table has no column "titel". Did you mean "title"?</code> Every field is checked on a model's first query, and so are the keys <code>create</code>, <code>update</code>, <code>updateOrFail</code>, <code>insert</code> and <code>upsert</code> write and the columns <code>where</code>, <code>whereIn</code>, <code>whereNull</code> and <code>orderBy</code> name when they can only be the model's own: unqualified on a query with no joins, or qualified by the model's table or alias. A computed field is not a column: the query reads it with <code>selectRaw("... AS field")</code>, or it is tagged <code>db:"-"</code> and set in code; a write leaves such a field out rather than failing. Tables are read once per process and again after a migration or any <code>CREATE</code>, <code>ALTER</code> or <code>DROP</code>, so later queries cost no extra round trip. A request that hits the error answers 500 with no detail, and with the message under <code>app.debug</code>; the log always has it.</p>
   <p>A column that may be <code>NULL</code> is an optional field: <code>dueOn: string?</code>, <code>goalId: long?</code>, <code>points: int?</code>. <code>NULL</code> reads as <code>null</code>, it encodes as JSON <code>null</code>, and an absent optional written back, in <code>create</code>, <code>update</code> or <code>updateOrFail</code>, stores <code>NULL</code>. A <code>belongsTo</code> through a null key leaves its relationship <code>null</code>.</p>
@@ -902,7 +902,7 @@ let admins: User[] = User.admins().orderBy("name").get()</code></pre>
 
 <section id="relationships">
   <h2>Relationships</h2>
-  <p>Define a model's relationships in its <code>relations</code> function, one line each, as Laravel's relationship methods. Give each a field of the same name, tagged <code>db:"-"</code>, for Savy to fill.</p>
+  <p>Define a model's relationships in its <code>relations</code> function, one line each. Give each a field of the same name, tagged <code>db:"-"</code>, for Savy to fill.</p>
 <pre><code>// app/models/user.dx
 import "savy/database/relation"
 import "@/app/models/post" as "Post"
@@ -945,23 +945,23 @@ fn relations(r: builder.Relations&lt;Post&gt;): void throws Exception {
     <tr><td><code>relation.belongsTo(r, "author", User.query())</code></td><td>A post's author</td><td>posts.<code>author_id</code></td></tr>
     <tr><td><code>relation.belongsToMany(r, "roles", Role.query())</code></td><td>A user's roles</td><td>pivot <code>role_user</code>, with <code>user_id</code> and <code>role_id</code></td></tr>
   </table>
-  <p>The keys follow Laravel's conventions, worked out from the model names. Pass them when yours differ: <code>relation.belongsTo(r, "author", User.query(), "user_id")</code>, or <code>relation.belongsToMany(r, "roles", Role.query(), "user_roles", "member_id", "role_id")</code>. The related query can be narrowed and ordered, as <code>Post.latest()</code> is above, and each row's share keeps that order.</p>
+  <p>The keys are worked out from the model names. Pass them when yours differ: <code>relation.belongsTo(r, "author", User.query(), "user_id")</code>, or <code>relation.belongsToMany(r, "roles", Role.query(), "user_roles", "member_id", "role_id")</code>. The related query can be narrowed and ordered, as <code>Post.latest()</code> is above, and each row's share keeps that order.</p>
   <h3>Eager loading</h3>
   <p>Name the relationships to load with <code>with()</code>. Each one costs one more query, however many rows there are, so users with their posts and roles is three queries:</p>
 <pre><code>let users: User[] = User.with(["posts", "roles"]).orderBy("name").get()
 users[0].posts</code></pre>
-  <p>For rows you already have, <code>load</code> does the same, as Laravel's <code>$users-&gt;load("posts")</code>:</p>
+  <p>For rows you already have, <code>load</code> does the same:</p>
 <pre><code>User.load(users, ["posts", "roles"])</code></pre>
   <p>A relationship is only ever loaded for a list at once, so there is no N+1 to fall into: one not asked for is empty, never a query per row. One the model does not define throws <code>Call to undefined relationship [comments] on model [User]</code>.</p>
   <h3>Nested relationships</h3>
-  <p>A dotted name loads through a relationship, as Laravel's <code>with("posts.author")</code>: the users' posts, then those posts' authors, each by its own model, one query a level.</p>
+  <p>A dotted name loads through a relationship: <code>with(["posts.author"])</code> loads the users' posts, then those posts' authors, each by its own model, one query a level.</p>
 <pre><code>let users: User[] = User.with(["posts.author", "roles"]).get()
 users[0].posts[0].author          // a User?
 
 let posts: Post[] = Post.with(["author.posts"]).get()   // as deep as you like</code></pre>
   <p>Names that share a start load it once: <code>["posts", "posts.author"]</code> is one query for the posts and one for their authors.</p>
   <h3>Constraining eager loads</h3>
-  <p><code>withConstraint</code> narrows a relationship for one query, as Laravel's <code>with(["posts" =&gt; fn ($q) =&gt; ...])</code>. A constraint takes <code>select</code>, <code>where</code>, <code>orderBy</code>, <code>latest</code>, <code>oldest</code> and <code>with</code>. Its order replaces the one the model gives; its conditions are added.</p>
+  <p><code>withConstraint</code> narrows a relationship for one query. A constraint takes <code>select</code>, <code>where</code>, <code>orderBy</code>, <code>latest</code>, <code>oldest</code> and <code>with</code>. Its order replaces the one the model gives; its conditions are added.</p>
 <pre><code>import "savy/database/query"
 
 let users: User[] = User.select(["name", "email"])
@@ -974,7 +974,7 @@ let users: User[] = User.select(["name", "email"])
 
 <section id="resources">
   <h2>Resources</h2>
-  <p>The shape the API gives a model is a struct in <code>app/http/resources/</code>, with a <code>make</code> function that shapes one row, as Laravel's <code>UserResource::make($user)</code>:</p>
+  <p>The shape the API gives a model is a struct in <code>app/http/resources/</code>, with a <code>make</code> function that shapes one row:</p>
 <pre><code>struct UserResource {
     id: long
     name: string
@@ -993,7 +993,7 @@ return response.ok(resource.collection(users, UserResource.make))</code></pre>
   <p>A page of rows keeps its paging through <code>resource.paginated</code>, as <code>UserResource::collection($users-&gt;paginate())</code>:</p>
 <pre><code>let users = User.with(["posts"]).paginate(req, 15)
 return response.ok(resource.paginated(users, UserResource.make))</code></pre>
-  <p>A resource can use another for a relationship, as a Laravel resource returns <code>PostResource::collection($this-&gt;posts)</code>:</p>
+  <p>A resource can use another for a relationship:</p>
 <pre><code>struct UserResource {
     id: long
     name: string
@@ -1034,7 +1034,7 @@ fn register(): void {
     }
 }</code></pre>
   <p>The folder is read when the app is built, so a file added later needs a rebuild, as any code does. A file without an <code>up</code> and a <code>down</code> is an error that names it.</p>
-  <p>Which have run is kept in a <code>migrations</code> table, in batches, as Laravel keeps it. Each runs in a transaction, so one that fails part-way leaves the schema as it was on databases whose DDL is transactional (SQLite and Postgres). On SQLite, <code>migrate</code> ends with <code>PRAGMA optimize</code>, which runs <code>ANALYZE</code> on tables whose statistics are missing or out of date, so the planner picks the index a query was written for. Migrating runs on every deploy, so the statistics keep up with the data.</p>
+  <p>Which have run is kept in a <code>migrations</code> table, in batches. Each runs in a transaction, so one that fails part-way leaves the schema as it was on databases whose DDL is transactional (SQLite and Postgres). On SQLite, <code>migrate</code> ends with <code>PRAGMA optimize</code>, which runs <code>ANALYZE</code> on tables whose statistics are missing or out of date, so the planner picks the index a query was written for. Migrating runs on every deploy, so the statistics keep up with the data.</p>
   <h3>Columns</h3>
   <p><code>id</code>, <code>string</code>, <code>text</code>, <code>integer</code>, <code>bigInteger</code>, <code>boolean</code>, <code>double</code>, <code>decimal</code>, <code>json</code>, <code>date</code>, <code>timestamp</code>, <code>timestamps</code>, <code>softDeletes</code>, <code>rememberToken</code> and <code>foreignId</code>, each written for the connection's database. After a column: <code>nullable</code>, <code>unique</code>, <code>index</code>, <code>default</code>, and on a <code>foreignId</code>, <code>constrained</code>, <code>cascadeOnDelete</code> and <code>nullOnDelete</code>.</p>
   <h3>Indexes</h3>
@@ -1067,7 +1067,7 @@ import "@/app/models/user" as "User"
 fn run(): void throws Exception {
     User.create({ name: "Ada Lovelace", email: "ada@example.com", password: hash.make("password"), isAdmin: true })
 }</code></pre>
-  <p><code>database/seeders/databaseSeeder.dx</code> is the one <code>db:seed</code> runs. It calls the others in order, as Laravel's <code>$this-&gt;call([...])</code>:</p>
+  <p><code>database/seeders/databaseSeeder.dx</code> is the one <code>db:seed</code> runs. It calls the others in order:</p>
 <pre><code>import "@/database/seeders/userSeeder"
 import "@/database/seeders/postSeeder"
 
@@ -1079,7 +1079,7 @@ fn run(): void throws Exception {
 
 <section id="events">
   <h2>Events</h2>
-  <p><code>savy/events/event</code> announces that something happened, and the listeners registered for it act, as Laravel's events and listeners. A listener is a function given the event's payload; a queued listener is a job, run by a queue worker, as a listener that implements <code>ShouldQueue</code>.</p>
+  <p><code>savy/events/event</code> announces that something happened, and the listeners registered for it act. A listener is a function given the event's payload; a queued listener is a job, run by a queue worker.</p>
 <pre><code>// app/events.dx, loaded by .withEvents([events.register])
 import "savy/events/event"
 import "@/app/listeners/logRegistration"
@@ -1104,7 +1104,7 @@ event.dispatch("user.registered", { userId: created.id })</code></pre>
 
 <section id="http-client">
   <h2>HTTP client</h2>
-  <p><code>savy/http/client</code> builds a request and sends it, as Laravel's <code>Http</code> facade:</p>
+  <p><code>savy/http/client</code> builds a request and sends it:</p>
 <pre><code>import "savy/http/client" as "Http"
 
 let res: Http.Response = Http.request()
@@ -1124,7 +1124,7 @@ let form: Http.Response = Http.request().asForm().post(url, { name: "Ada" })</co
 
 <section id="warden">
   <h2>Warden: API tokens</h2>
-  <p><code>savy/auth/warden</code> issues API tokens, as Laravel Sanctum's personal access tokens. A token is given once, as <code>&lt;id&gt;|&lt;secret&gt;</code>; the database keeps only the SHA-256 of the secret, so the table leaking leaks no token that works. A token may be limited to abilities, may expire, and is revoked by deleting it. The <code>personal_access_tokens</code> table comes from the skeleton's migration.</p>
+  <p><code>savy/auth/warden</code> issues personal access tokens for the API. A token is given once, as <code>&lt;id&gt;|&lt;secret&gt;</code>; the database keeps only the SHA-256 of the secret, so the table leaking leaks no token that works. A token may be limited to abilities, may expire, and is revoked by deleting it. The <code>personal_access_tokens</code> table comes from the skeleton's migration.</p>
 <pre><code>import "savy/auth/warden"
 import "savy/hashing/hash"
 
@@ -1154,7 +1154,7 @@ fn user(req: http.HttpRequest): User? throws Exception {
     <tr><td><code>getTokens(userId)</code></td><td>A user's tokens, newest first, for a settings page</td></tr>
     <tr><td><code>revoke(id)</code>, <code>revokeAll(userId)</code></td><td>Signs out one device, or every one</td></tr>
     <tr><td><code>pruneExpired()</code></td><td>Deletes expired tokens; schedule it daily</td></tr>
-    <tr><td><code>authenticate</code></td><td>Middleware: 401 without a valid token, as <code>auth:sanctum</code></td></tr>
+    <tr><td><code>authenticate</code></td><td>Middleware: 401 without a valid token</td></tr>
     <tr><td><code>ability(["users:manage"])</code></td><td>Middleware: 403 unless the token has every ability</td></tr>
   </table>
   <p>A token's last use is noted at most once a minute, so a busy client does not write on every request.</p>
@@ -1256,12 +1256,12 @@ let names: string[] = permission.permissionsOf(me.id, teamId)</code></pre>
 
 <section id="security">
   <h2>Encryption and hashing</h2>
-  <p><code>savy/encryption/crypt</code> encrypts with the app's key, as Laravel's <code>Crypt</code>: AES-256-GCM with a fresh nonce, so a value never encrypts the same way twice and anything altered fails to decrypt. <code>APP_KEY</code> is the key; <code>./build/main key:generate</code> sets it in <code>.env</code> when it is empty, and never replaces one in use.</p>
+  <p><code>savy/encryption/crypt</code> encrypts with the app's key: AES-256-GCM with a fresh nonce, so a value never encrypts the same way twice and anything altered fails to decrypt. <code>APP_KEY</code> is the key; <code>./build/main key:generate</code> sets it in <code>.env</code> when it is empty, and never replaces one in use.</p>
 <pre><code>import "savy/encryption/crypt"
 
 let sealed: string = crypt.encrypt(user.apiSecret)
 let secret: string = crypt.decrypt(sealed)       // throws "The payload is invalid" when tampered with</code></pre>
-  <p><code>savy/hashing/hash</code> hashes passwords, as Laravel's <code>Hash</code>: PBKDF2-HMAC-SHA-256 at 600,000 iterations. <code>check</code> also accepts bcrypt's <code>$2y$</code> hashes, so users brought over from a Laravel database sign in with the passwords they have.</p>
+  <p><code>savy/hashing/hash</code> hashes passwords: PBKDF2-HMAC-SHA-256 at 600,000 iterations. <code>check</code> also accepts bcrypt's <code>$2y$</code> hashes, so users brought over from a PHP app's database sign in with the passwords they have.</p>
 <pre><code>import "savy/hashing/hash"
 
 let stored: string = hash.make(input.password)
@@ -1270,7 +1270,7 @@ if (hash.check(attempt, user.password)) { ... }</code></pre>
 
 <section id="rate-limiting">
   <h2>Rate limiting</h2>
-  <p><code>savy/cache/rateLimiter</code> counts attempts by key in the cache, as Laravel's <code>RateLimiter</code>, so on the database or Redis store every process and server shares the count. <code>throttle</code> is the middleware, as <code>throttle:60,1</code>:</p>
+  <p><code>savy/cache/rateLimiter</code> counts attempts by key in the cache, so on the database or Redis store every process and server shares the count. <code>throttle</code> is the middleware:</p>
 <pre><code>import "savy/cache/rateLimiter"
 
 route.group("/api", [rateLimiter.throttle(60, 60), auth.check], fn(): void { ... })
@@ -1296,7 +1296,7 @@ if (!rateLimiter.attempt("send-code:" + user.id, 3, 60)) {
 <section id="helpers">
   <h2>Helpers</h2>
   <h3>Strings</h3>
-  <p><code>savy/support/str</code>, imported as <code>Str</code> as Laravel names it:</p>
+  <p><code>savy/support/str</code>, imported as <code>Str</code>:</p>
 <pre><code>import "savy/support/str" as "Str"
 
 Str.slug("Hello World, Again!")        // "hello-world-again"
@@ -1339,7 +1339,7 @@ arr.except(input, ["id", "teamId"])     // every key but these</code></pre>
 
 <section id="mail">
   <h2>Mail</h2>
-  <p><code>savy/mail/mail</code> builds a message and sends it now or from a queue worker, as Laravel's <code>Mail</code>. <code>MAIL_MAILER</code> picks how it leaves: <code>smtp</code> through <code>MAIL_HOST</code> (port 465 is TLS, others upgrade with STARTTLS, and a password is never sent unencrypted), <code>log</code> to print it, or <code>array</code> to keep it in memory for a test to read with <code>mail.sent()</code>.</p>
+  <p><code>savy/mail/mail</code> builds a message and sends it now or from a queue worker. <code>MAIL_MAILER</code> picks how it leaves: <code>smtp</code> through <code>MAIL_HOST</code> (port 465 is TLS, others upgrade with STARTTLS, and a password is never sent unencrypted), <code>log</code> to print it, or <code>array</code> to keep it in memory for a test to read with <code>mail.sent()</code>.</p>
 <pre><code>import "savy/mail/mail"
 
 let welcome: mail.Message = mail.to(user.email)
@@ -1354,7 +1354,7 @@ mail.queue(welcome)    // from a queue worker, so the request does not wait on t
 
 <section id="notifications">
   <h2>Notifications</h2>
-  <p><code>savy/notifications/notify</code> sends one notification to a user on the channels it names, as Laravel's notifications: <code>mail</code>, <code>database</code> (the <code>notifications</code> table, from the skeleton's migration) and <code>broadcast</code> (the user's private channel).</p>
+  <p><code>savy/notifications/notify</code> sends one notification to a user on the channels it names: <code>mail</code>, <code>database</code> (the <code>notifications</code> table, from the skeleton's migration) and <code>broadcast</code> (the user's private channel).</p>
 <pre><code>// app/notifications/invoicePaid.dx
 fn make(invoice: Invoice): notify.Notification {
     return notify.newNotification("InvoicePaid")
@@ -1369,14 +1369,14 @@ notify.queue(notify.to(user.id, user.email), invoicePaid.make(invoice))   // fro
 <pre><code>let unread: notify.Stored[] = notify.unread(me.id)   // newest first
 notify.markAsRead(unread[0].id)
 notify.markAllAsRead(me.id)</code></pre>
-  <p>The broadcast channel sends on <code>private-users.&lt;id&gt;</code> as Laravel's <code>BroadcastNotificationCreated</code>, with <code>id</code> and <code>type</code>, so Laravel Echo's own <code>.notification()</code> hears it:</p>
-<pre><code>echo.private("users." + userId).notification((n) =&gt; toast(n.type, n))</code></pre>
+  <p>The broadcast channel sends on <code>private-users.&lt;id&gt;</code>, with <code>id</code> and <code>type</code>, under one fixed event name for every notification:</p>
+<pre><code>pusher.subscribe("private-users." + userId).bind_global((name, n) =&gt; toast(n.type, n))</code></pre>
   <p>The live send is best-effort. One that fails is logged and does not fail the notification, so a retry never stores it twice; a browser that missed it reads the stored copy on its next load.</p>
 </section>
 
 <section id="storage">
   <h2>File storage</h2>
-  <p><code>savy/filesystem/storage</code> keeps files by path on a disk, as Laravel's <code>Storage</code>. <code>FILESYSTEM_DISK</code> picks the default:</p>
+  <p><code>savy/filesystem/storage</code> keeps files by path on a disk. <code>FILESYSTEM_DISK</code> picks the default:</p>
   <table>
     <tr><th>Disk</th><th>Where</th></tr>
     <tr><td><code>local</code></td><td><code>storage/app</code> on this machine</td></tr>
@@ -1398,7 +1398,7 @@ let link: string = s3.url("avatars/" + user.id + ".png")</code></pre>
 
 <section id="cache">
   <h2>Cache</h2>
-  <p><code>savy/cache/cache</code> keeps values by key for a number of seconds, as Laravel's <code>Cache</code> facade. <code>CACHE_STORE</code> picks where:</p>
+  <p><code>savy/cache/cache</code> keeps values by key for a number of seconds. <code>CACHE_STORE</code> picks where:</p>
   <table>
     <tr><th>Store</th><th>Where</th><th>For</th></tr>
     <tr><td><code>array</code></td><td>This process's memory, gone when it stops</td><td>Development and tests</td></tr>
@@ -1430,10 +1430,10 @@ cache.flush()                                  // or ./build/main cache:clear</c
 
 <section id="broadcasting">
   <h2>Broadcasting</h2>
-  <p><code>savy/broadcasting/broadcast</code> sends events from the app to browsers over a WebSocket, as Laravel's broadcasting does. <code>BROADCAST_CONNECTION</code> picks how:</p>
+  <p><code>savy/broadcasting/broadcast</code> sends events from the app to browsers over a WebSocket. <code>BROADCAST_CONNECTION</code> picks how:</p>
   <table>
     <tr><th>Connection</th><th>What runs</th><th>The browser uses</th></tr>
-    <tr><td><code>savy</code></td><td>Savy's own WebSocket server, beside the app on <code>BROADCAST_PORT</code>, speaking the Pusher protocol as Laravel Reverb does</td><td>The stock <code>laravel-echo</code> and <code>pusher-js</code></td></tr>
+    <tr><td><code>savy</code></td><td>Savy's own WebSocket server, beside the app on <code>BROADCAST_PORT</code>, speaking the Pusher protocol</td><td>The stock <code>pusher-js</code>, or any client built on it</td></tr>
     <tr><td><code>livething</code></td><td>A <a href="https://livething.dev">LiveThing</a> server, from DexModules' <code>livething</code></td><td><code>@livething/client</code></td></tr>
     <tr><td><code>log</code></td><td>Nothing; each event is printed</td><td>Development</td></tr>
     <tr><td><code>null</code></td><td>Nothing</td><td>Tests</td></tr>
@@ -1444,7 +1444,7 @@ cache.flush()                                  // or ./build/main cache:clear</c
 broadcast.event("private-orders." + order.id, "OrderShipped", { id: order.id, status: "shipped" })</code></pre>
   <p>An event sent by a process that does not hold the sockets, such as a queue worker, is relayed to the one that does, signed with <code>BROADCAST_SECRET</code>, so it reaches the same browsers.</p>
   <h3>Who may join</h3>
-  <p>A channel named <code>private-*</code> or <code>presence-*</code> is joined only when <code>routes/channels.dx</code> says so, as Laravel's <code>routes/channels.php</code>. A <code>{placeholder}</code> matches one dot-separated part, and the authorizer is given the request, so the app's guard signs in a socket as it does an HTTP request:</p>
+  <p>A channel named <code>private-*</code> or <code>presence-*</code> is joined only when <code>routes/channels.dx</code> says so. A <code>{placeholder}</code> matches one dot-separated part, and the authorizer is given the request, so the app's guard signs in a socket as it does an HTTP request:</p>
 <pre><code>import "http"
 import "json"
 import "savy/broadcasting/broadcast"
@@ -1469,21 +1469,22 @@ fn register(): void {
     })
 }</code></pre>
   <p><code>bootstrap/app.dx</code> loads it with <code>.withBroadcasting([channels.register])</code>.</p>
-  <h3>In the browser, with Laravel Echo</h3>
-<pre><code>import Echo from "laravel-echo"
-import Pusher from "pusher-js"
+  <h3>In the browser, with pusher-js</h3>
+<pre><code>import Pusher from "pusher-js"
 
-const echo = new Echo({
-  broadcaster: "reverb", key: "savy-key", wsHost: "localhost", wsPort: 8080,
-  forceTLS: false, enabledTransports: ["ws", "wss"], Pusher,
+const pusher = new Pusher("savy-key", {
+  cluster: "", wsHost: "localhost", wsPort: 8080,
+  forceTLS: false, enabledTransports: ["ws", "wss"],
   authEndpoint: "/broadcasting/auth",
   auth: { headers: { Authorization: "Bearer " + token } },
 })
 
-echo.private("orders.42").listen(".OrderShipped", (e) =&gt; show(e))
-echo.join("online").here((members) =&gt; list(members)).joining((m) =&gt; add(m))
-echo.join("online").whisper("typing", { name })   // client events reach the others</code></pre>
-  <p>Savy answers <code>/broadcasting/auth</code> itself, with the signature the server checks. Public, private and presence channels, member lists, joining and leaving, and whispers all work as they do against Reverb.</p>
+pusher.subscribe("private-orders.42").bind("OrderShipped", (e) =&gt; show(e))
+const online = pusher.subscribe("presence-online")
+online.bind("pusher:subscription_succeeded", (members) =&gt; list(members))
+online.bind("pusher:member_added", (m) =&gt; add(m))
+online.trigger("client-typing", { name })   // client events reach the others</code></pre>
+  <p>Savy answers <code>/broadcasting/auth</code> itself, with the signature the server checks. Public, private and presence channels, member lists, joining and leaving, and client events all work.</p>
   <h3>In the browser, with LiveThing</h3>
 <pre><code>import { channels, client, connect } from "@livething/client"
 
@@ -1510,7 +1511,7 @@ fn handle(data: json.Value): void {
 
     mail.send(found.email, "Welcome")
 }</code></pre>
-  <p>Dex cannot make a job from a class name, as Laravel does, so jobs are named in <code>app/jobs/jobs.dx</code>, and <code>bootstrap/app.dx</code> passes it to <code>withJobs</code>:</p>
+  <p>Dex cannot make a job from a class name, so jobs are named in <code>app/jobs/jobs.dx</code>, and <code>bootstrap/app.dx</code> passes it to <code>withJobs</code>:</p>
 <pre><code>import "savy/queue/queue"
 import "@/app/jobs/sendWelcomeEmail"
 
@@ -1535,7 +1536,7 @@ queue.dispatch("send-digest", { kind: "weekly" }, 3600, "mail")</code></pre>
     <li>On Redis a worker waits on <code>BLMOVE</code>, which wakes it whichever process pushed.</li>
   </ul>
   <p>Jobs stay in the database or Redis until they finish, so a crash loses none. To run workers apart from the web servers, as more of them on other machines, set <code>QUEUE_IN_PROCESS=false</code> and run <code>./build/main queue:work</code>, which works <code>QUEUE_NAMES</code>, or the list <code>--queue=default,webhooks</code> names, the same way. On SIGTERM a worker finishes the job it is running, hands back the rest of its batch and lets the process exit; past 25 seconds, or at a second signal, the process stops anyway, and a job cut off is given back after <code>retry_after</code>. A job that throws is tried again after <code>QUEUE_BACKOFF</code> seconds, up to <code>QUEUE_TRIES</code> times, then kept in <code>failed_jobs</code>, where <code>queue:failed</code> lists it and <code>queue:retry</code> (all, or one id) queues it again. A worker that dies holding a job gives it back after <code>retry_after</code>, 90 seconds. A job runs at least once: one that finished but whose removal was lost runs again, so a job should be safe to repeat.</p>
-  <p>The jobs tables come from a migration, as Laravel's <code>0001_01_01_000002_create_jobs_table</code> does; the skeleton has it.</p>
+  <p>The jobs tables come from a migration; the skeleton has it.</p>
   <h3>Work after the response</h3>
 <pre><code>queue.afterResponse(fn(): void {
     cache.warm(user.id)
@@ -1546,7 +1547,7 @@ queue.dispatch("send-digest", { kind: "weekly" }, 3600, "mail")</code></pre>
 
 <section id="scheduling">
   <h2>Scheduling</h2>
-  <p><code>routes/console.dx</code> says what runs when, as Laravel's <code>routes/console.php</code> does:</p>
+  <p><code>routes/console.dx</code> says what runs when:</p>
 <pre><code>import "savy/scheduling/schedule"
 
 fn register(): void {
@@ -1555,14 +1556,14 @@ fn register(): void {
     schedule.call(report).cron("*/15 9-17 * * 1-5")
 }</code></pre>
   <p><code>call</code> runs a function; <code>job</code> dispatches a queued job, so a worker does the work, not the scheduler. Frequencies: <code>everyMinute</code>, <code>everyFiveMinutes</code>, <code>everyTenMinutes</code>, <code>everyFifteenMinutes</code>, <code>everyThirtyMinutes</code>, <code>hourly</code>, <code>hourlyAt</code>, <code>daily</code>, <code>dailyAt("HH:MM")</code>, <code>weekly</code>, <code>monthly</code>, <code>weekdays</code>, <code>weekends</code>, or any five-field <code>cron</code> expression. Times are the server's local time.</p>
-  <p>Run it either way Laravel does: from cron, once a minute,</p>
+  <p>Run it one of two ways: from cron, once a minute,</p>
 <pre class="plain"><code>* * * * * cd /srv/myapp && ./build/main schedule:run</code></pre>
   <p>or as a process of its own with <code>./build/main schedule:work</code>, which wakes at the start of each minute. Each due task starts on a thread of its own, so a slow one does not hold back the others.</p>
 </section>
 
 <section id="commands">
   <h2>Commands</h2>
-  <p>The app's binary is also its <code>artisan</code>:</p>
+  <p>The app's binary is also its command line:</p>
   <table>
     <tr><th>Command</th><th>What it does</th></tr>
     <tr><td><code>./build/main</code> or <code>serve</code></td><td>Serves on <code>app.port</code>, and works the queues unless <code>queue.in_process</code> is false</td></tr>

@@ -156,7 +156,7 @@ fn run(): void throws Exception {
 
     assert(failed)
 
-    // Joins, raw conditions, computed fields and groups, as on Eloquent's builder.
+    // Joins, raw conditions, computed fields and groups on the query builder.
     schema.dropIfExists("comments")
     schema.create("comments", fn(t: &schema.Blueprint): void {
         t.id()

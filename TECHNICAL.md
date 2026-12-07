@@ -4,7 +4,7 @@ This document is for people working on Savy itself. It explains how each part of
 
 For how to *use* Savy, see `README.md` and the docs site in `docs/`.
 
-Savy is a port of Laravel to Dex. Where a part has a Laravel counterpart, it keeps Laravel's names, shapes and conventions, so that someone who knows Laravel can guess how it behaves. Most sections below say which Laravel feature a part follows.
+Savy is a full-stack web framework for Dex: routes, controllers, models, migrations, queues, events, notifications and broadcasting. Each part keeps to familiar names and shapes, so that someone who has built a web app before can guess how it behaves.
 
 ## Contents
 
@@ -37,7 +37,7 @@ Savy is a port of Laravel to Dex. Where a part has a Laravel counterpart, it kee
 
 `foundation/app.dx`
 
-An app describes itself in `bootstrap/app.dx` with a `Builder`, as Laravel's `Application::configure()` does. `configure()` starts an empty builder and each `with...` method returns a new builder with one list of steps filled in:
+An app describes itself in `bootstrap/app.dx` with a `Builder`. `configure()` starts an empty builder and each `with...` method returns a new builder with one list of steps filled in:
 
 | Method | What the steps are |
 | --- | --- |
@@ -59,7 +59,7 @@ An app describes itself in `bootstrap/app.dx` with a `Builder`, as Laravel's `Ap
 5. Register the routes, then the broadcasting endpoints, then the channel authorizers.
 6. Register migrations, jobs, event listeners and the schedule.
 
-`Application.run()` reads the command line as artisan would. With no arguments it serves: it applies `app.server_mode` (`threads`, `inline` or `uring`) and `app.threads`, starts the broadcasting server (when one is configured) and the queue workers (unless `queue.in_process` is false or the driver is `sync`), and then the HTTP server on `app.port` (8000 by default). Otherwise the first argument is a command: `migrate`, `migrate:rollback`, `migrate:reset`, `migrate:fresh`, `migrate:status`, `db:seed`, `route:list`, `queue:work` (with `--queue=`, else `queue.names`, and `--stop-when-empty`), `queue:failed`, `queue:retry [id]`, `queue:clear`, `cache:clear`, `event:list`, `key:generate`, `schedule:run`, `schedule:work` and `schedule:list`.
+`Application.run()` reads the command line. With no arguments it serves: it applies `app.server_mode` (`threads`, `inline` or `uring`) and `app.threads`, starts the broadcasting server (when one is configured) and the queue workers (unless `queue.in_process` is false or the driver is `sync`), and then the HTTP server on `app.port` (8000 by default). Otherwise the first argument is a command: `migrate`, `migrate:rollback`, `migrate:reset`, `migrate:fresh`, `migrate:status`, `db:seed`, `route:list`, `queue:work` (with `--queue=`, else `queue.names`, and `--stop-when-empty`), `queue:failed`, `queue:retry [id]`, `queue:clear`, `cache:clear`, `event:list`, `key:generate`, `schedule:run`, `schedule:work` and `schedule:list`.
 
 Two details:
 
@@ -72,7 +72,7 @@ Two details:
 
 Configuration is one flat map of strings keyed by dotted names, such as `app.name` or `database.connections.sqlite.database`. The config files call `config.set` while the app boots. Nothing should call it once requests are being served, since the map is not locked. `config.get`, `config.integer` and `config.boolean` read it with a fallback; `config.boolean` is true only for the text `"true"`.
 
-`env.load` reads a `.env` file into the values `env.get` falls back to. It skips blank lines and `#` comments, accepts an `export ` prefix, strips matching single or double quotes, and cuts an unquoted value at ` #`. A variable already set in the process environment wins over the file, as it does in Laravel. `env.boolean` accepts `true`, `1`, `yes` and `on`.
+`env.load` reads a `.env` file into the values `env.get` falls back to. It skips blank lines and `#` comments, accepts an `export ` prefix, strips matching single or double quotes, and cuts an unquoted value at ` #`. A variable already set in the process environment wins over the file, so a deployment can override any value without editing it. `env.boolean` accepts `true`, `1`, `yes` and `on`.
 
 ## Routing
 
@@ -102,7 +102,7 @@ Small helpers that JSON-encode a body with the right status: `ok`, `created`, `n
 
 `http/resource.dx`
 
-API resources, as Laravel's. A resource file defines a `make` function that shapes one row. `resource.collection(rows, make)` maps it over rows, like `UserResource::collection($users)`. `resource.paginated(page, make)` maps it over a page's rows and keeps the page's position and links, like `UserResource::collection($users->paginate())`.
+API resources: the JSON shape of a model. A resource file defines a `make` function that shapes one row. `resource.collection(rows, make)` maps it over rows. `resource.paginated(page, make)` maps it over a page's rows and keeps the page's position and links.
 
 ```dex
 return response.ok(resource.paginated(User.query().paginate(req, 15), UserResource.make))
@@ -112,7 +112,7 @@ return response.ok(resource.paginated(User.query().paginate(req, 15), UserResour
 
 `http/client.dx`
 
-An outgoing HTTP client, as Laravel's `Http` facade. `client.request()` starts a `PendingRequest`; each method (`withHeader`, `withToken`, `accept`, `timeout`, `retry`, `asForm`) returns a new one, and `get`, `post`, `put`, `patch` and `delete` send it.
+An outgoing HTTP client. `client.request()` starts a `PendingRequest`; each method (`withHeader`, `withToken`, `accept`, `timeout`, `retry`, `asForm`) returns a new one, and `get`, `post`, `put`, `patch` and `delete` send it.
 
 ```dex
 let res: client.Response = client.request().withToken(apiKey).timeout(5).retry(3, 200).get(url)
@@ -151,7 +151,7 @@ For Postgres and MySQL the DSN is built from the connection's `host`, `port`, `d
 
 `prepare` compiles a dexqu query and binds its arguments by type (integers, reals, text, booleans as 0/1, null). A caller steps it with `db.next`, reads rows with `db.fill`, and must release it with `connection.finalize`, which also returns its connection. `scalar` reads the first column of the first row as a number (a `COUNT(*)` or an id); `run` executes a statement and returns how many rows it changed.
 
-`db.dx` is the facade apps use: `db.connect`, `db.statement` for SQL that returns no rows (it throws when the database rejects it, as Laravel's `DB::statement` does), `db.model(sample, table)` to start a typed query and `db.table(name)` to start one over plain rows.
+`db.dx` is the facade apps use: `db.connect`, `db.statement` for SQL that returns no rows (it throws when the database rejects it), `db.model(sample, table)` to start a typed query and `db.table(name)` to start one over plain rows.
 
 `texts(sql, width)` runs raw SQL and returns each row's first `width` columns as text, row after row; the plain-row query reads a table's columns with it. A transaction whose `COMMIT` fails is rolled back and throws.
 
@@ -161,17 +161,17 @@ MySQL has no `RETURNING`, so `insert` reads the new id with `LAST_INSERT_ID()` o
 
 `database/query.dx`
 
-`Query<T>` is Laravel's query builder over [dexqu](https://github.com/ensamuel7/dex-modules), reading rows into the type `T`. `model` starts one from a sample, an empty struct whose fields are the columns:
+`Query<T>` is the query builder over [dexqu](https://github.com/ensamuel7/dex-modules), reading rows into the type `T`. `model` starts one from a sample, an empty struct whose fields are the columns:
 
 ```dex
 db.model(User {}).where("email", email).first()
 ```
 
-The table is Eloquent's default, the struct's name in snake_case with the last word made plural (`strings.table`: `BlogPost` is `blog_posts`, `Person` is `people`), unless `model`'s second argument names one. The plural rules are Laravel's common cases: a short list of words that stay the same (`data`, `news`) and irregulars (`person`, `child`), then `-ies` after a consonant and `y`, `-es` after `s`, `x`, `z`, `ch` or `sh`, otherwise `-s`.
+The table is, by default, the struct's name in snake_case with the last word made plural (`strings.table`: `BlogPost` is `blog_posts`, `Person` is `people`), unless `model`'s second argument names one. The plural rules cover the common cases: a short list of words that stay the same (`data`, `news`) and irregulars (`person`, `child`), then `-ies` after a consonant and `y`, `-es` after `s`, `x`, `z`, `ch` or `sh`, otherwise `-s`.
 
 **Readers.** A query holds a `Reader<T>`: how a result row becomes a `T`, the model's name for error messages, and whether `T` has `createdAt` and `updatedAt` for `create` and `update` to fill. The query's methods use only the reader, never `reflect` on `T`, so the same `Query<T>` serves plain rows too.
 
-**Plain rows.** `table(name)` is Laravel's `DB::table`: a `Table` over a `Query<Row>`, whose rows are JSON objects of every column. Dex has no array of `json.Value`, so each row is read as its JSON text into a `Row`, and `get` joins them and decodes the array once. The columns and their kinds (int, real, bool or text) come from `pragma_table_info` on SQLite and `information_schema.columns` in the current schema on Postgres, the first time a table is named, and are cached for the life of the process. A table name may hold only letters, digits and underscores, as it is written into that lookup. A column `select` left out is omitted from the row, rather than given as null. `paginate` encodes the page with no rows and puts the joined rows in front of the rest, as a page encodes `data` first.
+**Plain rows.** `table(name)` queries a table without a model: a `Table` over a `Query<Row>`, whose rows are JSON objects of every column. Dex has no array of `json.Value`, so each row is read as its JSON text into a `Row`, and `get` joins them and decodes the array once. The columns and their kinds (int, real, bool or text) come from `pragma_table_info` on SQLite and `information_schema.columns` in the current schema on Postgres, the first time a table is named, and are cached for the life of the process. A table name may hold only letters, digits and underscores, as it is written into that lookup. A column `select` left out is omitted from the row, rather than given as null. `paginate` encodes the page with no rows and puts the joined rows in front of the rest, as a page encodes `data` first.
 
 Each field reads the column that is the snake_case of its name (`isAdmin` reads `is_admin`), or the column its `db` tag names. A field tagged `db:"-"`, such as a relationship's, is not selected.
 
@@ -187,25 +187,25 @@ query.newConstraint().select(["id", "user_id", "title"]).orderBy("title")
 
 **Conditions.** `where<V>(column, value)` binds the value with its own type, so it is never written into the SQL. The column may carry an operator after it, `where("created_at >=", from)`; alone it means `=`. The operator is one of `= != <> < <= > >= like ilike not like not ilike`, and the column is letters, digits, `_` and `.`; anything else throws. A null value means IS NULL for `=` and IS NOT NULL for `!=`. `ilike` is ILIKE on Postgres and LIKE elsewhere. `whereAny(["name ilike", "email ilike"], value)` matches when any of them does, and `whereIn(column, values)` compares with a list. `whereExpr` takes any dexqu expression, for what `where` cannot say; `whereNull` and `whereNotNull` are built on it. Raw SQL names its bindings, `:team`, from a `json.Value` object.
 
-**Selecting columns.** `select(names)` limits the columns read, as Laravel's `select()`. Every field still keeps its place in the generated projection, because `db.fill` reads columns in order; a field whose column was not named is selected as `NULL` and reads as empty. Naming a column the model does not have throws. When relationships are being loaded, `id` is added to the selection automatically, since relationships are loaded by the rows' ids. `keeping(column)` adds a column to an existing selection; a relationship uses it to keep the key it groups rows by.
+**Selecting columns.** `select(names)` limits the columns read. Every field still keeps its place in the generated projection, because `db.fill` reads columns in order; a field whose column was not named is selected as `NULL` and reads as empty. Naming a column the model does not have throws. When relationships are being loaded, `id` is added to the selection automatically, since relationships are loaded by the rows' ids. `keeping(column)` adds a column to an existing selection; a relationship uses it to keep the key it groups rows by.
 
 **Reading.** `get`, `first`, `find(id)`, `count` and `exists`. `count` counts the table with its conditions only, without columns or order.
 
-**Pagination.** `paginate(req, perPage)` reads the page named by `?page=`, as Laravel's `paginate()`. It costs two queries, the count and the page, and loads relationships for that page's rows only. It returns a `Page<T>` with Laravel's paginator fields: the rows, `currentPage`, `perPage`, `total`, `lastPage`, `from`, `to`, and the first, last, next and previous page URLs. A page past the last has no rows, and next and previous are null where there is none.
+**Pagination.** `paginate(req, perPage)` reads the page named by `?page=`. It costs two queries, the count and the page, and loads relationships for that page's rows only. It returns a `Page<T>` with the usual paginator fields: the rows, `currentPage`, `perPage`, `total`, `lastPage`, `from`, `to`, and the first, last, next and previous page URLs. A page past the last has no rows, and next and previous are null where there is none.
 
 **Writing.**
 
 - `insert(values)` adds one row from a JSON object of column values and returns its id. It uses `RETURNING id`, which answers a row whenever the insert succeeds; so getting no row back is treated as a failure (such as a unique violation) on every driver.
-- `create(values)` inserts and reads the row back. If the model has `createdAt` and `updatedAt` fields, `created_at` and `updated_at` are set to now, as Eloquent sets them, unless the values already set them. `update` sets `updated_at` the same way.
+- `create(values)` inserts and reads the row back. If the model has `createdAt` and `updatedAt` fields, `created_at` and `updated_at` are set to now, unless the values already set them. `update` sets `updated_at` the same way.
 - `updateOrFail(id, values)` and `deleteOrFail(id)` change one row by key, answering 404 when it is missing, as `findOrFail` reads one.
 - `update(values)` and `delete()` change the rows the query's conditions match. A query with no condition is refused, because dexqu refuses to build an `UPDATE` or `DELETE` without a `where()`, so a forgotten `where` cannot rewrite or empty the table.
 
 Values in an object literal are turned into dexqu values by kind: null, boolean, integer (a number with no `.` or exponent), real, or text.
 
-- `upsert(values, uniqueBy, update)` is Laravel's: one row or an array of rows, `ON CONFLICT (uniqueBy) DO UPDATE` (`ON DUPLICATE KEY UPDATE` on MySQL, which ignores the target and uses every unique key). With no update columns named, every inserted column outside `uniqueBy` is overwritten.
+- `upsert(values, uniqueBy, update)` takes one row or an array of rows, `ON CONFLICT (uniqueBy) DO UPDATE` (`ON DUPLICATE KEY UPDATE` on MySQL, which ignores the target and uses every unique key). With no update columns named, every inserted column outside `uniqueBy` is overwritten.
 - `setRaw(column, sql)` makes the next `update` set a column to SQL, `NOW()` or `boots + 1`. It is a separate call, not a marker inside the values, so no value from a request can ever be read as SQL. The column must be a plain name.
 
-**Joins, groups and raw SQL.** These live in a `Clauses` value beside the constraint, since a relationship's constraint should not carry them: each join as its kind, table and `ON` text, the `GROUP BY` expressions, the `HAVING` conditions and the raw sets. `join(table, first, op, second)` takes Laravel's four arguments; with two, the second is the whole `ON` condition, which is how a compound condition is written without a closure. The operator is checked against the comparison operators, so it cannot carry SQL. Once a query has a join, the model's plain fields are read through its table's alias (the last word of the table given to `DB.model`), as are `find`'s id, so a joined table's `id` or `name` never clashes. `selectRaw("expr as field")` replaces one field's tag, the expression after the last ` as `, and throws when no field has that name. `count()` on a grouped query selects the group expressions inside the counted subquery, so it counts groups. Raw orders are kept in the constraint's order list marked `RAW `, so they keep their place among the others.
+**Joins, groups and raw SQL.** These live in a `Clauses` value beside the constraint, since a relationship's constraint should not carry them: each join as its kind, table and `ON` text, the `GROUP BY` expressions, the `HAVING` conditions and the raw sets. `join(table, first, op, second)` takes the table, two columns and the operator between them; with two arguments, the second is the whole `ON` condition, which is how a compound condition is written without a closure. The operator is checked against the comparison operators, so it cannot carry SQL. Once a query has a join, the model's plain fields are read through its table's alias (the last word of the table given to `DB.model`), as are `find`'s id, so a joined table's `id` or `name` never clashes. `selectRaw("expr as field")` replaces one field's tag, the expression after the last ` as `, and throws when no field has that name. `count()` on a grouped query selects the group expressions inside the counted subquery, so it counts groups. Raw orders are kept in the constraint's order list marked `RAW `, so they keep their place among the others.
 
 `DB.select`, `selectOne`, `scalar` and `affectingStatement` are `DB::select` and friends: SQL with `?` placeholders and string bindings. The SQL is rendered through dexqu as a raw expression, so the placeholders come out as `$1` on Postgres and `?` elsewhere, and the bindings are bound, never interpolated. Rows are read into the struct given with `db.fill`, by column name.
 
@@ -215,7 +215,7 @@ A schema change on one pooled SQLite connection (a `CREATE INDEX` through `DB.st
 
 `database/relation.dx`, `database/query.dx`
 
-A model declares its relationships in one `relations` function, one line each, as Laravel's relationship methods (the skeleton's models import `savy/database/query` as `builder`):
+A model declares its relationships in one `relations` function, one line each (the skeleton's models import `savy/database/query` as `builder`):
 
 ```dex
 fn relations(r: builder.Relations<User>): void throws Exception {
@@ -230,11 +230,11 @@ The model's `query()` passes this function to `Query.relations`, so `with()` can
 
 The relation function loads the related rows for *all* parents with one query (`WHERE foreign_key IN (...)`), so a list of users and their posts costs two queries, never one per user. It then writes each parent's share into the model field of the same name using `reflect.set`. The rows slice is shared with the caller, so each updated row is written back into it in place. If the model has no field of that name, the error says to add one with `db:"-"`.
 
-**Dotted names.** `with(["posts.author"])` loads `posts`, and records `author` as a nested name on the posts' constraint. When the posts are loaded, `constrained` passes that nested name on, so the Post model's own relations function loads the authors: one query per level. `withConstraint(name, c)` loads a relationship narrowed for this query, as Laravel's `with(["posts" => fn ($q) => ...])`; its columns, conditions and order replace the order the model gave, and nested names `with()` already recorded for it are kept. `load(rows, names)` loads relationships into rows that were already read, as Laravel's `$users->load(...)`.
+**Dotted names.** `with(["posts.author"])` loads `posts`, and records `author` as a nested name on the posts' constraint. When the posts are loaded, `constrained` passes that nested name on, so the Post model's own relations function loads the authors: one query per level. `withConstraint(name, c)` loads a relationship narrowed for this query; its columns, conditions and order replace the order the model gave, and nested names `with()` already recorded for it are kept. `load(rows, names)` loads relationships into rows that were already read.
 
 **Reading relationships together.** With more than one relationship to load, `fill` runs each one's loader on a thread of its own (`readTogether`), so each query takes its own pooled connection and the rows wait for the slowest rather than the sum. A loader only reads: the helpers in `relation.dx` queue their writes (`assignMany`, `assignOne`) in `Relations.assignments`, and `fill` runs them once every loader has finished, because writing a row while another thread copies it could hand that thread a field just released. Inside a transaction (`connection.inTransaction`) the loaders run one after another on the calling thread, since only its pinned connection sees the transaction's writes.
 
-**Keys.** Keys that are not given follow Laravel's conventions, taken from the model names in snake_case:
+**Keys.** Keys that are not given are taken from the model names in snake_case:
 
 | Function | Example | Default keys |
 | --- | --- | --- |
@@ -253,7 +253,7 @@ For `belongsToMany`, the pivot table is read first (one query), then the related
 
 `database/schema.dx`, `database/migrator.dx`, `database/migration.dx`
 
-`schema.create(table, body)` gives `body` a `Blueprint`, as Laravel's. A column method (`id`, `string`, `text`, `integer`, `bigInteger`, `boolean`, `double`, `decimal`, `json`, `date`, `timestamp`, `foreignId`, ...) starts a column, and the modifiers after it (`nullable`, `unique`, `index`, `default`, `constrained`, `cascadeOnDelete`, `nullOnDelete`) change that one. The column being described is held in `pending` and moved into the list when the next column starts or the body ends.
+`schema.create(table, body)` gives `body` a `Blueprint`, which describes the table's columns. A column method (`id`, `string`, `text`, `integer`, `bigInteger`, `boolean`, `double`, `decimal`, `json`, `date`, `timestamp`, `foreignId`, ...) starts a column, and the modifiers after it (`nullable`, `unique`, `index`, `default`, `constrained`, `cascadeOnDelete`, `nullOnDelete`) change that one. The column being described is held in `pending` and moved into the list when the next column starts or the body ends.
 
 ```dex
 schema.create("users", fn(table: &schema.Blueprint): void {
@@ -289,13 +289,13 @@ A field's input key is its `json` tag, or its name. The result is a `Validated<T
 
 Rules run per key, in order. A value that is not present (null, an empty or blank string, an empty array) fails `required` and skips every other rule. The supported rules are `required`, `nullable`, `sometimes`, `string`, `integer`, `numeric`, `boolean`, `email`, `url`, `alpha`, `alpha_num`, `min`, `max`, `between`, `in`, `not_in`, `confirmed`, `same`, `different`, `unique` and `exists`; an unknown rule throws. `min`, `max` and `between` compare a number's value when the rules include `integer` or `numeric` (or the value is a JSON number), an array's length, or otherwise a string's length, and the message says "characters" or "items" to match. `unique` and `exists` take `table,column` and count matching rows; the column defaults to the input key.
 
-Messages follow Laravel's wording, with the key turned into words (`first_name` and `firstName` both become "first name"). `Errors` keeps every message by key, in the order the rules ran, so a key can have several. `toJson` produces Laravel's 422 shape: the first message as `message`, with "(and N more errors)" appended, and every message by key under `errors`. `response()` answers 422 with it.
+Messages are plain sentences, with the key turned into words (`first_name` and `firstName` both become "first name"). `Errors` keeps every message by key, in the order the rules ran, so a key can have several. `toJson` produces the 422 body: the first message as `message`, with "(and N more errors)" appended, and every message by key under `errors`. `response()` answers 422 with it.
 
 ## Authentication: Warden
 
 `auth/warden.dx`
 
-Warden is API tokens, as Laravel Sanctum's personal access tokens.
+Warden is API tokens: personal access tokens a user creates, each with its own abilities.
 
 **Issuing.** `createToken(userId, name, abilities, expiresIn)` makes a 20-byte random secret and stores only its SHA-256 in `personal_access_tokens`, so a leaked table leaks no working token. The client gets the token once, as `<id>|<secret>`, in `NewToken.plainText`; it is never seen again. Abilities default to `["*"]`, meaning every ability, and `expiresIn` is in seconds, 0 for never.
 
@@ -303,7 +303,7 @@ Warden is API tokens, as Laravel Sanctum's personal access tokens.
 
 `Token.can(ability)` is true if the token was given that ability or `*`.
 
-**Middleware.** `warden.authenticate` lets through only requests with a valid token and answers 401 otherwise, as `auth:sanctum`. `warden.ability([...])` requires every listed ability: 403 with Sanctum's "Invalid ability provided." if one is missing, 401 without a valid token.
+**Middleware.** `warden.authenticate` lets through only requests with a valid token and answers 401 otherwise. `warden.ability([...])` requires every listed ability: 403 with "Invalid ability provided." if one is missing, 401 without a valid token.
 
 **Revoking.** A token is revoked by deleting it: `revoke(id)` signs out one device, `revokeAll(userId)` signs out everywhere, and `pruneExpired()` deletes expired tokens and is meant to be scheduled daily. `getTokens(userId)` lists a user's tokens newest first, for a settings page.
 
@@ -315,12 +315,12 @@ The `personal_access_tokens` table comes from the app skeleton's migration.
 
 `cache/cache.dx`, `cache/drivers/*`
 
-The cache follows Laravel's `Cache` facade: string values kept by key for a number of seconds, in the store `cache.default` (`CACHE_STORE`) names. A struct goes in as `json.encode(it)` and comes out through `json.decode`. Every key is prefixed with `cache.prefix` (`savy_cache_` by default). A lifetime of 0 means forever.
+The cache keeps string values by key for a number of seconds, in the store `cache.default` (`CACHE_STORE`) names. A struct goes in as `json.encode(it)` and comes out through `json.decode`. Every key is prefixed with `cache.prefix` (`savy_cache_` by default). A lifetime of 0 means forever.
 
 | Store | Where values live |
 | --- | --- |
 | `array` | this process's memory, gone when it stops; for development and tests |
-| `database` | the `cache` table, from a migration; what Laravel 11 uses |
+| `database` | the `cache` table, from a migration; the default for one or more servers |
 | `redis` | a Redis server, shared by every process and machine |
 
 The facade offers `get`, `has`, `put`, `forever`, `add`, `remember`, `rememberForever`, `pull`, `forget`, `increment`, `decrement` and `flush`. `add` stores a value only if the key has none and says whether it did, which makes it usable as a lock or for work done once. `remember` returns the cached value or computes, stores and returns it.
@@ -335,17 +335,17 @@ The facade offers `get`, `has`, `put`, `forever`, `add`, `remember`, `rememberFo
 
 `cache/rateLimiter.dx`
 
-Laravel's `RateLimiter`: attempts are counted by key in the cache, for a window that starts with the first attempt. Because it counts in whichever store `CACHE_STORE` names, on the database or Redis every process and server shares the count.
+The rate limiter counts attempts by key in the cache, for a window that starts with the first attempt. Because it counts in whichever store `CACHE_STORE` names, on the database or Redis every process and server shares the count.
 
 A key uses two cache entries: `limiter:<key>`, the count, and `limiter:<key>:timer`, the unix time the window ends. `hit` creates both with `add` (so only the first attempt in a window sets them) and then increments the count. `attempt(key, max, decay)` refuses once the count has reached `max`, and otherwise counts the attempt. `availableIn` is the seconds left on the timer.
 
-`throttle(max, decaySeconds)` is middleware, like Laravel's `throttle:60,1`. A request whose bearer token `warden` verifies spends that user's budget (`user:<id>`), so made-up headers cannot buy a fresh one; any other request spends its address's, `request.ip(req)`: the connection's peer (`req.remoteAddr`), or, when the peer is one of `app.trusted_proxies` (addresses or CIDR blocks, comma separated), the rightmost `X-Forwarded-For` hop that is not itself a trusted proxy. Each limit counts on its own key, so a route behind a tighter limit as well as the app's does not spend one budget twice. Every response gets `X-RateLimit-Limit` and `X-RateLimit-Remaining`; beyond the limit the answer is 429 with `Retry-After`. If the cache cannot be reached the request is let through, so a cache outage does not take the app down.
+`throttle(max, decaySeconds)` is middleware: `throttle(60, 60)` allows 60 requests a minute. A request whose bearer token `warden` verifies spends that user's budget (`user:<id>`), so made-up headers cannot buy a fresh one; any other request spends its address's, `request.ip(req)`: the connection's peer (`req.remoteAddr`), or, when the peer is one of `app.trusted_proxies` (addresses or CIDR blocks, comma separated), the rightmost `X-Forwarded-For` hop that is not itself a trusted proxy. Each limit counts on its own key, so a route behind a tighter limit as well as the app's does not spend one budget twice. Every response gets `X-RateLimit-Limit` and `X-RateLimit-Remaining`; beyond the limit the answer is 429 with `Retry-After`. If the cache cannot be reached the request is let through, so a cache outage does not take the app down.
 
 ## Queues
 
 `queue/queue.dx`, `queue/drivers/*`
 
-**Jobs.** A job is a named handler, `fn(data: json.Value): void`, that fails by throwing. `app/jobs.dx` registers each one while the app boots, as a Laravel job class is named:
+**Jobs.** A job is a named handler, `fn(data: json.Value): void`, that fails by throwing. `app/jobs.dx` registers each one by name while the app boots:
 
 ```dex
 queue.register("send-welcome-email", sendWelcomeEmail.handle)
@@ -354,20 +354,20 @@ queue.dispatch("send-welcome-email", { userId: user.id })
 
 `dispatch(job, data, delay, onQueue)` refuses a name that was not registered. The stored payload is an envelope, `{"job": ..., "data": ..., "attempts": n}`. The driver is `queue.default`:
 
-- `sync` runs the handler at once, in the caller, as Laravel's does. (The handler is copied into a local before it is called, because calling `handlers[i](data)` directly compiles to nothing in Dex.)
+- `sync` runs the handler at once, in the caller. (The handler is copied into a local before it is called, because calling `handlers[i](data)` directly compiles to nothing in Dex.)
 - `database` and `redis` store the job for a worker.
 
-`afterResponse(task)` hands the work to Dex's `http.afterResponse`, which runs it once the response to the request being served has been written, on the thread that served it; a throw is caught and logged. Outside a request (a command, a job, a test) it runs at once. It is Laravel's `defer()`, renamed because `defer` is a Dex keyword. Work handed to it is lost if the process stops, so it suits quick follow-up work; anything that must happen should be dispatched.
+`afterResponse(task)` hands the work to Dex's `http.afterResponse`, which runs it once the response to the request being served has been written, on the thread that served it; a throw is caught and logged. Outside a request (a command, a job, a test) it runs at once. It is not called `defer` because that is a Dex keyword. Work handed to it is lost if the process stops, so it suits quick follow-up work; anything that must happen should be dispatched.
 
-**Workers.** `start(names)` gives each queue named `queue.workers` threads (1 by default) that loop until the process stops; `serve` calls it through `startInProcess` for `queue.names`, and `queue:work` calls it and then blocks. With `--stop-when-empty` `work` runs each queue on the calling thread until it has nothing due, then returns. An idle database worker blocks on its queue's wake channel. `dispatch` puts a token on it (at most one per worker, so a dispatch never blocks on a full channel), and on Postgres also runs `pg_notify('savy_queue', queue)`; one thread per process, on a connection of its own (`connection.openOwn`), `LISTEN`s with `db.notification` and wakes that queue's workers. The same thread wakes every queue each `queue.sleep` ms, for delayed jobs, retries and expired claims; without Postgres it only does that. A batch runs between `os.holdExit` and `os.releaseExit`, and `os.stopping` is checked before each job: on SIGTERM the running job finishes, the rest of the batch is released, and the last release ends the process. Each job is run by `run`, which prints a line with the time, job name, DONE or FAIL and the duration, as Laravel's worker does. A failed job is retried after `queue.backoff` seconds until it has had `queue.tries` attempts (3 by default); then it is stored in `failed_jobs` with its payload and error, as Laravel does. Without a database connection a failed job is printed and dropped. `queue:retry` re-queues failed jobs (all, or one by id) with their attempts reset and removes them from `failed_jobs`.
+**Workers.** `start(names)` gives each queue named `queue.workers` threads (1 by default) that loop until the process stops; `serve` calls it through `startInProcess` for `queue.names`, and `queue:work` calls it and then blocks. With `--stop-when-empty` `work` runs each queue on the calling thread until it has nothing due, then returns. An idle database worker blocks on its queue's wake channel. `dispatch` puts a token on it (at most one per worker, so a dispatch never blocks on a full channel), and on Postgres also runs `pg_notify('savy_queue', queue)`; one thread per process, on a connection of its own (`connection.openOwn`), `LISTEN`s with `db.notification` and wakes that queue's workers. The same thread wakes every queue each `queue.sleep` ms, for delayed jobs, retries and expired claims; without Postgres it only does that. A batch runs between `os.holdExit` and `os.releaseExit`, and `os.stopping` is checked before each job: on SIGTERM the running job finishes, the rest of the batch is released, and the last release ends the process. Each job is run by `run`, which prints a line with the time, job name, DONE or FAIL and the duration. A failed job is retried after `queue.backoff` seconds until it has had `queue.tries` attempts (3 by default); then it is stored in `failed_jobs` with its payload and error. Without a database connection a failed job is printed and dropped. `queue:retry` re-queues failed jobs (all, or one by id) with their attempts reset and removes them from `failed_jobs`.
 
-**Database driver.** The `jobs` table, as Laravel's database queue keeps it. A worker claims a job by setting `reserved_at`. A claim older than `retry_after` (90 seconds) is taken to belong to a worker that died, and the job is claimed again.
+**Database driver.** The `jobs` table holds every waiting job. A worker claims a job by setting `reserved_at`. A claim older than `retry_after` (90 seconds) is taken to belong to a worker that died, and the job is claimed again.
 
 `reserve` claims up to `queue.batch` (10) due jobs in one statement: an `UPDATE` of the rows a subquery picks, which bumps `attempts` and returns the rows. On Postgres the subquery uses `FOR UPDATE SKIP LOCKED`, so workers claim different jobs without waiting on each other. SQLite runs one writer at a time, so there the statement is atomic as it stands. When nothing is due the worker sleeps `queue.sleep` ms (1000).
 
 Finished jobs are deleted together once the batch is done: one write per batch instead of one per job. `deleteAll` throws if fewer rows went than were named, because a job left behind would run again once its claim passed `retry_after`; the worker prints that error and carries on. A failed job is released by clearing `reserved_at` and moving `available_at` forward by the backoff.
 
-**Redis driver.** Laid out as Laravel's Redis queue: under `queues:<name>` there is a list of ready payloads, a sorted set `:delayed` of delayed payloads scored by when they are due, and a list `:reserved` of the payloads workers have taken. A push with no delay is an `LPUSH`; a delayed one is a `ZADD`.
+**Redis driver.** Under `queues:<name>` there is a list of ready payloads, a sorted set `:delayed` of delayed payloads scored by when they are due, and a list `:reserved` of the payloads workers have taken. A push with no delay is an `LPUSH`; a delayed one is a `ZADD`.
 
 A worker waits on `BLMOVE` (up to one second), which moves a job from the queue to the reserved list as it takes it. So an idle queue costs no polling, and a pushed job starts at once. Because a blocking `BLMOVE` holds its socket for as long as it waits, each worker opens a client of its own with one connection; dispatching uses a shared client with a pool of 8. About once a second (not before every job) a worker runs a Lua script that moves due delayed jobs onto the queue. The attempt count lives in the payload itself, so releasing a failed job removes the old payload from the reserved list and schedules a new payload with the incremented count in the delayed set.
 
@@ -375,7 +375,7 @@ A worker waits on `BLMOVE` (up to one second), which moves a job from the queue 
 
 `events/event.dx`
 
-Laravel's events: the app announces that something happened, and the listeners registered for it act.
+Events: the app announces that something happened, and the listeners registered for it act.
 
 ```dex
 event.listen("order.shipped", [updateDashboard.handle, recordShipment.handle])
@@ -383,28 +383,28 @@ event.listenQueued("order.shipped", "update-search-index")
 event.dispatch("order.shipped", { orderId: order.id })
 ```
 
-`dispatch` runs the listeners in the order they were registered, then dispatches a queued job for each queued listener (the equivalent of a listener implementing `ShouldQueue`). A plain listener that throws stops the rest, and the exception reaches the caller, as in Laravel. A listener whose work the client need not wait for wraps it in `queue.afterResponse`, so it runs once the response is out and its failure is logged. `event:list` prints each event and what listens to it.
+`dispatch` runs the listeners in the order they were registered, then dispatches a queued job for each queued listener. A plain listener that throws stops the rest, and the exception reaches the caller. A listener whose work the client need not wait for wraps it in `queue.afterResponse`, so it runs once the response is out and its failure is logged. `event:list` prints each event and what listens to it.
 
 ## Broadcasting
 
 `broadcasting/broadcast.dx`, `broadcasting/channels.dx`, `broadcasting/drivers/*`
 
-Laravel's broadcasting: events sent from the app to browsers over a WebSocket, on channels. `broadcasting.default` (`BROADCAST_CONNECTION`) picks how:
+Broadcasting: events sent from the app to browsers over a WebSocket, on channels. `broadcasting.default` (`BROADCAST_CONNECTION`) picks how:
 
 | Driver | What it does |
 | --- | --- |
-| `savy` | Savy's own WebSocket server, beside the app on `BROADCAST_PORT` (8080), speaking the Pusher protocol as Laravel Reverb does, so Laravel Echo and pusher-js connect unchanged |
+| `savy` | Savy's own WebSocket server, beside the app on `BROADCAST_PORT` (8080), speaking the Pusher protocol, so pusher-js and the clients built on it connect unchanged |
 | `livething` | a LiveThing server, for browsers using `@livething/client` |
 | `log` | prints each event, for development |
 | `null` | sends nothing |
 
-`broadcast.event(channel, name, payload)` sends an event to everyone on a channel, as Laravel's `broadcast(new OrderShipped($order))`.
+`broadcast.event(channel, name, payload)` sends an event to everyone on a channel.
 
 ### Channel authorization
 
 A channel named `private-*` or `presence-*` is joined only when the app says so. `routes/channels.dx` registers authorizers:
 
-- `broadcast.channel(pattern, check)` for private channels, as Laravel's `Broadcast::channel`. `check` gets the request and the values of the pattern's placeholders and returns a bool.
+- `broadcast.channel(pattern, check)` for private channels. `check` gets the request and the values of the pattern's placeholders and returns a bool.
 - `broadcast.presence(pattern, member)` for presence channels. `member` returns `{ id, info }` for who the member is, or `broadcast.refuse()` to keep them out.
 
 The pattern names the channel without its prefix. A `{placeholder}` matches one dot-separated part, so `orders.{id}` matches `private-orders.42`. `channels.authorize` returns `""` when the request may not join, `"{}"` for an allowed private (or public) channel, or the presence `channel_data`, `{"user_id": ..., "user_info": ...}`. Both drivers ask the same authorizers.
@@ -413,7 +413,7 @@ The pattern names the channel without its prefix. A `{placeholder}` matches one 
 
 When the driver is `savy` or `livething`, `broadcast.routes()` adds two endpoints to the app:
 
-- `POST /broadcasting/auth`: Echo calls it before joining a private or presence channel, with `socket_id` and `channel_name` in the form. Savy runs the authorizer and, if it allows, answers with the Pusher signature (and, for presence, the `channel_data`). Otherwise it answers 403.
+- `POST /broadcasting/auth`: the client calls it before joining a private or presence channel, with `socket_id` and `channel_name` in the form. Savy runs the authorizer and, if it allows, answers with the Pusher signature (and, for presence, the `channel_data`). Otherwise it answers 403.
 - `POST /broadcasting/events`: receives events relayed from other processes (see below).
 
 ### Relay between processes
@@ -424,16 +424,16 @@ Only the process running `serve` holds the WebSocket connections. `serve` starts
 
 `broadcasting/drivers/pusherDriver.dx`
 
-A WebSocket server speaking version 7 of the Pusher protocol, as Laravel Reverb does, so a browser connects with stock Laravel Echo and pusher-js:
+A WebSocket server speaking version 7 of the Pusher protocol, so a browser connects with stock pusher-js or any client built on it:
 
 ```js
-new Echo({ broadcaster: "reverb", key: "<BROADCAST_KEY>", wsHost: "localhost", wsPort: 8080, forceTLS: false })
+new Pusher("<BROADCAST_KEY>", { cluster: "", wsHost: "localhost", wsPort: 8080, forceTLS: false, enabledTransports: ["ws"], authEndpoint: "/broadcasting/auth" })
 ```
 
 - **Connecting.** A client connects to `/app/<key>`. Any other path gets a `pusher:error` with code 4001 ("Application does not exist") and is closed. On success the server assigns a socket id (`<counter>.<fd>`) and sends `pusher:connection_established` with it and an activity timeout of 30 seconds. `pusher:ping` is answered with `pusher:pong`.
 - **Subscribing.** A public channel is joined freely. A private or presence channel needs the signature `/broadcasting/auth` gave the browser: `<key>:` followed by the HMAC-SHA256, under the app's secret, of `socket_id:channel` (with `:channel_data` appended for presence). A wrong signature gets error 4009 ("Connection is unauthorized"). A successful subscription is answered with `pusher_internal:subscription_succeeded`; for presence it carries the current members (`ids`, `hash`, `count`), each user listed once with the info from their `channel_data`.
 - **Presence.** A user may have several connections in one presence channel. The others are told `pusher_internal:member_added` only for a user's first connection, and `pusher_internal:member_removed` only when the user's last connection leaves.
-- **Client events.** Events named `client-*` sent on a private or presence channel the sender is in are forwarded to the channel's other members. This is how Echo's whisper works.
+- **Client events.** Events named `client-*` sent on a private or presence channel the sender is in are forwarded to the channel's other members. This is how a client tells others it is typing, without going through the app.
 - **Publishing.** An event goes out as `{"event", "channel", "data"}`, where `data` is the payload's JSON as a string, as Pusher's data field carries it.
 
 The state is four maps under one mutex, because request threads publish while the server's thread reads and writes them: the socket id by fd, the channels each fd is in, the fds in each channel, and each presence member's `channel_data` by channel and fd. Lists are held as text, one entry per line. Frames are written outside the lock.
@@ -448,7 +448,7 @@ For browsers using `@livething/client`, the app runs a livething `App` (from Dex
 
 `mail/mail.dx`, `mail/drivers/smtpDriver.dx`
 
-Laravel's `Mail`: a message is built, then sent now or queued. `mail.default` (`MAIL_MAILER`) picks how it leaves:
+Mail: a message is built, then sent now or queued. `mail.default` (`MAIL_MAILER`) picks how it leaves:
 
 | Mailer | What it does |
 | --- | --- |
@@ -470,13 +470,13 @@ Over SMTP, port 465 uses TLS from the start and any other port upgrades with STA
 
 `notifications/notify.dx`
 
-Laravel's notifications: one message to a user, on the channels it names.
+Notifications: one message to a user, on the channels it names.
 
 | Channel | What is sent |
 | --- | --- |
 | `mail` | the notification's mail message; with no recipient it goes to the user's address |
 | `database` | a row in `notifications`, read back for a bell icon |
-| `broadcast` | an event on the user's private channel, which Laravel Echo's `.notification()` hears as it hears Laravel's own |
+| `broadcast` | an event on the user's private channel, which the browser listens for |
 
 ```dex
 notify.send(
@@ -487,13 +487,13 @@ notify.send(
 )
 ```
 
-`notify.to(id, email)` names the recipient, broadcast on `private-users.<id>`. Each delivery gets a UUID, used as the database row's id and in the broadcast. The broadcast event is named `Illuminate\Notifications\Events\BroadcastNotificationCreated` and carries `id`, `type` and the notification's data fields, the shape Echo expects. `notify.queue` sends from a queue worker through the `savy:send-notification` job. `unread`, `all`, `markAsRead` and `markAllAsRead` read and update the stored rows; `read_at` of 0 means unread.
+`notify.to(id, email)` names the recipient, broadcast on `private-users.<id>`. Each delivery gets a UUID, used as the database row's id and in the broadcast. The broadcast event has the fixed name in `notify.dx` that stock Pusher clients listen for as a notification, and carries `id`, `type` and the notification's data fields. `notify.queue` sends from a queue worker through the `savy:send-notification` job. `unread`, `all`, `markAsRead` and `markAllAsRead` read and update the stored rows; `read_at` of 0 means unread.
 
 ## File storage
 
 `filesystem/storage.dx`, `filesystem/drivers/*`
 
-Laravel's `Storage`: files kept by path on a disk. `filesystems.default` (`FILESYSTEM_DISK`) picks the default disk, and `storage.getDisk(name)` gives any of them:
+Storage: files kept by path on a disk. `filesystems.default` (`FILESYSTEM_DISK`) picks the default disk, and `storage.getDisk(name)` gives any of them:
 
 | Disk | Where files live |
 | --- | --- |
@@ -501,7 +501,7 @@ Laravel's `Storage`: files kept by path on a disk. `filesystems.default` (`FILES
 | `public` | under `storage/app/public` |
 | `s3` | an S3 bucket: `AWS_BUCKET`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_ENDPOINT` for MinIO, R2 or Spaces |
 
-A disk has `put`, `get` (empty when the file is missing), `exists`, `missing`, `delete`, `url` and, for local disks, `path`. A local file's URL is under `APP_URL/storage`, as `php artisan storage:link` arranges; an S3 object's URL is its address, public when the bucket allows it.
+A disk has `put`, `get` (empty when the file is missing), `exists`, `missing`, `delete`, `url` and, for local disks, `path`. A local file's URL is under `APP_URL/storage`, served from the public `storage` folder; an S3 object's URL is its address, public when the bucket allows it.
 
 **Local.** Writes create missing directories and are atomic (`file.writeAtomic`, mode 0644).
 
@@ -519,19 +519,19 @@ Every request is signed with AWS Signature Version 4:
 
 `encryption/crypt.dx`
 
-Laravel's `Crypt`, using AES-256-GCM with the app's key. Each encryption uses a fresh nonce, so the same value never encrypts the same way twice, and anything altered or cut short fails to decrypt. `APP_KEY` is the key, 64 hex digits (32 random bytes); `key:generate` makes one. `encrypt` throws if the key is not valid, `decrypt` throws "The payload is invalid" when the value was not sealed with this key or was changed since, and both throw if no key is set.
+Encryption uses AES-256-GCM with the app's key. Each encryption uses a fresh nonce, so the same value never encrypts the same way twice, and anything altered or cut short fails to decrypt. `APP_KEY` is the key, 64 hex digits (32 random bytes); `key:generate` makes one. `encrypt` throws if the key is not valid, `decrypt` throws "The payload is invalid" when the value was not sealed with this key or was changed since, and both throw if no key is set.
 
 ## Hashing
 
 `hashing/hash.dx`
 
-Laravel's `Hash`: password hashes that are salted and slow on purpose. `hash.make` produces PBKDF2-HMAC-SHA-256 at 600,000 iterations, stored as `pbkdf2-sha256$...`. `hash.check` also accepts bcrypt's `$2y$` hashes, so users brought over from a Laravel database sign in with the passwords they already have. That needs libxcrypt on the system, which bcrypt depends on. An empty stored hash never matches.
+Hashing: password hashes that are salted and slow on purpose. `hash.make` produces PBKDF2-HMAC-SHA-256 at 600,000 iterations, stored as `pbkdf2-sha256$...`. `hash.check` also accepts bcrypt's `$2y$` hashes, so users brought over from a PHP app's database sign in with the passwords they already have. That needs libxcrypt on the system, which bcrypt depends on. An empty stored hash never matches.
 
 ## Task scheduling
 
 `scheduling/schedule.dx`
 
-The schedule is a list of tasks, each a five-field cron expression, a function and a label, as in Laravel's `routes/console.php`:
+The schedule is a list of tasks, each a five-field cron expression, a function and a label:
 
 ```dex
 schedule.call(pruneSessions).hourly()
@@ -548,7 +548,7 @@ schedule.job("send-digest", { kind: "daily" }).dailyAt("07:30")
 
 `support/str.dx`, `support/strings.dx`, `support/env.dx`
 
-`str` is Laravel's `Str`: `slug` (lowercase words joined by a separator), `kebab`, `snake`, `camel`, `studly`, `title`, `limit`, `after`, `before`, `between`, `mask` (hides all but the first characters), `random` (letters and digits from a secure source) and `uuid`.
+`str` holds the string helpers: `slug` (lowercase words joined by a separator), `kebab`, `snake`, `camel`, `studly`, `title`, `limit`, `after`, `before`, `between`, `mask` (hides all but the first characters), `random` (letters and digits from a secure source) and `uuid`.
 
 `strings` holds helpers the framework itself uses: `quoted` (a string as a JSON string literal), `snake` (a field name as its column, `createdAt` → `created_at`), `words` (a key as a message names it, `first_name` and `firstName` → "first name") and `join`.
 

@@ -32,7 +32,7 @@ fn main(): void {
 
     assert(relation.distinct(["1", "2", "1"]).len() == 2)
 
-    // Laravel's naming, from the model's name.
+    // Table and key names come from the model's name.
     assert(relation.modelName(posts[0]) == "post")
     assert(relation.modelKey(posts[0]) == "post_id")
     let bp: BlogPost = BlogPost { id: 1 }
