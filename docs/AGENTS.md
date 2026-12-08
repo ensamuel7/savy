@@ -234,6 +234,7 @@ fn active(teamId: long): builder.Query<Board> throws Exception {
 
 - Always `fn query()` plus `forward query()`. Then call the model directly: `Board.findOrFail(id)`, `Board.create({...})`, `Board.with(["columns"]).get()`. Never `Board.query().create(...)`.
 - Fields are camelCase and map to snake_case columns. A nullable column is an optional field. A relationship is a field tagged `` `db:"-"` ``.
+- Conditions are a column and a value; the operator goes after the column name, never as a third argument: `where("status", "paid")`, `where("id !=", order.id)`, `where("total >=", 1000)`, `where("name ilike", "%" + term + "%")`. Also `whereNull`, `whereIn`, `orWhere`, `orderBy`, `latest`, `limit`, `paginate(req, 15)`.
 - Any query the app asks for more than once gets a name in the model (a scope): `Board.active(teamId)`, `Task.forWeek(...)`. Raw SQL lives only in models, with `:name` bindings and long queries in backtick strings.
 - SQL must run on SQLite, Postgres and MySQL. Dates, weeks, days between and filtered counts go through `savy/database/sql` expressions on a model query, read with `getAs(Shape {})`. Never use `::date`, `FILTER` or `generate_series` in raw SQL.
 - Load relationships with `with([...])` (one query per relationship, never N+1).
@@ -273,9 +274,10 @@ private fn ensureNameFree(teamId: long, name: string): void throws Exception {
 
 - Every database write lives in `app/repositories/xRepository.dx`, imported as `XRepository`. The repository holds the rules about the data (`response.abort...`, `validator.reject`), the audit line, and the event. This way the API, an MCP endpoint, commands and seeders all behave the same.
 - A repository takes its own input struct (`BoardRepository.NewBoard`), never a request struct.
-- The acting user is `by: User`, written last: `BoardRepository.archive(board, by)`.
+- The acting user is `by: User`, written last: `BoardRepository.archive(board, by)`. Pass it when the write uses it: to set an owner (`userId: by.id`), for an audit line, or for an event. A write that records nothing about who did it leaves `by` out. Don't keep an unread parameter, and don't silence the `unused-param` lint.
+- An update takes the record and the changes the request sent: `update(project: Project, changes: json.Value, by: User)`, called with `request.only(req, [...keys])`. A struct can't tell a key that wasn't sent from one sent as null; `request.only` can. Creates take an input struct.
 - A write that takes more than one step goes in `DB.transaction`.
-- `make:repository Board` writes the first version.
+- `make:repository Board` writes a first version. Generated files are a starting point, not finished code: bring them into line with these conventions (input struct, `by` last, one step per line).
 
 ### Controllers are thin
 
@@ -295,7 +297,7 @@ fn store(req: http.HttpRequest, me: User): http.HttpResponse throws Exception {
 
 - The flow is input, validate, then one repository call (or a model read for a GET), then a resource, then the response.
 - Read path ids with `request.id(req, "board")`, which answers 404 if the id isn't a number. Load rows with `findOrFail`, which answers 404 if the row is missing. That leaves the handler with the happy path only.
-- For a PATCH, `request.only(req, [...keys])` passes along only the keys that were sent.
+- For a PATCH, validate with an edit struct whose fields are all `nullable` (no `required`: an absent key fails only `required`), then pass `request.only(req, [...keys])` to the repository, so only the keys that were sent change.
 - No permission checks (those are on the route), no writes, no raw SQL.
 - A helper used only once goes at the bottom of its controller as a `private fn`.
 
@@ -398,6 +400,8 @@ private fn abilities(): string[] {
 
 Grant them to roles in a seeder (`permission.createRole("staff", ["products.manage", "orders.manage"])`) and give users roles with `permission.assignRole(userId, roleId)`. A name that was never defined throws, so a typo fails loudly.
 
+Seeders run once, on a fresh database. If a database already exists and holds its roles, a seeder change doesn't reach it. In development, run `migrate:fresh` and `db:seed`. For a database that must keep its data, grant the new abilities in the same migration that defines them: find the role with `permission.rolesFor(0)` and call `permission.syncPermissions(role.id, [...])` with its full list.
+
 **3. Teams, with a different role in each.** This is for multi-tenant apps like BridgeBoard. The roles belong to a team, and a gate works out the team from the record the route names and asks within it. See "Abilities within a team" in the Savy guide, and BridgeBoard's `app/gates/membership.dx`.
 
 In every case, authorization lives in the route or in the owner scope. Controllers never check permissions themselves.
@@ -464,18 +468,30 @@ dex mod download                     # fetch dependencies
 dex build main.dx                    # build (formats + lints); output in build/main
 ./build/main                         # serve, plus queues and schedule
 ./build/main migrate | migrate:fresh | migrate:rollback | db:seed
-./build/main make:model Invoice -m | make:request SaveInvoice --model=Invoice
-./build/main make:controller InvoiceController | make:repository Invoice
 ./build/main models:sync | route:list | event:list
-dex test                             # runs *_test.dx files
+dex test                             # runs every *_test.dx under this folder
 ```
 
-Migrations are compiled in, so rebuild after adding one.
+A build compiles the whole app to native code, so it takes up to a minute. Unchanged parts are cached. Migrations are compiled in, so rebuild after adding one.
+
+A new table, in this order, because each step reads what the one before made:
+
+```
+./build/main make:model Invoice -m              # model + create migration
+# add the columns to database/migrations/<date>_create_invoices_table.dx
+dex build main.dx && ./build/main migrate       # the table must exist before the next step
+./build/main make:request SaveInvoice --model=Invoice
+./build/main make:repository Invoice
+./build/main make:controller InvoiceController  # imports the request and repository above
+dex build main.dx
+```
+
+Then rewrite what the generators wrote to these conventions: thin controllers that take `me: User`, a resource for the response, one step per line, and a repository with its input struct and `by`.
 
 ## Checking your work
 
 1. `dex build main.dx` builds with **no lint findings**. Fix findings; don't turn rules off.
-2. Write tests with `savy/testing/http`. They send requests through the real routes, guards and gates with no server running. Tests live in `tests/`, one `<area>_test.dx` per area, each a program with `fn main()` that fails on a false `assert(...)`. A shared `tests/support.dx` boots the app on a fresh SQLite file per suite:
+2. Write tests with `savy/testing/http`. They send requests through the real routes, guards and gates with no server running. Tests live in `tests/`, one `<area>_test.dx` per area, each a program with `fn main()` that fails on a false `assert(...)`. A shared `tests/support.dx` boots the app on a fresh SQLite file per suite, removed first so every run starts clean. The starter ships both files: copy `tests/users_test.dx` for each new area.
 
 ```dex
 // tests/support.dx
