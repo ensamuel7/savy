@@ -136,7 +136,7 @@ The Dex extension for VS Code (`code --install-extension DexLang.dex-lang`, or "
 
 Open [docs/index.html](docs/index.html) in a browser.
 
-Building an app with an AI agent? Copy [docs/CLAUDE.md](docs/CLAUDE.md) into the app's root.
+Building an app with an AI agent? Copy [docs/AGENTS.md](docs/AGENTS.md) into the app's root. The savy-app starter already has it.
 
 ## License
 

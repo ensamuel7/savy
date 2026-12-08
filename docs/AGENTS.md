@@ -2,7 +2,7 @@
 
 Savy is a full-stack web framework for Dex. An app is a Dex module that requires Savy, and it compiles to one native binary that serves HTTP and also runs the queues, the schedule and the app's commands.
 
-This file is the `CLAUDE.md` of the savy-app starter, so an app copied from it already has it. For any other Savy app, copy it into the root as `CLAUDE.md` (or `AGENTS.md`). It tells an agent how a Savy app is laid out, how its code is written, and how to check its work.
+This file is the `AGENTS.md` of the savy-app starter, so an app copied from it already has it. For any other Savy app, copy it into the root as `AGENTS.md`, and add a `CLAUDE.md` containing only `@AGENTS.md` so Claude Code reads it too. It tells an agent how a Savy app is laid out, how its code is written, and how to check its work.
 
 ## Requirements
 
