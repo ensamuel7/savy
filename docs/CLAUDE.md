@@ -2,7 +2,30 @@
 
 Savy is a full-stack web framework for Dex. An app is a Dex module that requires Savy, and it compiles to one native binary that serves HTTP and also runs the queues, the schedule and the app's commands.
 
-Copy this file into the root of a Savy app as `CLAUDE.md` (or `AGENTS.md`). It tells an agent how a Savy app is laid out, how its code is written, and how to check its work.
+This file is the `CLAUDE.md` of the savy-app starter, so an app copied from it already has it. For any other Savy app, copy it into the root as `CLAUDE.md` (or `AGENTS.md`). It tells an agent how a Savy app is laid out, how its code is written, and how to check its work.
+
+## Starting an app
+
+Start from the starter, https://github.com/ensamuel7/savy-app, rather than from an empty folder. It already has the wiring an agent would otherwise have to get right by hand:
+
+- `bootstrap/app.dx` with config, routes, migrations, seeders, jobs, events, schedule and broadcasting connected
+- a config file for each area, and `.env.example`
+- migrations for users, API tokens, roles and permissions, jobs, cache and notifications
+- a token guard, a permissions gate, login and logout, and example controllers, requests, resources, a job, a listener and a notification
+
+```sh
+git clone https://github.com/ensamuel7/savy-app myapp
+cd myapp && rm -rf .git && git init
+# rename the module in dex.mod: module github.com/you/myapp
+cp .env.example .env
+dex mod download
+dex build main.dx
+./build/main migrate && ./build/main db:seed && ./build/main
+```
+
+Read the starter before adding to it. Its `routes/api.dx`, `app/guards/token.dx`, `app/gates/permissions.dx`, `app/models/user.dx` and `app/http/controllers/userController.dx` are the shortest correct examples of each piece. Remove its example posts once the app has real models of its own.
+
+The starter is small on purpose. As the app grows, follow the conventions below, which BridgeBoard follows in full: writes move into `app/repositories/` (`make:repository` creates it), and events get a file each in `app/events/`.
 
 ## Reference material
 
@@ -14,6 +37,7 @@ Dex is a young language, and Savy is younger. Neither is well represented in tra
 | Runnable Dex examples, one feature per file | https://github.com/ensamuel7/dex/tree/main/examples |
 | The Savy guide (every part, with examples) | https://raw.githubusercontent.com/ensamuel7/savy/main/docs/index.html |
 | How each Savy part works inside | https://raw.githubusercontent.com/ensamuel7/savy/main/TECHNICAL.md |
+| The starter every app begins from | https://github.com/ensamuel7/savy-app |
 | A complete Savy app written to these conventions | https://github.com/ensamuel7/bridgeboard (the app is `api/`) |
 
 At the start of a session, keep local copies so you can search them:
