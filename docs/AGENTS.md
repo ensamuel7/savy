@@ -15,7 +15,7 @@ dex version                                                                     
 
 - **macOS:** `xcode-select --install`, then `brew install pkg-config hiredis openssl libpq libdeflate`.
 - **Debian/Ubuntu:** `sudo apt install gcc libc6-dev pkg-config git ca-certificates libcurl4-openssl-dev libsqlite3-dev libssl-dev libpq-dev libhiredis-dev libdeflate-dev`.
-- **Docker:** the `ensamuel7/dexlang` image has dex and all of these.
+- **Docker:** start from `debian`, install the Debian packages above and the dex release from GitHub, as BridgeBoard's `Dockerfile` does.
 
 **Editor.** Install the Dex extension for VS Code: search for "Dex Language" in the Extensions view, or run `code --install-extension DexLang.dex-lang`. It adds highlighting, completions, errors and lint findings as you type, hover, go-to-definition, and import quick fixes. Any other editor with LSP support can run `dex lsp` as the language server for `.dx` files.
 
@@ -500,6 +500,58 @@ The generated files follow these conventions and build as they are. They are a f
 - Leave out the handlers you don't need.
 
 `make:request`, `make:resource` and `make:repository` each write one of those files on its own. A request struct whose name starts with `Edit` gets every field nullable, for a PATCH.
+
+## Deploying to DexRail
+
+DexRail (https://console.dexrail.app) builds a Savy app from its repository with no Dockerfile: it fetches the dex release that `dex.mod` names and runs the binary, which serves the API, works the queues and runs the schedule. It sets `PORT`, which the starter reads when `APP_PORT` is unset.
+
+The person makes a DexRail API token (Account, API tokens) and connects your agent to DexRail's MCP server from there. They also download `DEXRAIL_AGENT.md` from that page: read it before deploying. A private repository also needs their GitHub sign-in on DexRail's Integrations page, which only a person can add.
+
+Describe the project in a `dexrail.yaml` at the top of the repository. For a Savy API in `api/` and a React or Vite front end in `web/` (a PWA is the same):
+
+```yaml
+dexrail: 1
+project: Shop
+variables:
+  APP_ENV: production
+  APP_KEY: ${APP_KEY}
+  DB_CONNECTION: postgres
+  DB_HOST: db
+  DB_DATABASE: app
+  DB_USERNAME: app
+  DB_PASSWORD: ${DB_PASSWORD}
+services:
+  db:
+    database: postgres
+  migrate:
+    repo: https://github.com/you/shop.git
+    folder: api
+    run_once: true
+    command: [/app/server, migrate]
+  api:
+    repo: https://github.com/you/shop.git
+    folder: api
+    port: 8000
+    addresses: [shop.example.com/api]
+  web:
+    repo: https://github.com/you/shop.git
+    folder: web
+    port: 8080
+    addresses: [shop.example.com]
+```
+
+- `migrate` runs on every deploy, before the API starts.
+- The API sits under `/api` on the front end's host, and the path is passed on as it is. Savy routes already start with `/api`, so the front end calls `/api/...` and needs no API address at build time.
+- A front end with no server needs no Dockerfile: DexRail builds it and serves the files, falling back to `index.html` for its routes, and never caches the service worker.
+- If the app keeps uploads on disk, add `storage: [/app/storage]` to `api`. A service with storage runs one instance.
+- Keep secrets out of the file. `APP_KEY` is 64 hex digits (`openssl rand -hex 32`), and is passed as a value when the file is applied.
+
+Deploy in this order:
+1. Call `apply_project_file` with the file as JSON, without `apply` first, and show the person the plan. Then call it with `apply: true`, passing `APP_KEY` in `values`.
+2. Deploy `db` alone (`deploy_service`) and wait for it to be live. DexRail makes the database's password. Read it from `call_api` `GET /services/<db id>/connection`, whose `url` is `postgres://app:<password>@db:5432/app`. Set it with `set_variables` on the project as `DB_PASSWORD`, and never print it.
+3. `deploy_project`, then follow each deploy with `get_deploy` until it is live. Read the log of any that fails.
+
+After a change to the file, apply it again: services change only in what the file states, and nothing is removed.
 
 ## Checking your work
 
