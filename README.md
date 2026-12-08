@@ -132,6 +132,8 @@ require (
 
 Open [docs/index.html](docs/index.html) in a browser.
 
+Building an app with an AI agent? Copy [docs/CLAUDE.md](docs/CLAUDE.md) into the app's root.
+
 ## License
 
 MIT, by Enoch Sutherland. See [LICENSE](LICENSE).
