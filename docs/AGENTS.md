@@ -40,7 +40,7 @@ dex build main.dx
 ./build/main migrate && ./build/main db:seed && ./build/main
 ```
 
-Read the starter before adding to it. Its `routes/api.dx`, `app/guards/token.dx`, `app/gates/permissions.dx`, `app/models/user.dx` and `app/http/controllers/userController.dx` are the shortest correct examples of each piece. Remove its example posts once the app has real models of its own.
+Read the starter before adding to it. Its `routes/api.dx`, `app/guards/token.dx`, `app/gates/permissions.dx`, `app/models/user.dx` and `app/http/controllers/userController.dx` are the shortest correct examples of each piece. Remove its example posts once the app has real models of its own. When you delete one of its migrations, also delete that migration's line from `database/synced-migrations`.
 
 The starter is small on purpose. As the app grows, follow the conventions below, which BridgeBoard follows in full: writes move into `app/repositories/` (`make:repository` creates it), and events get a file each in `app/events/`.
 
@@ -66,7 +66,7 @@ curl -sL https://raw.githubusercontent.com/ensamuel7/savy/main/docs/index.html -
 curl -sL https://raw.githubusercontent.com/ensamuel7/savy/main/TECHNICAL.md -o .reference/savy-technical.md
 ```
 
-Add `.reference/` to `.gitignore`. Then `grep -n` these files before writing code you aren't sure of. `dex-language.md` is long (about 6,000 lines), so search it by heading rather than reading it whole.
+The starter's `.gitignore` already leaves out `.reference/`. Then `grep -n` these files before writing code you aren't sure of. `dex-language.md` is long (about 6,000 lines), so search it by heading rather than reading it whole.
 
 The source of Savy itself is on disk after `dex mod download`, at `~/.dex/pkg/mod/github.com/ensamuel7/savy@<version>/`. Each part is a file you can read, such as `routing/route.dx` or `database/query.dx`. When the guide and the code disagree, the code is right.
 
@@ -118,7 +118,9 @@ private fn log(line: string): void {
 
 **Optionals**
 - `T?` may be `null`. Only optionals can hold `null`.
-- There is no force-unwrap and no `??`. Check `x == null` or `x != null`, and the compiler narrows `x` to `T` after the check, including after an early `return` and on the right side of `&&`/`||`.
+- There is no force-unwrap, no `??` and no ternary `? :`. Check `x == null` or `x != null`, and the compiler narrows `x` to `T` after the check, including after an early `return` and on the right side of `&&`/`||`.
+- Only a local variable narrows. A check on a field (`if (order.coupon != null)`) leaves `order.coupon` optional, so copy it into a local first: `let coupon: Coupon? = order.coupon`, then check `coupon`.
+- An optional compares only with `null` or another optional: for a `bool?`, write `active == null || active` after taking it into a local, not `active != false`.
 
 **Functions**
 - `fn name(arg: Type): Return`. Everything is public unless marked `private`, which limits it to the file. A file-level `let` is visible only in that file; share a value through a function.
@@ -238,7 +240,10 @@ fn active(teamId: long): builder.Query<Board> throws Exception {
 - Any query the app asks for more than once gets a name in the model (a scope): `Board.active(teamId)`, `Task.forWeek(...)`. Raw SQL lives only in models, with `:name` bindings and long queries in backtick strings.
 - SQL must run on SQLite, Postgres and MySQL. Dates, weeks, days between and filtered counts go through `savy/database/sql` expressions on a model query, read with `getAs(Shape {})`. Never use `::date`, `FILTER` or `generate_series` in raw SQL.
 - Load relationships with `with([...])` (one query per relationship, never N+1).
+- A value that many requests change at once, such as stock, is changed with one conditional update, never read-then-write: `Product.where("id", id).where("stock >=", qty).setRaw("stock", "stock - " + qty).update({})` returns how many rows changed. If it's 0, refuse with `response.abort(422, ...)`. A status change works the same way (`where("status", "pending")`), so two requests can't both win.
 - Models have no side effects.
+- In migrations, `foreignId("category_id").constrained()` guesses the table by adding an "s", which is wrong for irregular plurals. Name the table when it isn't the column plus "s": `constrained("categories")`.
+- `unique:table,column` can't skip the row being updated. On an update, check in the repository and call `validator.reject("slug", ...)`.
 - Migrations decide a table's shape. In development, `migrate` updates the model struct to match. `make:model`, `make:migration` and `models:sync` write the first version.
 
 ### Repositories are the writes
@@ -398,6 +403,8 @@ private fn abilities(): string[] {
 }
 ```
 
+If a seeder will grant these abilities to roles, `down()` must remove those grants first. Migrations run with foreign keys off, so nothing cascades, and the check before commit fails on the orphaned `permission_role` rows. Collect the permission ids, delete their `permission_role` rows with `DB.table("permission_role").whereIn("permission_id", ids).delete()`, then delete the permissions.
+
 Grant them to roles in a seeder (`permission.createRole("staff", ["products.manage", "orders.manage"])`) and give users roles with `permission.assignRole(userId, roleId)`. A name that was never defined throws, so a typo fails loudly.
 
 Seeders run once, on a fresh database. If a database already exists and holds its roles, a seeder change doesn't reach it. In development, run `migrate:fresh` and `db:seed`. For a database that must keep its data, grant the new abilities in the same migration that defines them: find the role with `permission.rolesFor(0)` and call `permission.syncPermissions(role.id, [...])` with its full list.
@@ -472,7 +479,7 @@ dex build main.dx                    # build (formats + lints); output in build/
 dex test                             # runs every *_test.dx under this folder
 ```
 
-A build compiles the whole app to native code, so it takes up to a minute. Unchanged parts are cached. Migrations are compiled in, so rebuild after adding one.
+A build compiles the whole app to native code, so it takes up to a minute. Unchanged parts are cached. `dex test` compiles each test file as its own program, so a full run takes several minutes: while iterating, run one file with `dex test tests/orders_test.dx`. Migrations are compiled in, so rebuild after adding one.
 
 A new table, in this order, because each step reads what the one before made:
 
@@ -547,7 +554,7 @@ fn main(): void {
 ```
 
 Lint reports an exception that could escape `main`, so calls that throw go inside `try`. Cover the happy path, a 422, a 404 for another user's record, a 401, and a 403 for a role without the ability if the app has roles. `dex test` runs every `*_test.dx` under the current folder.
-3. `dex test` passes.
+3. `dex test --lint` passes, with no lint findings. Plain `dex test` leaves lint off in tests. Read its summary line (`N passed, 0 failed`); it exits non-zero when any file fails.
 4. For anything a test can't reach: `migrate:fresh`, `db:seed`, `./build/main`, then exercise it with `curl`.
 
 Report what you ran and what it printed. If a step fails or was skipped, say so.
