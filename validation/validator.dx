@@ -95,7 +95,7 @@ struct Errors {
 fn validate<T>(req: http.HttpRequest, sample: T): T throws Exception {
     let raw: json.Value = request.all(req)
     remember(sample)
-    let errs: Errors = check(raw, sample)
+    let errs: Errors = check(raw, sample, req.params)
     if (errs.failed()) {
         throw response.Invalid(errs.toJson())
     }
@@ -192,7 +192,8 @@ fn refused(v: violation.Violation): http.HttpResponse {
     return errs.response()
 }
 
-fn check<T>(input: json.Value, sample: T): Errors throws Exception {
+// params are the route's, for a unique rule that leaves out the record the route names: unique:products,sku,:product.
+fn check<T>(input: json.Value, sample: T, params: map[string, string] = {}): Errors throws Exception {
     let errs: Errors = none()
     for (let i: int = 0; i < reflect.fieldCount(sample); i++) {
         let rules: string = reflect.fieldTag(sample, i, "validate")
@@ -205,13 +206,19 @@ fn check<T>(input: json.Value, sample: T): Errors throws Exception {
             key = reflect.fieldName(sample, i)
         }
 
-        field(errs, input, key, rules)
+        field(errs, input, key, rules, params)
     }
 
     return errs
 }
 
-fn field(errs: &Errors, input: json.Value, key: string, rules: string): void throws Exception {
+fn field(
+    errs: &Errors,
+    input: json.Value,
+    key: string,
+    rules: string,
+    params: map[string, string] = {}
+): void throws Exception {
     let value: json.Value = input[key]
     let list: string[] = rules.split("|")
     let name: string = Str.words(key)
@@ -234,7 +241,7 @@ fn field(errs: &Errors, input: json.Value, key: string, rules: string): void thr
             arg = rule.substring(colon + 1, rule.len())
         }
 
-        let message: string = failure(rname, arg, value, input, key, name, numeric)
+        let message: string = failure(rname, arg, value, input, key, name, numeric, params)
         if (!message.isEmpty()) {
             errs.add(key, message)
         }
@@ -248,7 +255,8 @@ private fn failure(
     input: json.Value,
     key: string,
     name: string,
-    numeric: bool
+    numeric: bool,
+    params: map[string, string]
 ): string throws Exception {
     let text: string = value.asString()
     switch (rule) {
@@ -355,12 +363,12 @@ private fn failure(
             }
         }
         case "unique": {
-            if (matches(arg, key, text) > 0) {
+            if (matches(arg, key, text, params) > 0) {
                 return "The " + name + " has already been taken."
             }
         }
         case "exists": {
-            if (matches(arg, key, text) == 0) {
+            if (matches(arg, key, text, params) == 0) {
                 return "The selected " + name + " is invalid."
             }
         }
@@ -372,7 +380,9 @@ private fn failure(
     return ""
 }
 
-private fn matches(arg: string, key: string, value: string): long throws Exception {
+// arg is table[,column[,:param]]: a third part names the route parameter whose record is left out, so an update can
+// keep its own value.
+private fn matches(arg: string, key: string, value: string, params: map[string, string]): long throws Exception {
     let parts: string[] = arg.split(",")
     let column: string = key
     if (parts.len() > 1) {
@@ -382,6 +392,13 @@ private fn matches(arg: string, key: string, value: string): long throws Excepti
     let q: dexqu.Select = dexqu.from(parts[0])
         .select([dexqu.countAll()])
         .where(dexqu.col(column).eq(dexqu.text(value)))
+    if (parts.len() > 2 && parts[2].startsWith(":")) {
+        let except: string = params.get(parts[2].substring(1, parts[2].len()))
+        if (!except.isEmpty()) {
+            q = q.where(dexqu.col("id").neq(dexqu.bigint(str.toLong(except))))
+        }
+    }
+
     return connection.scalar(q.build(connection.grammar()))
 }
 

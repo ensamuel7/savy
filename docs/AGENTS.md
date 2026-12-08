@@ -51,6 +51,7 @@ Dex is a young language, and Savy is younger. Neither is well represented in tra
 | What | Where |
 | --- | --- |
 | The Dex language and standard library (types, generics, errors, concurrency, `http`, `json`, `db`, `crypto`, `file`, `time`, lint rules) | https://raw.githubusercontent.com/ensamuel7/dex/main/LANGUAGE.md |
+| The Dex docs site (the same reference, readable in a browser, for the developer) | https://ensamuel7.github.io/dex/ |
 | Runnable Dex examples, one feature per file | https://github.com/ensamuel7/dex/tree/main/examples |
 | The Savy guide (every part, with examples) | https://raw.githubusercontent.com/ensamuel7/savy/main/docs/index.html |
 | How each Savy part works inside | https://raw.githubusercontent.com/ensamuel7/savy/main/TECHNICAL.md |
@@ -242,8 +243,8 @@ fn active(teamId: long): builder.Query<Board> throws Exception {
 - Load relationships with `with([...])` (one query per relationship, never N+1).
 - A value that many requests change at once, such as stock, is changed with one conditional update, never read-then-write: `Product.where("id", id).where("stock >=", qty).setRaw("stock", "stock - " + qty).update({})` returns how many rows changed. If it's 0, refuse with `response.abort(422, ...)`. A status change works the same way (`where("status", "pending")`), so two requests can't both win.
 - Models have no side effects.
-- In migrations, `foreignId("category_id").constrained()` guesses the table by adding an "s", which is wrong for irregular plurals. Name the table when it isn't the column plus "s": `constrained("categories")`.
-- `unique:table,column` can't skip the row being updated. On an update, check in the repository and call `validator.reject("slug", ...)`.
+- In migrations, `foreignId("category_id").constrained()` takes the table from the column (`categories`). Name it when it's another table: `foreignId("owner_id").constrained("users")`.
+- `unique:products,sku` refuses a value another row has. On an update, `unique:products,sku,:product` leaves out the row the route's `:product` names, so a record can keep its own value.
 - Migrations decide a table's shape. In development, `migrate` updates the model struct to match. `make:model`, `make:migration` and `models:sync` write the first version.
 
 ### Repositories are the writes
@@ -282,7 +283,7 @@ private fn ensureNameFree(teamId: long, name: string): void throws Exception {
 - The acting user is `by: User`, written last: `BoardRepository.archive(board, by)`. Pass it when the write uses it: to set an owner (`userId: by.id`), for an audit line, or for an event. A write that records nothing about who did it leaves `by` out. Don't keep an unread parameter, and don't silence the `unused-param` lint.
 - An update takes the record and the changes the request sent: `update(project: Project, changes: json.Value, by: User)`, called with `request.only(req, [...keys])`. A struct can't tell a key that wasn't sent from one sent as null; `request.only` can. Creates take an input struct.
 - A write that takes more than one step goes in `DB.transaction`.
-- `make:repository Board` writes a first version. Generated files are a starting point, not finished code: bring them into line with these conventions (input struct, `by` last, one step per line).
+- `make:repository Board` writes a first version from the table: `NewBoard`, `create`, `update` and `delete`. Add `by` and the rules about the data as the app needs them.
 
 ### Controllers are thin
 
@@ -395,7 +396,7 @@ fn up(): void throws Exception {
 }
 
 fn down(): void throws Exception {
-    permission.permissions().whereIn("name", abilities()).delete()
+    permission.undefine(abilities())
 }
 
 private fn abilities(): string[] {
@@ -403,11 +404,11 @@ private fn abilities(): string[] {
 }
 ```
 
-If a seeder will grant these abilities to roles, `down()` must remove those grants first. Migrations run with foreign keys off, so nothing cascades, and the check before commit fails on the orphaned `permission_role` rows. Collect the permission ids, delete their `permission_role` rows with `DB.table("permission_role").whereIn("permission_id", ids).delete()`, then delete the permissions.
+`permission.undefine` takes the abilities from every role that held them, then removes them.
 
 Grant them to roles in a seeder (`permission.createRole("staff", ["products.manage", "orders.manage"])`) and give users roles with `permission.assignRole(userId, roleId)`. A name that was never defined throws, so a typo fails loudly.
 
-Seeders run once, on a fresh database. If a database already exists and holds its roles, a seeder change doesn't reach it. In development, run `migrate:fresh` and `db:seed`. For a database that must keep its data, grant the new abilities in the same migration that defines them: find the role with `permission.rolesFor(0)` and call `permission.syncPermissions(role.id, [...])` with its full list.
+Seeders run once, on a fresh database. If a database already exists and holds its roles, a seeder change doesn't reach it. In development, run `migrate:fresh` and `db:seed`. For a database that must keep its data, grant the new abilities in the same migration that defines them: `permission.grant("staff", ["products.manage"])` adds them to the role and keeps what it already holds.
 
 **3. Teams, with a different role in each.** This is for multi-tenant apps like BridgeBoard. The roles belong to a team, and a gate works out the team from the record the route names and asks within it. See "Abilities within a team" in the Savy guide, and BridgeBoard's `app/gates/membership.dx`.
 
@@ -487,13 +488,18 @@ A new table, in this order, because each step reads what the one before made:
 ./build/main make:model Invoice -m              # model + create migration
 # add the columns to database/migrations/<date>_create_invoices_table.dx
 dex build main.dx && ./build/main migrate       # the table must exist before the next step
-./build/main make:request SaveInvoice --model=Invoice
-./build/main make:repository Invoice
-./build/main make:controller InvoiceController  # imports the request and repository above
+./build/main make:controller InvoiceController  # also writes SaveInvoice/EditInvoice, InvoiceResource, InvoiceRepository
+# add the routes it prints, behind the guard and .can() the app needs
 dex build main.dx
 ```
 
-Then rewrite what the generators wrote to these conventions: thin controllers that take `me: User`, a resource for the response, one step per line, and a repository with its input struct and `by`.
+The generated files follow these conventions and build as they are. They are a first version, so shape them to the endpoint:
+- Take `me: User` where the handler needs the signed-in user, and pass `by` where the write records who did it, for example to set an owner.
+- Drop request fields the client must not set (an owner id comes from `me`).
+- Add `unique:` rules and the rules about the data in the repository.
+- Leave out the handlers you don't need.
+
+`make:request`, `make:resource` and `make:repository` each write one of those files on its own. A request struct whose name starts with `Edit` gets every field nullable, for a PATCH.
 
 ## Checking your work
 

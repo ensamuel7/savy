@@ -44,6 +44,43 @@ fn define(names: string[]): void throws Exception {
     }
 }
 
+// Removes permissions and takes them from every role that held them, as a migration's down() undoes define().
+fn undefine(names: string[]): void throws Exception {
+    foreach (names as name) {
+        let found: Permission? = permissions()
+            .where("name", name)
+            .first()
+        if (found == null) {
+            continue
+        }
+
+        query.table("permission_role")
+            .where("permission_id", found.id)
+            .delete()
+        permissions()
+            .where("id", found.id)
+            .delete()
+    }
+
+    memo.forgetStartingWith("permission:")
+}
+
+// Adds permissions to a role, keeping what it already holds, as a migration grants new ones to existing roles.
+fn grant(roleName: string, names: string[], teamId: long = everywhere): void throws Exception {
+    let role: Role = roles()
+        .where("name", roleName)
+        .where("team_id", teamId)
+        .firstOrFail()
+    let held: string[] = grantedTo(role.id)
+    foreach (names as name) {
+        if (!held.contains(name)) {
+            held.push(name)
+        }
+    }
+
+    syncPermissions(role.id, held)
+}
+
 fn createRole(
     name: string,
     grants: string[],

@@ -115,6 +115,16 @@ fn rbac(): void throws Exception {
 
     assert(status == 403)
 
+    permission.define(["reports.view"])
+    permission.grant("Owner", ["reports.view", "team.manage"])
+    assert(permission.findRole(owner.id).permissions.len() == 3)
+    assert(permission.can(2, "reports.view"))
+
+    permission.undefine(["reports.view", "never.defined"])
+    assert(permission.cannot(2, "reports.view"))
+    assert(permission.findRole(owner.id).permissions.len() == 2)
+    assert(permission.permissions().count() == 4)
+
     permission.syncRole(1, owner.id, 7)
     assert(!permission.hasRole(1, "Editor", 7) && permission.can(1, "team.manage", 7))
 

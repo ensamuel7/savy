@@ -45,6 +45,20 @@ fn except(v: json.Value, keys: string[]): json.Value {
     return json.decode(out.toString())
 }
 
+// The object without its null values, so a create leaves a column nobody gave to its default.
+fn filled(v: json.Value): json.Value {
+    let out = StringBuilder()
+    out.append("{")
+    foreach (v.keys() as k) {
+        if (!v[k].isNull()) {
+            field(out, k, v[k])
+        }
+    }
+
+    out.append("}")
+    return json.decode(out.toString())
+}
+
 private fn field(out: StringBuilder, key: string, value: json.Value): void {
     if (out.len() > 1) {
         out.append(",")

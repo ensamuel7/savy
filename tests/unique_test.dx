@@ -1,0 +1,65 @@
+import "file"
+import "fmt"
+import "json"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/database/inspect"
+import "@/database/schema"
+import "@/validation/validator"
+
+struct EditProduct {
+    sku: string `validate:"required|unique:products,sku,:product"`
+}
+
+fn connect(): void throws Exception {
+    file.remove("build/unique-test.sqlite")
+    config.set("database.default", "sqlite")
+    config.set("database.connections.sqlite.driver", "sqlite")
+    config.set("database.connections.sqlite.database", "build/unique-test.sqlite")
+    DB.connect()
+}
+
+fn tables(): void throws Exception {
+    schema.create("categories", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("name")
+    })
+    schema.create("products", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.foreignId("category_id").constrained()
+        t.string("sku").unique()
+    })
+}
+
+fn paramsFor(product: string): map[string, string] {
+    let params: map[string, string] = {}
+    params["product"] = product
+    return params
+}
+
+fn run(): void throws Exception {
+    connect()
+    tables()
+
+    let category: inspect.Column = inspect.columns("products")[1]
+    assert(category.name == "category_id")
+    assert(category.references == "categories")
+
+    DB.table("categories").insert({ name: "Tea" })
+    DB.table("products").insert({ categoryId: 1, sku: "TEA-1" })
+    DB.table("products").insert({ categoryId: 1, sku: "TEA-2" })
+
+    let own: json.Value = { sku: "TEA-1" }
+    assert(!validator.check(own, EditProduct {}, paramsFor("1")).failed())
+    assert(validator.check(own, EditProduct {}, paramsFor("2")).has("sku"))
+    assert(validator.check(own, EditProduct {}).has("sku"))
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+}

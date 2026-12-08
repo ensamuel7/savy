@@ -2,6 +2,8 @@ import "file"
 import "fmt"
 import "@/config/config"
 import "@/console/make"
+import "@/database/db" as "DB"
+import "@/database/schema"
 
 let root: string = "build/make"
 
@@ -76,22 +78,46 @@ fn run(): void throws Exception {
     }).contains("already exists"))
     assert(file.read(model) == "edited")
 
+    invoices()
+    assert(refused(fn(): void {
+        make.controller("ReceiptController", "")
+    }).contains("migrate first"))
+
     let controller: string = make.controller("InvoiceController", "")
     assert(controller == root + "/controllers/invoiceController.dx")
     let code: string = file.read(controller)
     assert(code.contains("import \"@/" + root + "/models/invoice\" as \"Invoice\""))
     assert(code.contains("import \"@/" + root + "/requests/invoices\""))
     assert(code.contains("as \"InvoiceRepository\""))
+    assert(code.contains("as \"InvoiceResource\""))
     assert(code.contains("validator.validate(req, invoices.SaveInvoice {})"))
-    assert(code.contains("Invoice.findOrFail(request.id(req, \"invoice\"))"))
+    assert(code.contains("validator.validate(req, invoices.EditInvoice {})"))
+    assert(code.contains("    let invoice: Invoice = Invoice.findOrFail(request.id(req, \"invoice\"))"))
+    assert(code.contains("        number: input.number,\n        total: input.total,\n        paidAt: input.paidAt"))
+    assert(code.contains("    let made: Invoice = InvoiceRepository.create(invoice)\n    return response.created(InvoiceResource.make(made))"))
+    assert(code.contains("request.only(req, [\"number\", \"total\", \"paidAt\", \"status\"])"))
+    assert(code.contains("resource.paginated(page, InvoiceResource.make)"))
     foreach (["index", "show", "store", "update", "destroy"] as handler) {
         assert(code.contains("fn " + handler + "(req: http.HttpRequest): http.HttpResponse throws Exception {"))
     }
 
+    let requests: string = file.read(root + "/requests/invoices.dx")
+    assert(requests.contains("struct SaveInvoice {\n    number: string `validate:\"required|string|max:255\"`"))
+    assert(requests.contains("struct EditInvoice {\n    number: string? `validate:\"nullable|string|max:255\"`"))
+    assert(requests.contains("    paidAt: string? `validate:\"nullable|date\"`"))
+
     let repository: string = file.read(root + "/repositories/invoiceRepository.dx")
-    assert(repository.contains("fn create(values: json.Value): Invoice throws Exception {"))
+    assert(repository.contains("struct NewInvoice {\n    number: string\n    total: double\n    paidAt: string?\n    status: string?\n}"))
+    assert(repository.contains("fn create(invoice: NewInvoice): Invoice throws Exception {"))
+    assert(repository.contains("arr.filled(json.of(invoice))"))
     assert(repository.contains("Invoice.updateOrFail(invoice.id, changes)"))
     assert(repository.contains("Invoice.deleteOrFail(invoice.id)"))
+
+    let shape: string = file.read(root + "/resources/invoiceResource.dx")
+    assert(shape.contains("    paidAt: string?\n    status: string\n    createdAt: string"))
+    assert(shape.contains("fn make(invoice: Invoice): InvoiceResource {"))
+    assert(!shape.contains("password"))
+
     assert(refused(fn(): void {
         make.controller("InvoiceController", "")
     }).contains("already exists"))
@@ -100,8 +126,24 @@ fn run(): void throws Exception {
     }).contains("already exists"))
 
     let billing: string = file.read(make.controller("Billing", "Invoice"))
-    assert(billing.contains("InvoiceRepository.delete(Invoice.findOrFail"))
+    assert(billing.contains("    InvoiceRepository.delete(invoice)"))
     assert(file.exists(root + "/controllers/billingController.dx"))
+}
+
+fn invoices(): void throws Exception {
+    file.remove("build/make-test.sqlite")
+    config.set("database.default", "sqlite")
+    config.set("database.connections.sqlite.driver", "sqlite")
+    config.set("database.connections.sqlite.database", "build/make-test.sqlite")
+    DB.connect()
+    schema.create("invoices", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.string("number")
+        t.double("total")
+        t.timestamp("paid_at").nullable()
+        t.string("status").default("draft")
+        t.timestamps()
+    })
 }
 
 fn main(): void {
@@ -110,6 +152,7 @@ fn main(): void {
     config.set("database.models", root + "/models")
     config.set("database.repositories", root + "/repositories")
     config.set("http.controllers", root + "/controllers")
+    config.set("http.resources", root + "/resources")
     config.set("validation.requests", root + "/requests")
     try {
         run()

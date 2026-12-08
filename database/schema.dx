@@ -1,5 +1,6 @@
 import "github.com/ensamuel7/dex-modules/dexqu"
 import "@/database/connection"
+import "@/support/str" as "Str"
 
 struct ColumnDefinition {
     name: string
@@ -124,7 +125,12 @@ struct Blueprint {
     fn constrained(table: string = ""): &Blueprint {
         let target: string = table
         if (target.isEmpty()) {
-            target = self.pending.name.replace("_id", "") + "s"
+            let name: string = self.pending.name
+            if (name.endsWith("_id")) {
+                name = name.substring(0, name.len() - 3)
+            }
+
+            target = Str.table(name)
         }
 
         let c: ColumnDefinition = self.pending

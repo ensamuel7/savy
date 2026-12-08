@@ -105,6 +105,9 @@ struct Application {
             case "make:repository": {
                 make.repository(named(args, "make:repository Invoice"))
             }
+            case "make:resource": {
+                make.resource(named(args, "make:resource Invoice"))
+            }
             case "db:seed": {
                 foreach (seeders as step) {
                     step()
@@ -175,7 +178,7 @@ struct Application {
 
                 fmt.println("  Unknown command '" + command + "'")
                 fmt.println(
-                    "  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, models:check, models:sync, make:request, make:migration, make:model, make:controller, make:repository, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, cache:clear, event:list, key:generate, schedule:run, schedule:work, schedule:list"
+                    "  Commands: serve, migrate, migrate:rollback, migrate:reset, migrate:fresh, migrate:status, models:check, models:sync, make:request, make:migration, make:model, make:controller, make:repository, make:resource, db:seed, route:list, queue:work, queue:failed, queue:retry, queue:clear, cache:clear, event:list, key:generate, schedule:run, schedule:work, schedule:list"
                 )
                 commands.list()
                 os.exit(1)

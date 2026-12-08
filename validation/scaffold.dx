@@ -7,13 +7,10 @@ import "@/support/str" as "Str"
 // Writes a first request struct for the model's table into app/http/requests (validation.requests), with the rules its columns imply:
 // required or nullable, the type, a varchar's length, and exists for a foreign key. It is a start for the developer
 // to edit, never written again; a key the client sends under another name is renamed there.
+// A struct whose name starts with Edit has every field nullable, for a PATCH that sends only what changes.
 fn request(name: string, model: string): void throws Exception {
     let table: string = Str.table(model)
-    let columns: inspect.Column[] = inspect.columns(table)
-    if (columns.len() == 0) {
-        throw Exception("The " + table + " table does not exist; migrate first")
-    }
-
+    let columns: Field[] = fields(table)
     let dir: string = config.get("validation.requests", "app/http/requests")
     let path: string = dir + "/" + Str.camel(table) + ".dx"
     let existing: string = ""
@@ -24,8 +21,56 @@ fn request(name: string, model: string): void throws Exception {
         }
     }
 
-    let skip: string[] = ["id", "created_at", "updated_at", "deleted_at", "remember_token"]
+    let editing: bool = name.startsWith("Edit")
     let out: string[] = ["struct " + name + " {"]
+    foreach (columns as f) {
+        let type: string = f.type
+        let rules: string[] = f.rules
+        if (editing && !f.optional) {
+            type = type + "?"
+            rules[0] = "nullable"
+        }
+
+        out.push("    " + f.name + ": " + type + " `validate:\"" + Str.join(rules, "|") + "\"`")
+    }
+
+    out.push("}")
+    let text: string = Str.join(out, "\n") + "\n"
+    if (!existing.isEmpty()) {
+        text = existing.trim() + "\n\n" + text
+    } else {
+        file.mkdirp(dir)
+    }
+
+    file.write(path, text)
+    fmt.println(
+        "  Wrote " +
+        name +
+        " to " +
+        path +
+        ". It is yours from here: rename keys and change rules as the endpoint needs."
+    )
+}
+
+struct Field {
+    name: string
+    column: string
+    type: string
+    rules: string[]
+    optional: bool
+    isNullable: bool
+}
+
+// The columns a client writes, as the request, repository and resource generators name and type them alike: a
+// nullable column or one with a default is optional, typed with ?.
+fn fields(table: string): Field[] throws Exception {
+    let columns: inspect.Column[] = inspect.columns(table)
+    if (columns.len() == 0) {
+        throw Exception("The " + table + " table does not exist; migrate first")
+    }
+
+    let skip: string[] = ["id", "created_at", "updated_at", "deleted_at", "remember_token"]
+    let found: Field[] = []
     foreach (columns as c) {
         if (skip.contains(c.name)) {
             continue
@@ -54,25 +99,31 @@ fn request(name: string, model: string): void throws Exception {
             rules.push("exists:" + c.references + ",id")
         }
 
-        out.push("    " + Str.camel(c.name) + ": " + type + " `validate:\"" + Str.join(rules, "|") + "\"`")
+        found.push(Field {
+            name: Str.camel(c.name),
+            column: c.name,
+            type: type,
+            rules: rules,
+            optional: optional,
+            isNullable: c.isNullable
+        })
     }
 
-    out.push("}")
-    let text: string = Str.join(out, "\n") + "\n"
-    if (!existing.isEmpty()) {
-        text = existing.trim() + "\n\n" + text
-    } else {
-        file.mkdirp(dir)
+    return found
+}
+
+// The Dex type a model field has for the column: optional only when the column takes null.
+fn modelType(f: Field): string {
+    let type: string = f.type
+    if (type.endsWith("?")) {
+        type = type.substring(0, type.len() - 1)
     }
 
-    file.write(path, text)
-    fmt.println(
-        "  Wrote " +
-        name +
-        " to " +
-        path +
-        ". It is yours from here: rename keys and change rules as the endpoint needs."
-    )
+    if (f.isNullable) {
+        type = type + "?"
+    }
+
+    return type
 }
 
 private fn dexType(type: string): string {

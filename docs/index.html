@@ -217,7 +217,7 @@ fn register(): void {
 dex 0.9.68
 
 require (
-    github.com/ensamuel7/savy v0.2.16 as savy
+    github.com/ensamuel7/savy v0.2.17 as savy
     github.com/ensamuel7/dex-modules/dexqu v0.3.0
     github.com/ensamuel7/dex-modules/livething v0.2.1
     github.com/ensamuel7/dex-modules/redis v0.1.0
@@ -316,7 +316,7 @@ curl localhost:8000/api/hello         # {"message":"Hello from Savy"}</code></pr
 dex 0.9.68
 
 require (
-    github.com/ensamuel7/savy v0.2.16 as savy
+    github.com/ensamuel7/savy v0.2.17 as savy
     github.com/ensamuel7/dex-modules/dexqu v0.3.0
     github.com/ensamuel7/dex-modules/livething v0.2.1
     github.com/ensamuel7/dex-modules/redis v0.1.0
@@ -751,7 +751,7 @@ fn store(req: http.HttpRequest): http.HttpResponse throws Exception {
 <pre class="plain"><code>{"message":"The name field is required. (and 1 more error)",
  "errors":{"name":["The name field is required."],
            "email":["The email field must be a valid email address."]}}</code></pre>
-  <p>A field's input key is its <code>json</code> tag, or its name. The rules are <code>required</code>, <code>nullable</code>, <code>string</code>, <code>integer</code>, <code>numeric</code>, <code>boolean</code>, <code>email</code>, <code>url</code>, <code>date</code> (a real calendar date, written <code>YYYY-MM-DD</code>), <code>array</code>, <code>alpha</code>, <code>alpha_num</code>, <code>min</code>, <code>max</code>, <code>between</code> (a string's length, a number's value, an array's size), <code>in</code>, <code>not_in</code>, <code>confirmed</code>, <code>same</code>, <code>different</code>, and against the database, <code>unique:table,column</code> and <code>exists:table,column</code>. A key that is absent or empty fails only <code>required</code>; the other rules check what was sent. An unknown rule throws, so a typo cannot pass everything silently.</p>
+  <p>A field's input key is its <code>json</code> tag, or its name. The rules are <code>required</code>, <code>nullable</code>, <code>string</code>, <code>integer</code>, <code>numeric</code>, <code>boolean</code>, <code>email</code>, <code>url</code>, <code>date</code> (a real calendar date, written <code>YYYY-MM-DD</code>), <code>array</code>, <code>alpha</code>, <code>alpha_num</code>, <code>min</code>, <code>max</code>, <code>between</code> (a string's length, a number's value, an array's size), <code>in</code>, <code>not_in</code>, <code>confirmed</code>, <code>same</code>, <code>different</code>, and against the database, <code>unique:table,column</code> and <code>exists:table,column</code>. On an update, <code>unique:products,sku,:product</code> leaves out the row the route's <code>:product</code> names, so a record keeps its own value. A key that is absent or empty fails only <code>required</code>; the other rules check what was sent. An unknown rule throws, so a typo cannot pass everything silently.</p>
   <p>For what a rule cannot know, such as a name another record already has, <code>validator.reject</code> refuses the request over one field with the same 422, from a controller or a service:</p>
 <pre><code>if (Tag.inTeam(teamId).where("name", input.name).exists()) {
     validator.reject("name", "This team already has that tag.")
@@ -1140,7 +1140,7 @@ fn register(): void {
   <p>The folder is read when the app is built, so a file added later needs a rebuild, as any code does. A file without an <code>up</code> and a <code>down</code> is an error that names it.</p>
   <p>Which have run is kept in a <code>migrations</code> table, in batches. Each runs in a transaction, so one that fails part-way leaves the schema as it was on databases whose DDL is transactional (SQLite and Postgres). On SQLite, <code>migrate</code> ends with <code>PRAGMA optimize</code>, which runs <code>ANALYZE</code> on tables whose statistics are missing or out of date, so the planner picks the index a query was written for. Migrating runs on every deploy, so the statistics keep up with the data.</p>
   <h3>Columns</h3>
-  <p><code>id</code>, <code>string</code>, <code>text</code>, <code>integer</code>, <code>bigInteger</code>, <code>boolean</code>, <code>double</code>, <code>decimal</code>, <code>json</code>, <code>date</code>, <code>timestamp</code>, <code>timestamps</code>, <code>softDeletes</code>, <code>rememberToken</code> and <code>foreignId</code>, each written for the connection's database. After a column: <code>nullable</code>, <code>unique</code>, <code>index</code>, <code>default</code>, and on a <code>foreignId</code>, <code>constrained</code>, <code>cascadeOnDelete</code> and <code>nullOnDelete</code>.</p>
+  <p><code>id</code>, <code>string</code>, <code>text</code>, <code>integer</code>, <code>bigInteger</code>, <code>boolean</code>, <code>double</code>, <code>decimal</code>, <code>json</code>, <code>date</code>, <code>timestamp</code>, <code>timestamps</code>, <code>softDeletes</code>, <code>rememberToken</code> and <code>foreignId</code>, each written for the connection's database. After a column: <code>nullable</code>, <code>unique</code>, <code>index</code>, <code>default</code>, and on a <code>foreignId</code>, <code>constrained</code>, <code>cascadeOnDelete</code> and <code>nullOnDelete</code>. <code>constrained()</code> takes the table from the column, <code>category_id</code> referencing <code>categories</code>; <code>constrained("users")</code> names another.</p>
   <p>In <code>schema.table</code>, a column described and then <code>change()</code>d replaces the one of that name, <code>renameColumn</code> renames one and <code>dropColumn</code> drops one:</p>
 <pre><code>schema.table("tasks", fn(table: &amp;schema.Blueprint): void {
     table.integer("estimate").nullable()
@@ -1169,23 +1169,28 @@ fn register(): void {
   models     created app/models/invoice.dx with struct Invoice</code></pre>
   <p><code>y</code> adds the field or writes the model. <code>n</code> goes into <code>database/skipped-columns</code> and is never offered again; commit it with the code. Anything else passes it over this time, as does running without a terminal. It never removes or retypes a field, which only a migration does, and it leaves Savy's own tables and pivot tables (those without an <code>id</code>) alone. <code>models:sync --check</code> lists what it would offer and writes nothing.</p>
   <h3 id="generators">Generators</h3>
-  <p>Migrations, models, controllers and repositories start from a generator, which writes the file and never overwrites one that exists:</p>
+  <p>Migrations, models, requests, resources, repositories and controllers start from a generator, which writes the file and never overwrites one that exists:</p>
 <pre class="plain"><code>./build/main make:migration create_invoices_table
 ./build/main make:model Invoice --migration
-./build/main make:controller InvoiceController
-./build/main make:repository Invoice</code></pre>
+./build/main make:request SaveInvoice --model=Invoice
+./build/main make:resource Invoice
+./build/main make:repository Invoice
+./build/main make:controller InvoiceController</code></pre>
   <ul>
     <li><code>make:migration</code> writes <code>database/migrations/&lt;date&gt;_&lt;name&gt;.dx</code>, starting from what the name says: <code>create_invoices_table</code> creates the table with <code>id()</code> and <code>timestamps()</code> and drops it in <code>down</code>; <code>add_paid_at_to_invoices_table</code> (or <code>..._to_invoices</code>) adds a <code>paid_at</code> column for you to give its real type, and drops it in <code>down</code>; any other name has an empty <code>up</code> and <code>down</code>.</li>
     <li><code>make:model</code> writes <code>app/models/invoice.dx</code> with the struct, its <code>query()</code> and <code>forward query()</code>. <code>--migration</code> (or <code>-m</code>) writes the create migration for its table too.</li>
-    <li><code>make:controller</code> writes <code>app/http/controllers/invoiceController.dx</code> with <code>index</code>, <code>show</code>, <code>store</code>, <code>update</code> and <code>destroy</code> for the model in its name, or the one <code>--model=Invoice</code> names. Input is validated against <code>SaveInvoice</code> from <code>make:request</code>, writes go through the model's repository, written alongside when it is missing, and the routes to add are printed.</li>
+    <li>The rest read the table, so they run after <code>migrate</code>. <code>make:request</code> writes a request struct with the rules the columns imply; one named <code>Edit...</code> has every field nullable, for a PATCH. <code>make:resource</code> writes the resource, every column but a password. <code>make:repository</code> writes <code>NewInvoice</code> with the columns, and <code>create</code>, <code>update</code> and <code>delete</code>.</li>
+    <li><code>make:controller</code> writes <code>index</code>, <code>show</code>, <code>store</code>, <code>update</code> and <code>destroy</code> for the model in its name, or the one <code>--model=Invoice</code> names, and whichever of <code>SaveInvoice</code>, <code>EditInvoice</code>, the resource and the repository are missing. It prints the routes to add.</li>
   </ul>
   <p>Migrations are compiled into the app, so a generated one runs after a rebuild. A table from nothing to an API:</p>
 <pre class="plain"><code>./build/main make:model Invoice -m
 # add the columns to the migration
 dex build main.dx &amp;&amp; ./build/main migrate
-./build/main make:request SaveInvoice --model=Invoice
-./build/main make:controller InvoiceController</code></pre>
-  <p>Each folder follows a config key, <code>database.migrations</code>, <code>database.models</code>, <code>database.repositories</code> and <code>http.controllers</code>, with <code>validation.requests</code> for requests.</p>
+./build/main make:controller InvoiceController
+# add the routes it printed
+dex build main.dx</code></pre>
+  <p>What is written builds as it is and is yours from there: add the signed-in user, the rules about the data and the routes' authorization as the app needs.</p>
+  <p>Each folder follows a config key, <code>database.migrations</code>, <code>database.models</code>, <code>database.repositories</code>, <code>http.controllers</code> and <code>http.resources</code>, with <code>validation.requests</code> for requests.</p>
   <h3>Indexes</h3>
   <p><code>index()</code> and <code>unique()</code> after a column mark that column. Given a list of columns, they make one index over them together, in that order:</p>
 <pre><code>schema.create("tasks", fn(table: &amp;schema.Blueprint): void {
@@ -1361,7 +1366,7 @@ fn up(): void throws Exception {
 }
 
 fn down(): void throws Exception {
-    permission.permissions().whereIn("name", abilities()).delete()
+    permission.undefine(abilities())
 }
 
 fn abilities(): string[] {
@@ -1387,6 +1392,8 @@ let names: string[] = permission.permissionsOf(me.id, teamId)</code></pre>
   <table>
     <tr><th>Call</th><th>Does</th></tr>
     <tr><td><code>define(names)</code></td><td>Registers permissions; names already known are left alone</td></tr>
+    <tr><td><code>undefine(names)</code></td><td>Takes the permissions from every role, then removes them, as a migration's <code>down</code> does</td></tr>
+    <tr><td><code>grant(roleName, names, teamId = 0)</code></td><td>Adds permissions to a role, keeping what it holds, as a migration does for an existing database</td></tr>
     <tr><td><code>createRole(name, grants, teamId = 0, description = "")</code></td><td>Makes a role with these permissions and returns it</td></tr>
     <tr><td><code>findRole(id)</code></td><td>A role with its permissions; 404 when there is none</td></tr>
     <tr><td><code>rolesFor(teamId)</code></td><td>The roles a team can hand out, its own and team 0's, each with its permissions</td></tr>

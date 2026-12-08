@@ -2,7 +2,7 @@
 
 A full-stack web framework for Dex: routes, controllers, models, migrations, queues, events, notifications and broadcasting, compiled to a single native binary.
 
-This repository is the framework itself. The docs (`docs/index.html`, Getting started) build an app from five files.
+This repository is the framework itself. The docs (`docs/index.html`, Getting started) build an app from five files. The Dex language itself is documented at https://ensamuel7.github.io/dex/.
 
 ```dex
 import "savy/routing/route"
@@ -117,7 +117,7 @@ dex 0.9.68. Savy is a dependency in the app's `dex.mod`. Its own dependencies ar
 dex 0.9.68
 
 require (
-    github.com/ensamuel7/savy v0.2.16 as savy
+    github.com/ensamuel7/savy v0.2.17 as savy
     github.com/ensamuel7/dex-modules/dexqu v0.3.0
     github.com/ensamuel7/dex-modules/livething v0.2.1
     github.com/ensamuel7/dex-modules/redis v0.1.0

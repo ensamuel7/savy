@@ -4,6 +4,7 @@ import "str"
 import "time"
 import "@/config/config"
 import "@/support/str" as "Str"
+import "@/validation/scaffold"
 
 // Writes database/migrations/<timestamp>_<name>.dx (database.migrations). The name says what it starts as:
 // create_invoices_table creates the table, add_paid_at_to_invoices_table adds a column, anything else is empty.
@@ -138,37 +139,85 @@ fn model(name: string, withMigration: bool): string throws Exception {
     return path
 }
 
-// Writes app/repositories/<model>Repository.dx (database.repositories): the writes a controller hands over.
+// Writes app/repositories/<model>Repository.dx (database.repositories): the writes, taking New<Model> with the
+// table's columns for a create and the keys a request sent for an update. Migrate first.
 fn repository(model: string): string throws Exception {
     let studly: string = Str.studly(model)
     let dir: string = config.get("database.repositories", "app/repositories")
     let path: string = dir + "/" + Str.camel(studly) + "Repository.dx"
     refuseExisting(path)
+    let columns: scaffold.Field[] = scaffold.fields(Str.table(studly))
     let row: string = Str.camel(studly)
     let out: string[] = [
         "import \"json\"",
+        "import \"savy/support/arr\"",
         "import \"" + modelImport(studly) + "\" as \"" + studly + "\"",
         "",
-        "fn create(values: json.Value): " + studly + " throws Exception {",
-        "    return " + studly + ".create(values)",
-        "}",
-        "",
-        "fn update(" + row + ": " + studly + ", changes: json.Value): " + studly + " throws Exception {",
-        "    return " + studly + ".updateOrFail(" + row + ".id, changes)",
-        "}",
-        "",
-        "fn delete(" + row + ": " + studly + "): void throws Exception {",
-        "    " + studly + ".deleteOrFail(" + row + ".id)",
-        "}"
+        "struct New" + studly + " {"
     ]
+    foreach (columns as f) {
+        out.push("    " + f.name + ": " + f.type)
+    }
+
+    out.push("}")
+    out.push("")
+    out.push("fn create(" + row + ": New" + studly + "): " + studly + " throws Exception {")
+    out.push("    let values: json.Value = arr.filled(json.of(" + row + "))")
+    out.push("    return " + studly + ".create(values)")
+    out.push("}")
+    out.push("")
+    out.push("fn update(" + row + ": " + studly + ", changes: json.Value): " + studly + " throws Exception {")
+    out.push("    return " + studly + ".updateOrFail(" + row + ".id, changes)")
+    out.push("}")
+    out.push("")
+    out.push("fn delete(" + row + ": " + studly + "): void throws Exception {")
+    out.push("    " + studly + ".deleteOrFail(" + row + ".id)")
+    out.push("}")
     write(dir, path, Str.join(out, "\n") + "\n")
     fmt.println("  Wrote " + studly + "Repository to " + path + ".")
     return path
 }
 
+// Writes app/http/resources/<model>Resource.dx (http.resources): the record as the API shows it, every column but
+// a password. Migrate first.
+fn resource(model: string): string throws Exception {
+    let studly: string = Str.studly(model)
+    let dir: string = config.get("http.resources", "app/http/resources")
+    let path: string = dir + "/" + Str.camel(studly) + "Resource.dx"
+    refuseExisting(path)
+    let columns: scaffold.Field[] = scaffold.fields(Str.table(studly))
+    let name: string = studly + "Resource"
+    let row: string = Str.camel(studly)
+    let fields: string[] = ["    id: long"]
+    let values: string[] = ["        id: " + row + ".id"]
+    foreach (columns as f) {
+        if (f.column == "password") {
+            continue
+        }
+
+        fields.push("    " + f.name + ": " + scaffold.modelType(f))
+        values.push("        " + f.name + ": " + row + "." + f.name)
+    }
+
+    fields.push("    createdAt: string")
+    values.push("        createdAt: " + row + ".createdAt")
+    let out: string[] = ["import \"" + modelImport(studly) + "\" as \"" + studly + "\"", "", "struct " + name + " {"]
+    out.push(Str.join(fields, "\n"))
+    out.push("}")
+    out.push("")
+    out.push("fn make(" + row + ": " + studly + "): " + name + " {")
+    out.push("    return " + name + " {")
+    out.push(Str.join(values, ",\n"))
+    out.push("    }")
+    out.push("}")
+    write(dir, path, Str.join(out, "\n") + "\n")
+    fmt.println("  Wrote " + name + " to " + path + ".")
+    return path
+}
+
 // Writes app/http/controllers/<name>.dx (http.controllers) with index, show, store, update and destroy for the
-// model, which is the name without Controller unless given. Writes go through the model's repository, made here
-// when it is missing; input is checked against Save<Model> from make:request.
+// model, which is the name without Controller unless given, and whatever it uses that is missing: Save<Model> and
+// Edit<Model> requests, the resource and the repository. Migrate first, as they follow the table's columns.
 fn controller(name: string, model: string): string throws Exception {
     let studly: string = Str.studly(name)
     if (!studly.endsWith("Controller")) {
@@ -188,65 +237,90 @@ fn controller(name: string, model: string): string throws Exception {
     let path: string = dir + "/" + Str.camel(studly) + ".dx"
     refuseExisting(path)
     let table: string = Str.table(m)
+    let columns: scaffold.Field[] = scaffold.fields(table)
     let requests: string = Str.camel(table)
     let requestsDir: string = config.get("validation.requests", "app/http/requests")
+    let resourcesDir: string = config.get("http.resources", "app/http/resources")
     let repoDir: string = config.get("database.repositories", "app/repositories")
     let repo: string = m + "Repository"
+    let res: string = m + "Resource"
     let param: string = Str.camel(m)
     let row: string = param
     if (row == requests) {
         row = "record"
     }
 
-    let found: string = m + ".findOrFail(request.id(req, \"" + param + "\"))"
-    let validated: string = "    let input = validator.validate(req, " + requests + ".Save" + m + " {})"
+    let found: string = "    let " + row + ": " + m + " = " + m + ".findOrFail(request.id(req, \"" + param + "\"))"
+    let given: string[] = []
+    let keys: string[] = []
+    foreach (columns as f) {
+        given.push("        " + f.name + ": input." + f.name)
+        keys.push(Str.quoted(f.name))
+    }
+
     let out: string[] = [
-        "import \"json\"",
         "import \"http\"",
         "import \"savy/http/request\"",
+        "import \"savy/http/resource\"",
         "import \"savy/http/response\"",
         "import \"savy/validation/validator\"",
         "import \"@/" + requestsDir + "/" + requests + "\"",
+        "import \"@/" + resourcesDir + "/" + Str.camel(res) + "\" as \"" + res + "\"",
         "import \"" + modelImport(m) + "\" as \"" + m + "\"",
         "import \"@/" + repoDir + "/" + Str.camel(repo) + "\" as \"" + repo + "\"",
         "",
         "fn index(req: http.HttpRequest): http.HttpResponse throws Exception {",
-        "    return response.ok(" + m + ".latest().paginate(req))",
+        "    let page = " + m + ".latest().paginate(req)",
+        "    return response.ok(resource.paginated(page, " + res + ".make))",
         "}",
         "",
         "fn show(req: http.HttpRequest): http.HttpResponse throws Exception {",
-        "    return response.ok(" + found + ")",
+        found,
+        "    return response.ok(" + res + ".make(" + row + "))",
         "}",
         "",
         "fn store(req: http.HttpRequest): http.HttpResponse throws Exception {",
-        validated,
+        "    let input = validator.validate(req, " + requests + ".Save" + m + " {})",
         "",
-        "    return response.created(" + repo + ".create(json.of(input)))",
+        "    let " + row + ": " + repo + ".New" + m + " = " + repo + ".New" + m + " {",
+        Str.join(given, ",\n"),
+        "    }",
+        "",
+        "    let made: " + m + " = " + repo + ".create(" + row + ")",
+        "    return response.created(" + res + ".make(made))",
         "}",
         "",
         "fn update(req: http.HttpRequest): http.HttpResponse throws Exception {",
-        validated,
+        "    validator.validate(req, " + requests + ".Edit" + m + " {})",
+        found,
         "",
-        "    let " + row + ": " + m + " = " + found,
-        "    return response.ok(" + repo + ".update(" + row + ", json.of(input)))",
+        "    let changes = request.only(req, [" + Str.join(keys, ", ") + "])",
+        "    let updated: " + m + " = " + repo + ".update(" + row + ", changes)",
+        "    return response.ok(" + res + ".make(updated))",
         "}",
         "",
         "fn destroy(req: http.HttpRequest): http.HttpResponse throws Exception {",
-        "    " + repo + ".delete(" + found + ")",
+        found,
+        "",
+        "    " + repo + ".delete(" + row + ")",
         "    return response.noContent()",
         "}"
     ]
     write(dir, path, Str.join(out, "\n") + "\n")
     fmt.println("  Wrote " + studly + " to " + path + ".")
-    if (!file.exists(repoDir + "/" + Str.camel(repo) + ".dx")) {
-        repository(m)
+    let requestFile: string = requestsDir + "/" + requests + ".dx"
+    foreach (["Save", "Edit"] as kind) {
+        if (!file.exists(requestFile) || !file.read(requestFile).contains("struct " + kind + m + " {")) {
+            scaffold.request(kind + m, m)
+        }
     }
 
-    let requestFile: string = requestsDir + "/" + requests + ".dx"
-    if (!file.exists(requestFile) || !file.read(requestFile).contains("struct Save" + m + " {")) {
-        fmt.println(
-            "  It checks input against Save" + m + ": after migrating, run make:request Save" + m + " --model=" + m
-        )
+    if (!file.exists(resourcesDir + "/" + Str.camel(res) + ".dx")) {
+        resource(m)
+    }
+
+    if (!file.exists(repoDir + "/" + Str.camel(repo) + ".dx")) {
+        repository(m)
     }
 
     let base: string = "/" + table.replace("_", "-")
