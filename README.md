@@ -124,6 +124,10 @@ require (
 )
 ```
 
+## Editor
+
+The Dex extension for VS Code (`code --install-extension DexLang.dex-lang`, or "Dex Language" in the Extensions view) adds highlighting, completions, diagnostics and go-to-definition for Savy apps. Other editors can run `dex lsp`.
+
 ## Tests
 
 `dex test` runs Savy's own tests.

@@ -4,6 +4,23 @@ Savy is a full-stack web framework for Dex. An app is a Dex module that requires
 
 This file is the `CLAUDE.md` of the savy-app starter, so an app copied from it already has it. For any other Savy app, copy it into the root as `CLAUDE.md` (or `AGENTS.md`). It tells an agent how a Savy app is laid out, how its code is written, and how to check its work.
 
+## Requirements
+
+Dex compiles to C, so it needs a C compiler and the libraries Savy links against.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ensamuel7/dex/main/install.sh | sh   # installs dex
+dex version                                                                        # match the dex line in dex.mod
+```
+
+- **macOS:** `xcode-select --install`, then `brew install pkg-config hiredis openssl libpq libdeflate`.
+- **Debian/Ubuntu:** `sudo apt install gcc libc6-dev pkg-config git ca-certificates libcurl4-openssl-dev libsqlite3-dev libssl-dev libpq-dev libhiredis-dev libdeflate-dev`.
+- **Docker:** the `ensamuel7/dexlang` image has dex and all of these.
+
+**Editor.** Install the Dex extension for VS Code: search for "Dex Language" in the Extensions view, or run `code --install-extension DexLang.dex-lang`. It adds highlighting, completions, errors and lint findings as you type, hover, go-to-definition, and import quick fixes. Any other editor with LSP support can run `dex lsp` as the language server for `.dx` files.
+
+SQLite is built in, so local development needs no database server. Postgres or MySQL need only their client libraries at build time.
+
 ## Starting an app
 
 Start from the starter, https://github.com/ensamuel7/savy-app, rather than from an empty folder. It already has the wiring an agent would otherwise have to get right by hand:
@@ -252,6 +269,8 @@ private fn ensureNameFree(teamId: long, name: string): void throws Exception {
 }
 ```
 
+`audit` and `BoardCreated` belong to the app, not to Savy: `app/helpers/audit.dx` writes a row to an audit table, and `app/events/boardCreated.dx` is an event file (see Style). BridgeBoard has both. Add them only when the app needs an audit trail or events. Everything else in the example is Savy.
+
 - Every database write lives in `app/repositories/xRepository.dx`, imported as `XRepository`. The repository holds the rules about the data (`response.abort...`, `validator.reject`), the audit line, and the event. This way the API, an MCP endpoint, commands and seeders all behave the same.
 - A repository takes its own input struct (`BoardRepository.NewBoard`), never a request struct.
 - The acting user is `by: User`, written last: `BoardRepository.archive(board, by)`.
@@ -300,7 +319,7 @@ No queries inside a resource: load relationships before mapping. Lists use `reso
 
 `app/services/` holds only things with no knowledge of a request that several places reuse: notifications, email, SMS, two-factor, storage. Business writes don't belong here; they go in repositories. Don't create "actions".
 
-## Routes, guards and gates
+## Routes and who may do what
 
 ```dex
 fn register(): void {
@@ -308,26 +327,80 @@ fn register(): void {
         route.post("/login", AuthController.login)
     })
 
+    route.get("/api/products", ProductController.index)
+
     let api = route.guard(token.user)
         .prefix("/api")
         .middleware([rateLimiter.throttle(120, 60)])
-        .authorizeWith(membership.check)
 
     api.get("/me", ProfileController.show)
 
-    api.get("/teams/:team/boards", BoardController.index).can("view")
-    api.post("/teams/:team/boards", BoardController.store).can("boards.create")
-
-    let board = api.prefix("/boards/:board")
-    board.patch("/", BoardController.update).can("boards.manage")
-    board.delete("/", BoardController.destroy).can("boards.manage")
+    let orders = api.prefix("/orders")
+    orders.get("/", OrderController.index)
+    orders.post("/", OrderController.store)
+    orders.get("/:order", OrderController.show)
 }
 ```
 
 - One `register()`, read top to bottom, with sections as prefixes. Don't write helper functions that register routes.
-- A **guard** (`app/guards/`) returns who is asking, or null to answer 401. A guarded handler receives that value as its second argument: `fn show(req: http.HttpRequest, me: User)`.
-- A **gate** (`app/gates/`, named for what it checks) receives the request, the user and the ability, and refuses by aborting. Each route declares what it needs with `.can("tasks.update")`. Authorization lives here and nowhere else.
-- Roles and permissions come from `savy/auth/permission` (team-scoped, with wildcards like `tasks.*`). API tokens come from `savy/auth/warden`.
+- Routes outside any guard are public.
+- A **guard** (`app/guards/`) returns who is asking, or null to answer 401. A guarded handler receives that value as its second argument: `fn show(req: http.HttpRequest, me: User)`. API tokens come from `savy/auth/warden`, and the starter's `app/guards/token.dx` is the guard for them.
+
+Use the lightest kind of authorization that fits the app. Most apps need only the first.
+
+**1. Signed in, and it's yours.** Most apps work this way: a shop's customers, a notes app, a personal dashboard. The guard says who is asking. Every read and write of a record that belongs to someone goes through a model scope that includes the owner:
+
+```dex
+// app/models/order.dx
+fn ownedBy(userId: long): builder.Query<Order> throws Exception {
+    return query().where("user_id", userId)
+}
+
+// app/http/controllers/orderController.dx
+let order: Order = Order.ownedBy(me.id).findOrFail(request.id(req, "order"))
+```
+
+Another user's record is then a 404, never a 403 that confirms it exists. No roles, permissions or gate are needed. Leave out `.can()` and `authorizeWith`.
+
+**2. Different kinds of users with different powers.** Examples are a shop's staff next to its customers, or an admin area. Use roles and permissions from `savy/auth/permission`. A **gate** (`app/gates/`, named for what it checks) receives the request, the user and the ability, and refuses by aborting. Give it to a guarded set with `authorizeWith`, and mark each route with `.can(...)`:
+
+```dex
+let admin = route.guard(token.user)
+    .prefix("/api/admin")
+    .authorizeWith(permissions.check)
+
+admin.post("/products", AdminProductController.store).can("products.manage")
+admin.patch("/orders/:order", AdminOrderController.update).can("orders.manage")
+```
+
+Controllers for an area like this can live in a subfolder, imported under their own names: `import "@/app/http/controllers/admin/productController" as "AdminProductController"`.
+
+The starter's `app/gates/permissions.dx` is this gate. Its abilities (`users.view`, `posts.view`, ...) and its `admin`/`reader` roles are examples: replace them with the abilities and roles your app actually has, or delete them if it needs none. Name abilities `<area>.<verb>`; a role given `<area>.*` or `*` gets everything under it.
+
+To add abilities, write a new migration (never edit one that has already run):
+
+```dex
+// database/migrations/2026_12_08_120000_define_shop_permissions.dx
+import "savy/auth/permission"
+
+fn up(): void throws Exception {
+    permission.define(abilities())
+}
+
+fn down(): void throws Exception {
+    permission.permissions().whereIn("name", abilities()).delete()
+}
+
+private fn abilities(): string[] {
+    return ["products.manage", "orders.manage"]
+}
+```
+
+Grant them to roles in a seeder (`permission.createRole("staff", ["products.manage", "orders.manage"])`) and give users roles with `permission.assignRole(userId, roleId)`. A name that was never defined throws, so a typo fails loudly.
+
+**3. Teams, with a different role in each.** This is for multi-tenant apps like BridgeBoard. The roles belong to a team, and a gate works out the team from the record the route names and asks within it. See "Abilities within a team" in the Savy guide, and BridgeBoard's `app/gates/membership.dx`.
+
+In every case, authorization lives in the route or in the owner scope. Controllers never check permissions themselves.
 
 ## Validation and errors
 
@@ -353,7 +426,29 @@ struct SaveTask {
 - Comments only for a non-obvious *why*. No file-header comments, and no comments that narrate the code.
 - **One helper per job**, with the same name everywhere (`dates.now()`). Search `app/helpers/` before adding one. Never add a second helper that does the same thing under another name. String work goes through `Str`.
 - `json.of(value)` makes a `json.Value` from anything; `{}` is the empty object.
-- Events: `app/events/taskMoved.dx` with `name()` and `dispatch(...)`, mapped in `app/events/events.dx` with `event.listen(name, [a, b])`. Work the client doesn't need to wait for goes in `queue.afterResponse`. Work that must happen goes on the queue.
+- Events: one file per event, mapped to listeners in one place. Work the client doesn't need to wait for goes in `queue.afterResponse` inside the listener. Work that must happen goes on the queue (`event.listenQueued`, or `queue.dispatch` of a job registered in `app/jobs/jobs.dx`).
+
+```dex
+// app/events/orderPlaced.dx
+import "savy/events/event"
+import "@/app/models/order" as "Order"
+import "@/app/models/user" as "User"
+
+fn name(): string {
+    return "order.placed"
+}
+
+fn dispatch(order: Order, by: User): void throws Exception {
+    event.dispatch(name(), { orderId: order.id, userId: by.id })
+}
+
+// app/events/events.dx, loaded by .withEvents([events.register]) in bootstrap/app.dx
+fn register(): void {
+    event.listen(OrderPlaced.name(), [sendReceipt.handle, updateStock.handle])
+}
+```
+
+The starter keeps a single `app/events.dx`. Move to the `app/events/` folder when the app's first real event arrives.
 - Don't name other frameworks in code, comments, docs or tests. Describe the concept directly.
 
 ## An MCP endpoint
@@ -380,7 +475,62 @@ Migrations are compiled in, so rebuild after adding one.
 ## Checking your work
 
 1. `dex build main.dx` builds with **no lint findings**. Fix findings; don't turn rules off.
-2. Write tests with `savy/testing/http`. They send requests through the real routes, guards and gates with no server running, on their own SQLite file (`env.set("DB_DATABASE", "build/test.sqlite")` before `app.create()`). Give each test file its own database. Cover the happy path, a 422, a 403/404 for someone outside the team, and a 401.
+2. Write tests with `savy/testing/http`. They send requests through the real routes, guards and gates with no server running. Tests live in `tests/`, one `<area>_test.dx` per area, each a program with `fn main()` that fails on a false `assert(...)`. A shared `tests/support.dx` boots the app on a fresh SQLite file per suite:
+
+```dex
+// tests/support.dx
+import "file"
+import "savy/database/migrator"
+import "savy/encryption/crypt"
+import "savy/support/env"
+import "@/bootstrap/app"
+import "@/database/seeders/databaseSeeder"
+
+fn boot(suite: string): void throws Exception {
+    let database: string = "build/test-" + suite + ".sqlite"
+    foreach (["", "-wal", "-shm"] as suffix) {
+        file.remove(database + suffix)
+    }
+
+    env.set("APP_ENV", "testing")
+    env.set("APP_KEY", crypt.generateKey())
+    env.set("DB_CONNECTION", "sqlite")
+    env.set("DB_DATABASE", database)
+    env.set("CACHE_STORE", "array")
+    env.set("QUEUE_CONNECTION", "sync")
+    env.set("BROADCAST_CONNECTION", "null")
+    env.set("MAIL_MAILER", "array")
+    app.create()
+    migrator.migrate()
+    databaseSeeder.run()
+}
+```
+
+```dex
+// tests/projects_test.dx
+import "fmt"
+import "savy/testing/http" as "test"
+import "@/tests/support"
+
+fn main(): void {
+    try {
+        support.boot("projects")
+    } catch (e: Exception) {
+        fmt.println("boot failed: " + e.message)
+        assert(false)
+    }
+
+    let login = test.post("/api/login", { email: "ada@example.com", password: "password", deviceName: "test" })
+    login.assertStatus(201)
+    let token: string = login.json()["token"].asString()
+
+    test.post("/api/projects", { name: "" }, token: token).assertStatus(422)
+    test.get("/api/projects/999", token: token).assertStatus(404)
+    test.get("/api/projects").assertStatus(401)
+}
+```
+
+Lint reports an exception that could escape `main`, so calls that throw go inside `try`. Cover the happy path, a 422, a 404 for another user's record, a 401, and a 403 for a role without the ability if the app has roles. `dex test` runs every `*_test.dx` under the current folder.
 3. `dex test` passes.
 4. For anything a test can't reach: `migrate:fresh`, `db:seed`, `./build/main`, then exercise it with `curl`.
 
