@@ -1,0 +1,186 @@
+import "fmt"
+import "http"
+import "json"
+import "@/config/config"
+import "@/database/db" as "DB"
+import "@/database/query" as "builder"
+import "@/database/schema"
+import "@/database/sql"
+
+struct Invoice {
+    id: long
+    teamId: long
+    total: double
+    status: string
+    paidAt: string?
+    createdAt: string
+    updatedAt: string
+}
+
+struct Listed {
+    id: long
+    total: double
+    teamName: string `db:"t.name"`
+    lines: long
+}
+
+struct Bucket {
+    status: string
+    invoices: long
+}
+
+fn connect(): void throws Exception {
+    config.set("database.default", "sqlite")
+    config.set("database.connections.sqlite.driver", "sqlite")
+    config.set("database.connections.sqlite.database", "build/tosql-test.sqlite")
+    DB.connect()
+}
+
+fn request(query: string): http.HttpRequest {
+    let params: map[string, string] = {}
+    let headers: map[string, string] = {}
+    return http.HttpRequest {
+        method: "GET",
+        path: "/invoices",
+        body: "",
+        query: query,
+        params: params,
+        headers: headers
+    }
+}
+
+fn expect(got: string, want: string): void {
+    if (got != want) {
+        fmt.println("got:  " + got)
+        fmt.println("want: " + want)
+    }
+
+    assert(got == want)
+}
+
+// The SQL each kind of query builds, as Savy v0.2.18 built it.
+fn run(): void throws Exception {
+    connect()
+    schema.dropIfExists("invoices")
+    schema.create("invoices", fn(t: &schema.Blueprint): void {
+        t.id()
+        t.bigInteger("team_id")
+        t.double("total")
+        t.string("status")
+        t.string("paid_at").nullable()
+        t.timestamps()
+    })
+
+    let invoices: builder.Query<Invoice> = DB.model(Invoice {})
+    expect(
+        invoices.toSql(),
+        `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM "invoices"`
+    )
+    expect(
+        invoices.where("team_id", 4).where("total >=", 10.5).whereNull("paid_at").latest().limit(5).offset(10).toSql(),
+        `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM "invoices" WHERE "team_id" = ? AND "total" >= ? AND "paid_at" IS NULL ORDER BY "created_at" DESC LIMIT ? OFFSET ?`
+    )
+    expect(
+        invoices.where("status", "open")
+            .orWhere("status", "late")
+            .whereIn("id", [1, 2, 3])
+            .whereNotNull("paid_at")
+            .toSql(),
+        `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM "invoices" WHERE ("status" = ? OR "status" = ?) AND "id" IN (?, ?, ?) AND "paid_at" IS NOT NULL`
+    )
+    expect(
+        invoices.whereAny(["status like", "status ilike"], "%o%").oldest("id").toSql(),
+        `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM "invoices" WHERE ("status" LIKE ? OR "status" LIKE ?) ORDER BY "id" ASC`
+    )
+    expect(
+        invoices.whereRaw("total BETWEEN :low AND :high OR team_id IN (:teams)", { low: 1, high: 9, teams: [1, 2] })
+            .orderByRaw("total DESC NULLS LAST")
+            .orderBy("id")
+            .toSql(),
+        `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM "invoices" WHERE (total BETWEEN ? AND ? OR team_id IN (?, ?)) ORDER BY total DESC NULLS LAST, "id" ASC`
+    )
+    expect(
+        invoices.select(["id", "total"]).toSql(),
+        `SELECT "id", NULL AS "teamId", "total", NULL AS "status", NULL AS "paidAt", NULL AS "createdAt", NULL AS "updatedAt" FROM "invoices"`
+    )
+    expect(
+        invoices.whereExpr(sql.date(sql.col("created_at")).eq(sql.value("2026-01-01"))).toSql(),
+        `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM "invoices" WHERE date("created_at") = ?`
+    )
+    let none: long[] = []
+    expect(
+        invoices.whereIn("id", none).toSql(),
+        `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM "invoices" WHERE (1 = 0)`
+    )
+
+    let listed: builder.Query<Listed> = DB.model(Listed {}, "invoices i")
+        .join("teams t", "t.id", "=", "i.team_id")
+        .leftJoin("lines l", "l.invoice_id = i.id AND l.kind = 'item'")
+        .selectRaw("count(l.id) as lines")
+        .where("i.status", "open")
+        .groupBy(["i.id", "t.name"])
+        .havingRaw("count(l.id) > :n", { n: 2 })
+        .orderBy("i.id", "desc")
+    expect(
+        listed.toSql(),
+        `SELECT i.id AS "id", i.total AS "total", t.name AS "teamName", count(l.id) AS "lines" FROM "invoices" AS "i" JOIN "teams" AS "t" ON t.id = i.team_id LEFT JOIN "lines" AS "l" ON l.invoice_id = i.id AND l.kind = 'item' WHERE "i"."status" = ? GROUP BY i.id, t.name HAVING (count(l.id) > ?) ORDER BY "i"."id" DESC`
+    )
+    let buckets: builder.Query<Invoice> = invoices.selectExpr([sql.col("status"), sql.count().as("invoices")])
+        .groupByExpr([sql.col("status")])
+        .having(sql.count().gt(sql.value(1)))
+    expect(
+        buckets.toSql(),
+        `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM "invoices" GROUP BY "status" HAVING COUNT(*) > ?`
+    )
+    let window: builder.Query<Invoice> = invoices.selectExpr([
+        sql.col("status"),
+        sql.col("total").as("invoices")
+    ]).asTable("w")
+    expect(
+        window.selectExpr([sql.col("status"), sql.count().as("invoices")]).groupBy(["status"]).toSql(),
+        `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM (SELECT "status", "total" AS "invoices" FROM "invoices") AS "w" GROUP BY status`
+    )
+    expect(
+        DB.table("invoices").where("status", "open").orderBy("id").limit(3).toSql(),
+        `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM "invoices" WHERE "status" = ? ORDER BY "id" ASC LIMIT ?`
+    )
+    expect(
+        DB.table("invoices i")
+            .join("teams t", "t.id = i.team_id")
+            .groupBy(["i.id"])
+            .havingRaw("count(*) > :n", { n: 1 })
+            .toSql(),
+        `SELECT i.id AS "id", i.team_id AS "team_id", i.total AS "total", i.status AS "status", i.paid_at AS "paid_at", i.created_at AS "created_at", i.updated_at AS "updated_at" FROM "invoices" AS "i" JOIN "teams" AS "t" ON t.id = i.team_id GROUP BY i.id HAVING (count(*) > ?)`
+    )
+
+    let made: Invoice = invoices.create({ teamId: 1, total: 12.5, status: "open" })
+    invoices.insert({ team_id: 2, total: 3, status: "late", created_at: "2026-01-01 00:00:00" })
+    let both: json.Value =
+        [{ id: made.id, teamId: 1, total: 13, status: "open" }, { id: 99, teamId: 3, total: 1, status: "new" }]
+    assert(invoices.upsert(both, ["id"]) == 2)
+    assert(invoices.upsert({ id: 99, team_id: 3, total: 2, status: "new" }, ["id"], ["total"]) == 1)
+    assert(buckets.count() == 0)
+    assert(buckets.getAs(Bucket { status: "", invoices: 0 }).len() == 0)
+    expect(invoices.updateOrFail(made.id, { status: "paid", paidAt: "2026-02-01" }).status, `paid`)
+    assert(invoices.where("id", 99).setRaw("total", "total + 1").withoutTimestamps().update({}) == 1)
+    let page: builder.Page<Invoice> = invoices.orderBy("id").paginate(request("page=2&perPage=2"), 2)
+    expect(
+        "" + page.total + " " + page.lastPage + " " + page.from + "-" + page.to + " " + json.encode(page.prevPageUrl),
+        `3 2 3-3 "/invoices?page=1"`
+    )
+    expect(
+        json.encode(DB.table("invoices").select(["id", "status"]).orderBy("id").paginate(request("perPage=1"))),
+        `{"data":[{"id":1,"status":"paid"}],"currentPage":1,"perPage":1,"total":3,"lastPage":3,"from":1,"to":1,"path":"/invoices","firstPageUrl":"/invoices?page=1","lastPageUrl":"/invoices?page=3","nextPageUrl":"/invoices?page=2","prevPageUrl":null}`
+    )
+    invoices.deleteOrFail(99)
+    assert(DB.table("invoices").where("status", "late").delete() == 1 && invoices.count() == 1)
+}
+
+fn main(): void {
+    try {
+        run()
+    } catch (e: Exception) {
+        fmt.println(e.message)
+        assert(false)
+    }
+}

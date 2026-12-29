@@ -255,6 +255,45 @@ fn newConstraint(): Constraint {
 
 type Assign = fn(): void
 
+// One relationship's loader, bound to its Relations, and what it reports: whether the relations function answered it,
+// and the writes it queued.
+struct Loading {
+    read: Assign
+    name: string
+    found: bool[]
+    assignments: Assign[]
+}
+
+// Several relationships are read at once, each on its own pooled connection, unless this thread is inside a
+// transaction, whose writes only its own connection can see.
+private fn loadAll(loads: Loading[], model: string): void throws Exception {
+    if (loads.len() <= 1 || connection.inTransaction()) {
+        foreach (loads as l) {
+            let read: Assign = l.read
+            read()
+        }
+    } else {
+        let reads: Assign[] = []
+        foreach (loads as l) {
+            reads.push(l.read)
+        }
+
+        together(reads)
+    }
+
+    foreach (loads as l) {
+        if (!l.found[0]) {
+            throw Exception("Call to undefined relationship [" + l.name + "] on model [" + model + "]")
+        }
+    }
+
+    foreach (loads as l) {
+        foreach (l.assignments as write) {
+            write()
+        }
+    }
+}
+
 // One relationship to load onto rows. Its loader reads what it needs and queues the writes in assignments, which run
 // once every relationship of the query has been read.
 struct Relations<T> {
@@ -263,16 +302,6 @@ struct Relations<T> {
     constraint: Constraint
     found: bool[]
     assignments: Assign[]
-}
-
-// How a query's rows become its row type, and what that type has.
-struct Reader<T> {
-    model: string
-    // Rows are a struct whose fields name the table's columns, rather than the columns themselves.
-    typed: bool
-    created: bool
-    updated: bool
-    read: fn(int, string[]): T
 }
 
 // What a joined, grouped or computed query adds: each join is its kind, table and ON condition, tab separated; picks
@@ -307,50 +336,148 @@ fn newClauses(): Clauses {
     }
 }
 
-struct Query<T> {
+// A query's statement being read: the rows' prepared statement and the expression each field reads.
+struct Reading {
+    st: int
+    picked: string[]
+}
+
+// A page's place among the others, everything a Page holds but its rows, in the order a Page encodes them.
+struct Paging {
+    currentPage: int
+    perPage: int
+    total: long
+    lastPage: int
+    from: int
+    to: int
+    path: string
+    firstPageUrl: string
+    lastPageUrl: string
+    nextPageUrl: string?
+    prevPageUrl: string?
+
+    // The page once it has read n rows.
+    private fn holding(n: int): Paging {
+        let p: Paging = Paging {
+            currentPage: currentPage,
+            perPage: perPage,
+            total: total,
+            lastPage: lastPage,
+            from: 0,
+            to: 0,
+            path: path,
+            firstPageUrl: firstPageUrl,
+            lastPageUrl: lastPageUrl,
+            nextPageUrl: nextPageUrl,
+            prevPageUrl: prevPageUrl
+        }
+
+        if (n > 0) {
+            p.from = (currentPage - 1) * perPage + 1
+            p.to = (currentPage - 1) * perPage + n
+        }
+
+        return p
+    }
+}
+
+// Everything a query is but the type its rows are read into: its table, fields, constraint, relationships to load and
+// clauses, and what the row type has. Every query builds its SQL and runs its writes here, so that code is compiled
+// once, where a method of Query<T> is compiled again for each T.
+struct Core {
     from: string
-    sample: T
+    // The row type's name for error messages; typed when rows are a struct whose fields name the table's columns,
+    // rather than the columns themselves.
+    model: string
+    typed: bool
+    created: bool
+    updated: bool
+    // The struct's type name, and its fields and db tags including the db:"-" ones.
+    shape: string
+    declared: string[]
+    declaredTags: string[]
     fields: string[]
     tags: string[]
     narrow: Constraint
     eager: string[]
     eagerBy: Constraint[]
-    loader: fn(Relations<T>): void
-    reader: Reader<T>
     clauses: Clauses
 
-    // The operator rides in the column, "=" when there is none: where("team_id", teamId), where("due_on <", today).
-    fn where<V>(column: string, value: V): Query<T> throws Exception {
-        return narrowed(narrow.where(column, value))
+    private fn copy(): Core {
+        return Core {
+            from: from,
+            model: model,
+            typed: typed,
+            created: created,
+            updated: updated,
+            shape: shape,
+            declared: declared,
+            declaredTags: declaredTags,
+            fields: fields,
+            tags: tags,
+            narrow: narrow,
+            eager: eager,
+            eagerBy: eagerBy,
+            clauses: clauses
+        }
     }
 
-    fn orWhere<V>(column: string, value: V): Query<T> throws Exception {
-        return narrowed(narrow.orWhere(column, value))
+    private fn narrowed(n: Constraint): Core[] {
+        let c: Core = copy()
+        c.narrow = n
+        return [c]
     }
 
-    // A condition built from expressions: whereExpr(sql.date(sql.col("completed_at")).eq(sql.value(today))).
-    fn whereExpr(cond: sql.Expr): Query<T> {
-        return narrowed(narrow.whereExpr(cond.node))
+    private fn clausedBy(cl: Clauses): Core[] {
+        let c: Core = copy()
+        c.clauses = cl
+        return [c]
     }
 
-    fn whereIn<V>(column: string, values: V[]): Query<T> throws Exception {
-        return narrowed(narrow.whereIn(column, values))
+    private fn where(column: string, value: json.Value): Core[] throws Exception {
+        return narrowed(narrow.whereExpr(condition(column, value)).naming("where", column))
     }
 
-    fn whereNull(column: string): Query<T> {
+    private fn orWhere(column: string, value: json.Value): Core[] throws Exception {
+        return narrowed(narrow.orWhereExpr(condition(column, value)).naming("orWhere", column))
+    }
+
+    private fn whereIn(column: string, values: json.Value): Core[] throws Exception {
+        return narrowed(narrow.whereExpr(within(column, values)).naming("whereIn", column))
+    }
+
+    private fn whereAny(columns: string[], value: json.Value): Core[] throws Exception {
+        let any: dexqu.Expr[] = []
+        let c: Constraint = narrow
+        foreach (columns as column) {
+            any.push(condition(column, value))
+            c = c.naming("whereAny", column)
+        }
+
+        return narrowed(c.whereExpr(dexqu.or(any)))
+    }
+
+    private fn whereExpr(cond: dexqu.Expr): Core[] {
+        return narrowed(narrow.whereExpr(cond))
+    }
+
+    private fn whereRaw(sql: string, bindings: json.Value): Core[] throws Exception {
+        return narrowed(narrow.whereExpr(rawSql(sql, bindings)))
+    }
+
+    private fn whereNull(column: string): Core[] {
         return narrowed(narrow.whereExpr(dexqu.col(column).isNull()).naming("whereNull", column))
     }
 
-    fn whereNotNull(column: string): Query<T> {
+    private fn whereNotNull(column: string): Core[] {
         return narrowed(narrow.whereExpr(dexqu.col(column).isNotNull()).naming("whereNotNull", column))
     }
 
-    fn select(names: string[]): Query<T> {
+    private fn select(names: string[]): Core[] {
         return narrowed(narrow.select(names))
     }
 
-    // Expressions read by getAs, each into the field its name gives: sql.count().as("tasks") fills tasks.
-    fn selectExpr(items: sql.Expr[]): Query<T> {
+    private fn selectExpr(items: sql.Expr[]): Core[] {
         let c: Clauses = clauses
         let picks: dexqu.Expr[] = copied(clauses.picks)
         let names: string[] = clauses.pickNames[:]
@@ -364,65 +491,17 @@ struct Query<T> {
         return clausedBy(c)
     }
 
-    fn keeping(column: string): Query<T> {
+    private fn keeping(column: string): Core[] {
         if (narrow.columns.len() == 0 || narrow.columns.contains(column)) {
-            return narrowed(narrow)
+            return [copy()]
         }
 
         let all: string[] = narrow.columns[:]
         all.push(column)
-        return select(all)
+        return narrowed(narrow.select(all))
     }
 
-    fn orderBy(column: string, direction: string = "asc"): Query<T> {
-        return narrowed(narrow.orderBy(column, direction))
-    }
-
-    fn latest(column: string = "created_at"): Query<T> {
-        return orderBy(column, "desc")
-    }
-
-    fn oldest(column: string = "created_at"): Query<T> {
-        return orderBy(column, "asc")
-    }
-
-    fn limit(n: int): Query<T> {
-        return narrowed(narrow.limit(n))
-    }
-
-    fn offset(n: int): Query<T> {
-        return narrowed(narrow.offset(n))
-    }
-
-    fn join(table: string, first: string, op: string = "", second: string = ""): Query<T> throws Exception {
-        return joining("JOIN", table, first, op, second)
-    }
-
-    // With only two arguments the second is the whole ON condition: leftJoin("drivers d", "d.id = a.subject_id AND a.subject_type = 'driver'").
-    fn leftJoin(table: string, first: string, op: string = "", second: string = ""): Query<T> throws Exception {
-        return joining("LEFT JOIN", table, first, op, second)
-    }
-
-    // Any of the columns matches: whereAny(["name ilike", "email ilike"], "%ann%").
-    fn whereAny<V>(columns: string[], value: V): Query<T> throws Exception {
-        let bound: json.Value = json.of(value)
-        let any: dexqu.Expr[] = []
-        let c: Constraint = narrow
-        foreach (columns as column) {
-            any.push(condition(column, bound))
-            c = c.naming("whereAny", column)
-        }
-
-        return narrowed(c.whereExpr(dexqu.or(any)))
-    }
-
-    // Each :name takes its binding, sent as a parameter: whereRaw("due_on BETWEEN :from AND :to", { from: from, to: to }).
-    fn whereRaw(sql: string, bindings: json.Value = {}): Query<T> throws Exception {
-        return narrowed(narrow.whereExpr(rawSql(sql, bindings)))
-    }
-
-    // An expression read into the field named after "as": selectRaw("count(*) as total").
-    fn selectRaw(sql: string): Query<T> throws Exception {
+    private fn selectRaw(sql: string): Core[] throws Exception {
         let lower: string = sql.toLower()
         let parts: string[] = lower.split(" as ")
         if (parts.len() < 2) {
@@ -441,25 +520,31 @@ struct Query<T> {
         }
 
         if (!found) {
-            throw Exception("No field '" + name + "' on " + reader.model + " for selectRaw")
+            throw Exception("No field '" + name + "' on " + model + " for selectRaw")
         }
 
-        return Query<T> {
-            from: from,
-            sample: sample,
-            fields: fields,
-            tags: picked,
-            narrow: narrow,
-            eager: eager,
-            eagerBy: eagerBy,
-            loader: loader,
-            reader: reader,
-            clauses: clauses
-        }
+        let c: Core = copy()
+        c.tags = picked
+        return [c]
     }
 
-    // A column the next update() sets to SQL rather than a bound value: setRaw("seen_at", "NOW()").update({}).
-    fn setRaw(column: string, sql: string): Query<T> throws Exception {
+    private fn orderBy(column: string, direction: string): Core[] {
+        return narrowed(narrow.orderBy(column, direction))
+    }
+
+    private fn orderByRaw(sql: string): Core[] {
+        return narrowed(narrow.orderBy("RAW " + sql, ""))
+    }
+
+    private fn limit(n: int): Core[] {
+        return narrowed(narrow.limit(n))
+    }
+
+    private fn offset(n: int): Core[] {
+        return narrowed(narrow.offset(n))
+    }
+
+    private fn setRaw(column: string, sql: string): Core[] throws Exception {
         for (let i: int = 0; i < column.len(); i++) {
             let c: string = column.substring(i, i + 1)
             if (!c.isAlphanumeric() && c != "_") {
@@ -474,33 +559,14 @@ struct Query<T> {
         return clausedBy(c)
     }
 
-    // Writes that leave created_at and updated_at alone.
-    fn withoutTimestamps(): Query<T> {
-        return Query<T> {
-            from: from,
-            sample: sample,
-            fields: fields,
-            tags: tags,
-            narrow: narrow,
-            eager: eager,
-            eagerBy: eagerBy,
-            loader: loader,
-            reader: Reader<T> {
-                model: reader.model,
-                typed: reader.typed,
-                created: false,
-                updated: false,
-                read: reader.read
-            },
-            clauses: clauses
-        }
+    private fn withoutTimestamps(): Core[] {
+        let c: Core = copy()
+        c.created = false
+        c.updated = false
+        return [c]
     }
 
-    fn orderByRaw(sql: string): Query<T> {
-        return narrowed(narrow.orderBy("RAW " + sql, ""))
-    }
-
-    fn groupBy(columns: string[]): Query<T> {
+    private fn groupBy(columns: string[]): Core[] {
         let all: dexqu.Expr[] = []
         foreach (columns as column) {
             all.push(dexqu.raw(column))
@@ -509,7 +575,7 @@ struct Query<T> {
         return grouped(all)
     }
 
-    fn groupByExpr(items: sql.Expr[]): Query<T> {
+    private fn groupByExpr(items: sql.Expr[]): Core[] {
         let all: dexqu.Expr[] = []
         foreach (items as e) {
             all.push(e.node)
@@ -518,15 +584,7 @@ struct Query<T> {
         return grouped(all)
     }
 
-    fn having(cond: sql.Expr): Query<T> {
-        return havingOf(cond.node)
-    }
-
-    fn havingRaw(sql: string, bindings: json.Value = {}): Query<T> throws Exception {
-        return havingOf(rawSql(sql, bindings))
-    }
-
-    private fn grouped(items: dexqu.Expr[]): Query<T> {
+    private fn grouped(items: dexqu.Expr[]): Core[] {
         let c: Clauses = clauses
         let all: dexqu.Expr[] = copied(clauses.groups)
         foreach (items as e) {
@@ -537,12 +595,16 @@ struct Query<T> {
         return clausedBy(c)
     }
 
-    private fn havingOf(cond: dexqu.Expr): Query<T> {
+    private fn having(cond: dexqu.Expr): Core[] {
         let c: Clauses = clauses
         let all: dexqu.Expr[] = copied(clauses.havings)
         all.push(cond)
         c.havings = all
         return clausedBy(c)
+    }
+
+    private fn havingRaw(sql: string, bindings: json.Value): Core[] throws Exception {
+        return having(rawSql(sql, bindings))
     }
 
     private fn joining(
@@ -551,7 +613,7 @@ struct Query<T> {
         first: string,
         op: string,
         second: string
-    ): Query<T> throws Exception {
+    ): Core[] throws Exception {
         let on: string = first
         if (!op.isEmpty()) {
             let known: string[] = ["=", "!=", "<>", "<", "<=", ">", ">="]
@@ -569,19 +631,328 @@ struct Query<T> {
         return clausedBy(c)
     }
 
-    private fn clausedBy(c: Clauses): Query<T> {
-        return Query<T> {
-            from: from,
-            sample: sample,
-            fields: fields,
-            tags: tags,
-            narrow: narrow,
-            eager: eager,
-            eagerBy: eagerBy,
-            loader: loader,
-            reader: reader,
-            clauses: c
+    private fn constrained(n: Constraint): Core[] {
+        return narrowed(n.over(narrow))[0].with(n.nested)
+    }
+
+    private fn with(names: string[]): Core[] {
+        let all: string[] = eager[:]
+        let by: Constraint[] = copiedConstraints(eagerBy)
+        foreach (names as n) {
+            let head: string = n
+            let rest: string = ""
+            let dot: int = n.indexOf(".")
+            if (dot >= 0) {
+                head = n.substring(0, dot)
+                rest = n.substring(dot + 1, n.len())
+            }
+
+            let at: int = all.indexOf(head)
+            if (at < 0) {
+                all.push(head)
+                by.push(newConstraint())
+                at = all.len() - 1
+            }
+
+            if (!rest.isEmpty()) {
+                let nested: string[] = [rest]
+                by[at] = by[at].with(nested)
+            }
         }
+
+        let c: Core = copy()
+        c.eager = all
+        c.eagerBy = by
+        return [c]
+    }
+
+    private fn withConstraint(name: string, n: Constraint): Core[] {
+        let names: string[] = eager[:]
+        let by: Constraint[] = copiedConstraints(eagerBy)
+        let at: int = names.indexOf(name)
+        if (at < 0) {
+            names.push(name)
+            by.push(n)
+        } else {
+            by[at] = n.with(by[at].nested)
+        }
+
+        let c: Core = copy()
+        c.eager = names
+        c.eagerBy = by
+        return [c]
+    }
+
+    private fn asTable(name: string): Core[] throws Exception {
+        if (clauses.picks.len() == 0) {
+            throw Exception("asTable() reads the expressions selectExpr() names, and none are named")
+        }
+
+        if (!plainName(name)) {
+            throw Exception("Invalid table name '" + name + "'")
+        }
+
+        checkNames()
+        let inner: dexqu.Select = ordered(filtered().select(clauses.picks))
+        let cl: Clauses = newClauses()
+        cl.source = [dexqu.sub(inner).alias(name)]
+        let c: Core = copy()
+        c.from = name
+        c.typed = false
+        c.created = false
+        c.updated = false
+        c.narrow = newConstraint()
+        c.eager = []
+        c.eagerBy = []
+        c.clauses = cl
+        return [c]
+    }
+
+    private fn byId(id: long): Core[] {
+        return narrowed(narrow.whereExpr(dexqu.col(own("id")).eq(dexqu.bigint(id))))
+    }
+
+    // The rows' statement, prepared after the checks a read makes, with also's expressions read after the fields.
+    private fn reading(method: string, also: dexqu.Expr[]): Reading throws Exception {
+        refusePicks(method)
+        let picked: string[] = projection()
+        checkFields(picked)
+        checkNames()
+        let sel: dexqu.Select = built(picked)
+        if (also.len() > 0) {
+            sel = sel.select(also)
+        }
+
+        return Reading { st: connection.prepare(sel.build(connection.grammar())), picked: picked }
+    }
+
+    private fn getAs<R>(shape: R): R[] throws Exception {
+        checkNames()
+        let columns: dexqu.Expr[] =
+            shaped(reflect.typeName(shape), reflect.fields(shape), reflect.fieldTags(shape, "db"), clauses, own(""))
+        let st: int = connection.prepare(ordered(filtered().select(columns)).build(connection.grammar()))
+        let out: R[] = []
+        while (db.next(st)) {
+            let row: R = shape
+            db.fill(row, st)
+            out.push(row)
+        }
+
+        connection.finalize(st)
+        return out
+    }
+
+    // The request's ?perPage= picks the page size, perPage when it is absent, never more than maxPerPage.
+    private fn paging(req: http.HttpRequest, perPage: int, maxPerPage: int): Paging throws Exception {
+        let size: int = str.toInt(request.query(req, "perPage", "" + perPage))
+        if (size < 1) {
+            size = perPage
+        }
+
+        if (size > maxPerPage) {
+            size = maxPerPage
+        }
+
+        let current: int = str.toInt(request.query(req, "page", "1"))
+        if (current < 1) {
+            current = 1
+        }
+
+        let total: long = count()
+        let per: long = num.toLong(size)
+        let last: int = num.toInt((total + per - 1) / per)
+        if (last < 1) {
+            last = 1
+        }
+
+        let next: string? = null
+        if (current < last) {
+            next = pageUrl(req.path, current + 1)
+        }
+
+        let prev: string? = null
+        if (current > 1) {
+            prev = pageUrl(req.path, current - 1)
+        }
+
+        return Paging {
+            currentPage: current,
+            perPage: size,
+            total: total,
+            lastPage: last,
+            from: 0,
+            to: 0,
+            path: req.path,
+            firstPageUrl: pageUrl(req.path, 1),
+            lastPageUrl: pageUrl(req.path, last),
+            nextPageUrl: next,
+            prevPageUrl: prev
+        }
+    }
+
+    private fn page(p: Paging): Core[] {
+        return narrowed(narrow.offset((p.currentPage - 1) * p.perPage).limit(p.perPage))
+    }
+
+    private fn refusePicks(method: string): void throws Exception {
+        if (clauses.picks.len() > 0) {
+            throw Exception(
+                method + "() reads " + model + "; the expressions selectExpr() names are read with getAs(Shape {})"
+            )
+        }
+    }
+
+    // Changes the row with this id, or answers 404 when there is none; the query keyed by it reads the row.
+    private fn updateOrFail(id: long, values: json.Value): Core[] throws Exception {
+        let keyed: Core = byId(id)[0]
+        if (keyed.update(values) == 0 && !keyed.exists()) {
+            throw response.HttpException("Not found.", 404)
+        }
+
+        return [keyed]
+    }
+
+    private fn deleteOrFail(id: long): void throws Exception {
+        if (byId(id)[0].delete() == 0) {
+            throw response.HttpException("Not found.", 404)
+        }
+    }
+
+    // Inserts the row and keys a query by its id, without this one's conditions, to read it back.
+    private fn create(values: json.Value): Core[] throws Exception {
+        let kept: json.Value = only(values, written("create", values.keys()))
+        let id: long = insert(stamped(snaked(kept), created, updated))
+        return narrowed(newConstraint())[0].byId(id)
+    }
+
+    private fn count(): long throws Exception {
+        checkNames()
+        let sel: dexqu.Select = filtered()
+        if (clauses.groups.len() > 0) {
+            sel = sel.select(clauses.groups)
+        }
+
+        return connection.scalar(sel.count().build(connection.grammar()))
+    }
+
+    private fn exists(): bool throws Exception {
+        return count() > 0
+    }
+
+    private fn insert(values: json.Value): long throws Exception {
+        let ins: dexqu.Insert = dexqu.insertInto(from)
+        foreach (written("insert", values.keys()) as c) {
+            ins = ins.set(Str.snake(c), literal(values[c]))
+        }
+
+        // A table without an id, such as a pivot, has nothing to hand back but whether the row went in.
+        if (!fields.contains("id")) {
+            if (connection.run(ins.build(connection.grammar())) < 1) {
+                throw Exception("Could not insert into " + from)
+            }
+
+            return 0
+        }
+
+        if (connection.grammar() != dexqu.Dialect.MySQL) {
+            ins = ins.returning(["id"])
+        }
+
+        // No id back means the insert failed, e.g. on a unique violation.
+        let id: long = connection.insert(ins.build(connection.grammar()))
+        if (id < 0) {
+            throw Exception("Could not insert into " + from)
+        }
+
+        return id
+    }
+
+    private fn upsert(values: json.Value, uniqueBy: string[], update: string[]): int throws Exception {
+        let rows: json.Value = values
+        if (!values.isArray()) {
+            rows = [values]
+        }
+
+        if (rows.len() == 0) {
+            return 0
+        }
+
+        let keys: string[] = written("upsert", rows[0].keys())
+        let columns: string[] = []
+        foreach (keys as k) {
+            columns.push(Str.snake(k))
+        }
+
+        let ins: dexqu.Insert = dexqu.insertInto(from).columns(columns)
+        for (let i: int = 0; i < rows.len(); i++) {
+            let row: dexqu.Expr[] = []
+            foreach (keys as k) {
+                row.push(literal(rows[i][k]))
+            }
+
+            ins = ins.values(row)
+        }
+
+        let changed: string[] = update
+        if (changed.len() == 0) {
+            changed = []
+            foreach (columns as c) {
+                if (!uniqueBy.contains(c)) {
+                    changed.push(c)
+                }
+            }
+        }
+
+        ins = ins.onConflict(uniqueBy)
+        if (changed.len() == 0) {
+            ins = ins.doNothing()
+        } else {
+            ins = ins.doUpdate(changed)
+        }
+
+        return connection.run(ins.build(connection.grammar()))
+    }
+
+    private fn update(values: json.Value): int throws Exception {
+        // Nothing to change changes no rows, rather than failing: a PATCH may send only keys it is not allowed to set.
+        let keys: string[] = written("update", values.keys())
+        if (keys.len() == 0 && clauses.sets.len() == 0) {
+            return 0
+        }
+
+        checkNames()
+        let changes: json.Value = stamped(snaked(only(values, keys)), false, updated)
+        // dexqu refuses an UPDATE or DELETE with no where(), so a forgotten where cannot rewrite the table.
+        let up: dexqu.Update = dexqu.update(from)
+        if (narrow.conds.len() > 0) {
+            up = up.where(dexqu.and(narrow.conds))
+        }
+
+        foreach (written("update", changes.keys()) as c) {
+            up = up.set(c, literal(changes[c]))
+        }
+
+        foreach (clauses.sets as set) {
+            let tab: int = set.indexOf("\t")
+            requireColumn("setRaw", set.substring(0, tab), set.substring(0, tab))
+            up = up.set(set.substring(0, tab), dexqu.raw(set.substring(tab + 1, set.len())))
+        }
+
+        return connection.run(up.build(connection.grammar()))
+    }
+
+    private fn delete(): int throws Exception {
+        checkNames()
+        let del: dexqu.Delete = dexqu.deleteFrom(from)
+        if (narrow.conds.len() > 0) {
+            del = del.where(dexqu.and(narrow.conds))
+        }
+
+        return connection.run(del.build(connection.grammar()))
+    }
+
+    private fn toSql(): string throws Exception {
+        return built(projection()).build(connection.grammar()).sql
     }
 
     // A column of this query's own table, named through its alias once other tables are joined.
@@ -603,8 +974,8 @@ struct Query<T> {
     }
 
     private fn described(method: string): string {
-        if (reader.typed) {
-            return method + "() on model [" + reader.model + "]"
+        if (typed) {
+            return method + "() on model [" + model + "]"
         }
 
         return method + "()"
@@ -613,11 +984,11 @@ struct Query<T> {
     // Each field read from the table's own column has one. Which fields lack a column is read once per model; the
     // query decides whether it reads them some other way.
     private fn checkFields(picked: string[]): void throws Exception {
-        if (!reader.typed) {
+        if (!typed) {
             return
         }
 
-        let key: string = "fields\t" + reflect.typeName(sample) + "\t" + from
+        let key: string = "fields\t" + shape + "\t" + from
         let absent: string = ""
         let known: string? = connection.recall(key)
         if (known == null) {
@@ -655,7 +1026,7 @@ struct Query<T> {
 
             throw Exception(
                 "Model [" +
-                reader.model +
+                model +
                 "] has a field \"" +
                 field +
                 "\", but the " +
@@ -678,23 +1049,21 @@ struct Query<T> {
             return ""
         }
 
-        let names: string[] = reflect.fields(sample)
-        let tags: string[] = reflect.fieldTags(sample, "db")
         let out: string[] = []
-        for (let i: int = 0; i < names.len(); i++) {
-            let column: string = tags[i]
+        for (let i: int = 0; i < declared.len(); i++) {
+            let column: string = declaredTags[i]
             if (column == "-") {
                 continue
             }
 
             if (column.isEmpty()) {
-                column = Str.snake(names[i])
+                column = Str.snake(declared[i])
             } else if (!plainName(column)) {
                 continue
             }
 
             if (!hasColumn(table, column)) {
-                out.push(names[i] + "\t" + column + "\t" + tags[i])
+                out.push(declared[i] + "\t" + column + "\t" + declaredTags[i])
             }
         }
 
@@ -768,15 +1137,15 @@ struct Query<T> {
         let table: string = ownTable()
         let out: string[] = []
         let fieldNames: string[] = []
+        if (typed) {
+            fieldNames = declared
+        }
+
         foreach (keys as k) {
             let column: string = Str.snake(k)
             if (hasColumn(table, column)) {
                 out.push(k)
                 continue
-            }
-
-            if (reader.typed && fieldNames.len() == 0) {
-                fieldNames = reflect.fields(sample)
             }
 
             let isField: bool = false
@@ -809,494 +1178,6 @@ struct Query<T> {
         }
 
         return out
-    }
-
-    fn constrained(c: Constraint): Query<T> {
-        return narrowed(c.over(narrow)).with(c.nested)
-    }
-
-    fn relations(load: fn(Relations<T>): void): Query<T> {
-        return Query<T> {
-            from: from,
-            sample: sample,
-            fields: fields,
-            tags: tags,
-            narrow: narrow,
-            eager: eager,
-            eagerBy: eagerBy,
-            loader: load,
-            reader: reader,
-            clauses: clauses
-        }
-    }
-
-    fn with(names: string[]): Query<T> {
-        let all: string[] = eager[:]
-        let by: Constraint[] = copiedConstraints(eagerBy)
-        foreach (names as n) {
-            let head: string = n
-            let rest: string = ""
-            let dot: int = n.indexOf(".")
-            if (dot >= 0) {
-                head = n.substring(0, dot)
-                rest = n.substring(dot + 1, n.len())
-            }
-
-            let at: int = all.indexOf(head)
-            if (at < 0) {
-                all.push(head)
-                by.push(newConstraint())
-                at = all.len() - 1
-            }
-
-            if (!rest.isEmpty()) {
-                let nested: string[] = [rest]
-                by[at] = by[at].with(nested)
-            }
-        }
-
-        return Query<T> {
-            from: from,
-            sample: sample,
-            fields: fields,
-            tags: tags,
-            narrow: narrow,
-            eager: all,
-            eagerBy: by,
-            loader: loader,
-            reader: reader,
-            clauses: clauses
-        }
-    }
-
-    fn withConstraint(name: string, c: Constraint): Query<T> {
-        let names: string[] = eager[:]
-        let by: Constraint[] = copiedConstraints(eagerBy)
-        let at: int = names.indexOf(name)
-        if (at < 0) {
-            names.push(name)
-            by.push(c)
-        } else {
-            by[at] = c.with(by[at].nested)
-        }
-
-        return Query<T> {
-            from: from,
-            sample: sample,
-            fields: fields,
-            tags: tags,
-            narrow: narrow,
-            eager: names,
-            eagerBy: by,
-            loader: loader,
-            reader: reader,
-            clauses: clauses
-        }
-    }
-
-    // The rows, each with the value of one more expression the struct has no field for, such as the pivot key a relationship groups its rows by.
-    fn getAlong(expression: string): Along<T> throws Exception {
-        refusePicks("getAlong")
-        let picked: string[] = projection()
-        checkFields(picked)
-        checkNames()
-        let extra: dexqu.Expr[] = [dexqu.raw(expression)]
-        let st: int = connection.prepare(built(picked).select(extra).build(connection.grammar()))
-        let rows: T[] = []
-        let values: string[] = []
-        let read: fn(int, string[]): T = reader.read
-        let at: int = fields.len()
-        while (db.next(st)) {
-            rows.push(read(st, picked))
-            let value: string = db.col(st, at)
-            values.push(value)
-        }
-
-        connection.finalize(st)
-        fill(rows)
-        return Along<T> { rows: rows, values: values }
-    }
-
-    fn get(): T[] throws Exception {
-        refusePicks("get")
-        let picked: string[] = projection()
-        checkFields(picked)
-        checkNames()
-        let st: int = connection.prepare(built(picked).build(connection.grammar()))
-        let out: T[] = []
-        let read: fn(int, string[]): T = reader.read
-        while (db.next(st)) {
-            out.push(read(st, picked))
-        }
-
-        connection.finalize(st)
-        fill(out)
-        return out
-    }
-
-    // Each row read into another struct, each field from the selectExpr expression of its name, or from the column of its
-    // name when nothing is selected. The model's scopes and joins still apply: Task.inTeam(teamId).selectExpr([...])
-    // .groupBy(["tasks.priority"]).getAs(Bucket {}).
-    fn getAs<R>(shape: R): R[] throws Exception {
-        checkNames()
-        let columns: dexqu.Expr[] =
-            shaped(reflect.typeName(shape), reflect.fields(shape), reflect.fieldTags(shape, "db"), clauses, own(""))
-        let st: int = connection.prepare(ordered(filtered().select(columns)).build(connection.grammar()))
-        let out: R[] = []
-        while (db.next(st)) {
-            let row: R = shape
-            db.fill(row, st)
-            out.push(row)
-        }
-
-        connection.finalize(st)
-        return out
-    }
-
-    // The rows this query selects, as a table of that name for a query over them, such as an average of a window
-    // function's values: Activity.moves(teamId).selectExpr([...]).asTable("stays").selectExpr([...]).getAs(Stay {}).
-    fn asTable(name: string): Query<T> throws Exception {
-        if (clauses.picks.len() == 0) {
-            throw Exception("asTable() reads the expressions selectExpr() names, and none are named")
-        }
-
-        if (!plainName(name)) {
-            throw Exception("Invalid table name '" + name + "'")
-        }
-
-        checkNames()
-        let inner: dexqu.Select = ordered(filtered().select(clauses.picks))
-        let c: Clauses = newClauses()
-        c.source = [dexqu.sub(inner).alias(name)]
-        return Query<T> {
-            from: name,
-            sample: sample,
-            fields: fields,
-            tags: tags,
-            narrow: newConstraint(),
-            eager: [],
-            eagerBy: [],
-            loader: loader,
-            reader: Reader<T> { model: reader.model, typed: false, created: false, updated: false, read: reader.read },
-            clauses: c
-        }
-    }
-
-    private fn refusePicks(method: string): void throws Exception {
-        if (clauses.picks.len() > 0) {
-            throw Exception(
-                method +
-                "() reads " +
-                reader.model +
-                "; the expressions selectExpr() names are read with getAs(Shape {})"
-            )
-        }
-    }
-
-    fn load(rows: T[], names: string[]): void throws Exception {
-        with(names).fill(rows)
-    }
-
-    // Several relationships are read at once, each on its own pooled connection, unless this thread is inside a
-    // transaction, whose writes only its own connection can see.
-    private fn fill(rows: T[]): void throws Exception {
-        if (rows.len() == 0) {
-            return
-        }
-
-        let define: fn(Relations<T>): void = loader
-        let pending: Relations<T>[] = []
-        for (let i: int = 0; i < eager.len(); i++) {
-            let none: Assign[] = []
-            pending.push(
-                Relations<T> { rows: rows, name: eager[i], constraint: eagerBy[i], found: [false], assignments: none }
-            )
-        }
-
-        if (pending.len() <= 1 || connection.inTransaction()) {
-            foreach (pending as r) {
-                define(r)
-            }
-        } else {
-            readTogether(define, pending)
-        }
-
-        foreach (pending as r) {
-            if (!r.found[0]) {
-                throw Exception("Call to undefined relationship [" + r.name + "] on model [" + reader.model + "]")
-            }
-        }
-
-        foreach (pending as r) {
-            foreach (r.assignments as write) {
-                write()
-            }
-        }
-    }
-
-    // The request's ?perPage= picks the page size, perPage when it is absent, never more than maxPerPage.
-    fn paginate(req: http.HttpRequest, perPage: int = 15, maxPerPage: int = 100): Page<T> throws Exception {
-        let size: int = str.toInt(request.query(req, "perPage", "" + perPage))
-        if (size < 1) {
-            size = perPage
-        }
-
-        if (size > maxPerPage) {
-            size = maxPerPage
-        }
-
-        let current: int = str.toInt(request.query(req, "page", "1"))
-        if (current < 1) {
-            current = 1
-        }
-
-        let total: long = count()
-        let per: long = num.toLong(size)
-        let last: int = num.toInt((total + per - 1) / per)
-        if (last < 1) {
-            last = 1
-        }
-
-        let skip: int = (current - 1) * size
-        let rows: T[] = offset(skip)
-            .limit(size)
-            .get()
-        let from: int = 0
-        let to: int = 0
-        if (rows.len() > 0) {
-            from = skip + 1
-            to = skip + rows.len()
-        }
-
-        let next: string? = null
-        if (current < last) {
-            next = pageUrl(req.path, current + 1)
-        }
-
-        let prev: string? = null
-        if (current > 1) {
-            prev = pageUrl(req.path, current - 1)
-        }
-
-        return Page<T> {
-            data: rows,
-            currentPage: current,
-            perPage: size,
-            total: total,
-            lastPage: last,
-            from: from,
-            to: to,
-            path: req.path,
-            firstPageUrl: pageUrl(req.path, 1),
-            lastPageUrl: pageUrl(req.path, last),
-            nextPageUrl: next,
-            prevPageUrl: prev
-        }
-    }
-
-    fn first(): T? throws Exception {
-        let rows: T[] = limit(1).get()
-        if (rows.len() == 0) {
-            return null
-        }
-
-        return rows[0]
-    }
-
-    // The row, or a 404 whose body is {"message":"Not found."}: a client is not told which tables exist.
-    fn findOrFail(id: long): T throws Exception {
-        let found: T? = find(id)
-        if (found != null) {
-            return found
-        }
-
-        throw response.HttpException("Not found.", 404)
-    }
-
-    fn firstOrFail(): T throws Exception {
-        let found: T? = first()
-        if (found != null) {
-            return found
-        }
-
-        throw response.HttpException("Not found.", 404)
-    }
-
-    // Changes the row with this id and returns it as it now is, or a 404 when there is none.
-    fn updateOrFail(id: long, values: json.Value): T throws Exception {
-        let keyed: Query<T> = byId(id)
-        if (keyed.update(values) == 0 && !keyed.exists()) {
-            throw response.HttpException("Not found.", 404)
-        }
-
-        return keyed.firstOrFail()
-    }
-
-    // Deletes the row with this id, or answers 404 when there is none.
-    fn deleteOrFail(id: long): void throws Exception {
-        if (byId(id).delete() == 0) {
-            throw response.HttpException("Not found.", 404)
-        }
-    }
-
-    fn find(id: long): T? throws Exception {
-        return byId(id).first()
-    }
-
-    private fn byId(id: long): Query<T> {
-        return narrowed(narrow.whereExpr(dexqu.col(own("id")).eq(dexqu.bigint(id))))
-    }
-
-    fn count(): long throws Exception {
-        checkNames()
-        let sel: dexqu.Select = filtered()
-        if (clauses.groups.len() > 0) {
-            sel = sel.select(clauses.groups)
-        }
-
-        return connection.scalar(sel.count().build(connection.grammar()))
-    }
-
-    fn exists(): bool throws Exception {
-        return count() > 0
-    }
-
-    fn insert(values: json.Value): long throws Exception {
-        let ins: dexqu.Insert = dexqu.insertInto(from)
-        foreach (written("insert", values.keys()) as c) {
-            ins = ins.set(Str.snake(c), literal(values[c]))
-        }
-
-        // A table without an id, such as a pivot, has nothing to hand back but whether the row went in.
-        if (!fields.contains("id")) {
-            if (connection.run(ins.build(connection.grammar())) < 1) {
-                throw Exception("Could not insert into " + from)
-            }
-
-            return 0
-        }
-
-        if (connection.grammar() != dexqu.Dialect.MySQL) {
-            ins = ins.returning(["id"])
-        }
-
-        // No id back means the insert failed, e.g. on a unique violation.
-        let id: long = connection.insert(ins.build(connection.grammar()))
-        if (id < 0) {
-            throw Exception("Could not insert into " + from)
-        }
-
-        return id
-    }
-
-    // Inserts the row, or each row of an array, and on a clash over uniqueBy overwrites the update columns (every inserted column but uniqueBy when none are named).
-    fn upsert(values: json.Value, uniqueBy: string[], update: string[] = []): int throws Exception {
-        let rows: json.Value = values
-        if (!values.isArray()) {
-            rows = [values]
-        }
-
-        if (rows.len() == 0) {
-            return 0
-        }
-
-        let keys: string[] = written("upsert", rows[0].keys())
-        let columns: string[] = []
-        foreach (keys as k) {
-            columns.push(Str.snake(k))
-        }
-
-        let ins: dexqu.Insert = dexqu.insertInto(from).columns(columns)
-        for (let i: int = 0; i < rows.len(); i++) {
-            let row: dexqu.Expr[] = []
-            foreach (keys as k) {
-                row.push(literal(rows[i][k]))
-            }
-
-            ins = ins.values(row)
-        }
-
-        let changed: string[] = update
-        if (changed.len() == 0) {
-            changed = []
-            foreach (columns as c) {
-                if (!uniqueBy.contains(c)) {
-                    changed.push(c)
-                }
-            }
-        }
-
-        ins = ins.onConflict(uniqueBy)
-        if (changed.len() == 0) {
-            ins = ins.doNothing()
-        } else {
-            ins = ins.doUpdate(changed)
-        }
-
-        return connection.run(ins.build(connection.grammar()))
-    }
-
-    fn create(values: json.Value): T throws Exception {
-        let kept: json.Value = only(values, written("create", values.keys()))
-        let id: long = insert(stamped(snaked(kept), reader.created, reader.updated))
-        return narrowed(newConstraint()).findOrFail(id)
-    }
-
-    fn update(values: json.Value): int throws Exception {
-        // Nothing to change changes no rows, rather than failing: a PATCH may send only keys it is not allowed to set.
-        let keys: string[] = written("update", values.keys())
-        if (keys.len() == 0 && clauses.sets.len() == 0) {
-            return 0
-        }
-
-        checkNames()
-        let changes: json.Value = stamped(snaked(only(values, keys)), false, reader.updated)
-        // dexqu refuses an UPDATE or DELETE with no where(), so a forgotten where cannot rewrite the table.
-        let up: dexqu.Update = dexqu.update(from)
-        if (narrow.conds.len() > 0) {
-            up = up.where(dexqu.and(narrow.conds))
-        }
-
-        foreach (written("update", changes.keys()) as c) {
-            up = up.set(c, literal(changes[c]))
-        }
-
-        foreach (clauses.sets as set) {
-            let tab: int = set.indexOf("\t")
-            requireColumn("setRaw", set.substring(0, tab), set.substring(0, tab))
-            up = up.set(set.substring(0, tab), dexqu.raw(set.substring(tab + 1, set.len())))
-        }
-
-        return connection.run(up.build(connection.grammar()))
-    }
-
-    fn delete(): int throws Exception {
-        checkNames()
-        let del: dexqu.Delete = dexqu.deleteFrom(from)
-        if (narrow.conds.len() > 0) {
-            del = del.where(dexqu.and(narrow.conds))
-        }
-
-        return connection.run(del.build(connection.grammar()))
-    }
-
-    fn toSql(): string throws Exception {
-        return built(projection()).build(connection.grammar()).sql
-    }
-
-    private fn narrowed(c: Constraint): Query<T> {
-        return Query<T> {
-            from: from,
-            sample: sample,
-            fields: fields,
-            tags: tags,
-            narrow: c,
-            eager: eager,
-            eagerBy: eagerBy,
-            loader: loader,
-            reader: reader,
-            clauses: clauses
-        }
     }
 
     private fn filtered(): dexqu.Select {
@@ -1409,6 +1290,320 @@ struct Query<T> {
     }
 }
 
+// A query reading rows into T: what it is lives in its core, and it adds only the sample, how a row becomes a T and
+// the model's relationships. Each method hands the work to the core and keeps only what needs T.
+struct Query<T> {
+    // One core, held in an array: a copy of the query then retains one reference rather than each of the core's twenty
+    // strings and arrays, which every method here would otherwise do again for each T.
+    core: Core[]
+    sample: T
+    loader: fn(Relations<T>): void
+    read: fn(int, string[]): T
+
+    // The operator rides in the column, "=" when there is none: where("team_id", teamId), where("due_on <", today).
+    fn where<V>(column: string, value: V): Query<T> throws Exception {
+        return on(core[0].where(column, json.of(value)))
+    }
+
+    fn orWhere<V>(column: string, value: V): Query<T> throws Exception {
+        return on(core[0].orWhere(column, json.of(value)))
+    }
+
+    // A condition built from expressions: whereExpr(sql.date(sql.col("completed_at")).eq(sql.value(today))).
+    fn whereExpr(cond: sql.Expr): Query<T> {
+        return on(core[0].whereExpr(cond.node))
+    }
+
+    fn whereIn<V>(column: string, values: V[]): Query<T> throws Exception {
+        return on(core[0].whereIn(column, json.of(values)))
+    }
+
+    fn whereNull(column: string): Query<T> {
+        return on(core[0].whereNull(column))
+    }
+
+    fn whereNotNull(column: string): Query<T> {
+        return on(core[0].whereNotNull(column))
+    }
+
+    fn select(names: string[]): Query<T> {
+        return on(core[0].select(names))
+    }
+
+    // Expressions read by getAs, each into the field its name gives: sql.count().as("tasks") fills tasks.
+    fn selectExpr(items: sql.Expr[]): Query<T> {
+        return on(core[0].selectExpr(items))
+    }
+
+    fn keeping(column: string): Query<T> {
+        return on(core[0].keeping(column))
+    }
+
+    fn orderBy(column: string, direction: string = "asc"): Query<T> {
+        return on(core[0].orderBy(column, direction))
+    }
+
+    fn latest(column: string = "created_at"): Query<T> {
+        return orderBy(column, "desc")
+    }
+
+    fn oldest(column: string = "created_at"): Query<T> {
+        return orderBy(column, "asc")
+    }
+
+    fn limit(n: int): Query<T> {
+        return on(core[0].limit(n))
+    }
+
+    fn offset(n: int): Query<T> {
+        return on(core[0].offset(n))
+    }
+
+    fn join(table: string, first: string, op: string = "", second: string = ""): Query<T> throws Exception {
+        return on(core[0].joining("JOIN", table, first, op, second))
+    }
+
+    // With only two arguments the second is the whole ON condition: leftJoin("drivers d", "d.id = a.subject_id AND a.subject_type = 'driver'").
+    fn leftJoin(table: string, first: string, op: string = "", second: string = ""): Query<T> throws Exception {
+        return on(core[0].joining("LEFT JOIN", table, first, op, second))
+    }
+
+    // Any of the columns matches: whereAny(["name ilike", "email ilike"], "%ann%").
+    fn whereAny<V>(columns: string[], value: V): Query<T> throws Exception {
+        return on(core[0].whereAny(columns, json.of(value)))
+    }
+
+    // Each :name takes its binding, sent as a parameter: whereRaw("due_on BETWEEN :from AND :to", { from: from, to: to }).
+    fn whereRaw(sql: string, bindings: json.Value = {}): Query<T> throws Exception {
+        return on(core[0].whereRaw(sql, bindings))
+    }
+
+    // An expression read into the field named after "as": selectRaw("count(*) as total").
+    fn selectRaw(sql: string): Query<T> throws Exception {
+        return on(core[0].selectRaw(sql))
+    }
+
+    // A column the next update() sets to SQL rather than a bound value: setRaw("seen_at", "NOW()").update({}).
+    fn setRaw(column: string, sql: string): Query<T> throws Exception {
+        return on(core[0].setRaw(column, sql))
+    }
+
+    // Writes that leave created_at and updated_at alone.
+    fn withoutTimestamps(): Query<T> {
+        return on(core[0].withoutTimestamps())
+    }
+
+    fn orderByRaw(sql: string): Query<T> {
+        return on(core[0].orderByRaw(sql))
+    }
+
+    fn groupBy(columns: string[]): Query<T> {
+        return on(core[0].groupBy(columns))
+    }
+
+    fn groupByExpr(items: sql.Expr[]): Query<T> {
+        return on(core[0].groupByExpr(items))
+    }
+
+    fn having(cond: sql.Expr): Query<T> {
+        return on(core[0].having(cond.node))
+    }
+
+    fn havingRaw(sql: string, bindings: json.Value = {}): Query<T> throws Exception {
+        return on(core[0].havingRaw(sql, bindings))
+    }
+
+    fn constrained(c: Constraint): Query<T> {
+        return on(core[0].constrained(c))
+    }
+
+    fn relations(load: fn(Relations<T>): void): Query<T> {
+        return Query<T> { core: core, sample: sample, loader: load, read: read }
+    }
+
+    fn with(names: string[]): Query<T> {
+        return on(core[0].with(names))
+    }
+
+    fn withConstraint(name: string, c: Constraint): Query<T> {
+        return on(core[0].withConstraint(name, c))
+    }
+
+    // The rows, each with the value of one more expression the struct has no field for, such as the pivot key a relationship groups its rows by.
+    fn getAlong(expression: string): Along<T> throws Exception {
+        let extra: dexqu.Expr[] = [dexqu.raw(expression)]
+        let r: Reading = core[0].reading("getAlong", extra)
+        let rows: T[] = []
+        let values: string[] = []
+        let readRow: fn(int, string[]): T = read
+        let at: int = core[0].fields.len()
+        while (db.next(r.st)) {
+            rows.push(readRow(r.st, r.picked))
+            let value: string = db.col(r.st, at)
+            values.push(value)
+        }
+
+        connection.finalize(r.st)
+        fill(rows)
+        return Along<T> { rows: rows, values: values }
+    }
+
+    fn get(): T[] throws Exception {
+        let none: dexqu.Expr[] = []
+        let r: Reading = core[0].reading("get", none)
+        let out: T[] = []
+        let readRow: fn(int, string[]): T = read
+        while (db.next(r.st)) {
+            out.push(readRow(r.st, r.picked))
+        }
+
+        connection.finalize(r.st)
+        fill(out)
+        return out
+    }
+
+    // Each row read into another struct, each field from the selectExpr expression of its name, or from the column of its
+    // name when nothing is selected. The model's scopes and joins still apply: Task.inTeam(teamId).selectExpr([...])
+    // .groupBy(["tasks.priority"]).getAs(Bucket {}).
+    fn getAs<R>(shape: R): R[] throws Exception {
+        return core[0].getAs(shape)
+    }
+
+    // The rows this query selects, as a table of that name for a query over them, such as an average of a window
+    // function's values: Activity.moves(teamId).selectExpr([...]).asTable("stays").selectExpr([...]).getAs(Stay {}).
+    fn asTable(name: string): Query<T> throws Exception {
+        return on(core[0].asTable(name))
+    }
+
+    fn load(rows: T[], names: string[]): void throws Exception {
+        with(names).fill(rows)
+    }
+
+    // Each relationship's loader is bound to its rows here, so loading them is left to code that does not depend on T.
+    private fn fill(rows: T[]): void throws Exception {
+        if (rows.len() == 0) {
+            return
+        }
+
+        let define: fn(Relations<T>): void = loader
+        let names: string[] = core[0].eager
+        let by: Constraint[] = core[0].eagerBy
+        let loads: Loading[] = []
+        for (let i: int = 0; i < names.len(); i++) {
+            let none: Assign[] = []
+            let r: Relations<T> =
+                Relations<T> { rows: rows, name: names[i], constraint: by[i], found: [false], assignments: none }
+            let read: Assign = fn(): void {
+                define(r)
+            }
+
+            loads.push(Loading { read: read, name: r.name, found: r.found, assignments: r.assignments })
+        }
+
+        loadAll(loads, core[0].model)
+    }
+
+    // The request's ?perPage= picks the page size, perPage when it is absent, never more than maxPerPage.
+    fn paginate(req: http.HttpRequest, perPage: int = 15, maxPerPage: int = 100): Page<T> throws Exception {
+        let p: Paging = core[0].paging(req, perPage, maxPerPage)
+        let rows: T[] = on(core[0].page(p)).get()
+        let at: Paging = p.holding(rows.len())
+        return Page<T> {
+            data: rows,
+            currentPage: at.currentPage,
+            perPage: at.perPage,
+            total: at.total,
+            lastPage: at.lastPage,
+            from: at.from,
+            to: at.to,
+            path: at.path,
+            firstPageUrl: at.firstPageUrl,
+            lastPageUrl: at.lastPageUrl,
+            nextPageUrl: at.nextPageUrl,
+            prevPageUrl: at.prevPageUrl
+        }
+    }
+
+    fn first(): T? throws Exception {
+        let rows: T[] = limit(1).get()
+        if (rows.len() == 0) {
+            return null
+        }
+
+        return rows[0]
+    }
+
+    // The row, or a 404 whose body is {"message":"Not found."}: a client is not told which tables exist.
+    fn findOrFail(id: long): T throws Exception {
+        let found: T? = find(id)
+        if (found != null) {
+            return found
+        }
+
+        throw response.HttpException("Not found.", 404)
+    }
+
+    fn firstOrFail(): T throws Exception {
+        let found: T? = first()
+        if (found != null) {
+            return found
+        }
+
+        throw response.HttpException("Not found.", 404)
+    }
+
+    // Changes the row with this id and returns it as it now is, or a 404 when there is none.
+    fn updateOrFail(id: long, values: json.Value): T throws Exception {
+        return on(core[0].updateOrFail(id, values)).firstOrFail()
+    }
+
+    // Deletes the row with this id, or answers 404 when there is none.
+    fn deleteOrFail(id: long): void throws Exception {
+        core[0].deleteOrFail(id)
+    }
+
+    fn find(id: long): T? throws Exception {
+        return on(core[0].byId(id)).first()
+    }
+
+    fn count(): long throws Exception {
+        return core[0].count()
+    }
+
+    fn exists(): bool throws Exception {
+        return core[0].exists()
+    }
+
+    fn insert(values: json.Value): long throws Exception {
+        return core[0].insert(values)
+    }
+
+    // Inserts the row, or each row of an array, and on a clash over uniqueBy overwrites the update columns (every inserted column but uniqueBy when none are named).
+    fn upsert(values: json.Value, uniqueBy: string[], update: string[] = []): int throws Exception {
+        return core[0].upsert(values, uniqueBy, update)
+    }
+
+    fn create(values: json.Value): T throws Exception {
+        return on(core[0].create(values)).firstOrFail()
+    }
+
+    fn update(values: json.Value): int throws Exception {
+        return core[0].update(values)
+    }
+
+    fn delete(): int throws Exception {
+        return core[0].delete()
+    }
+
+    fn toSql(): string throws Exception {
+        return core[0].toSql()
+    }
+
+    private fn on(c: Core[]): Query<T> {
+        return Query<T> { core: c, sample: sample, loader: loader, read: read }
+    }
+}
+
 // The expression for each field of a struct, in its order, as db.fill reads them: the pick of its name, or its own
 // column, through qualifier, when there are no picks. A field tagged db:"-" reads NULL.
 private fn shaped(
@@ -1477,14 +1672,39 @@ private fn shaped(
 }
 
 fn model<T>(sample: T, name: string = ""): Query<T> {
-    let model: string = reflect.typeName(sample)
+    let read: fn(int, string[]): T = fn(st: int, picked: string[]): T {
+        let row: T = sample
+        db.fill(row, st)
+        return row
+    }
+
+    let none: fn(Relations<T>): void = fn(r: Relations<T>): void {}
+
+    let c: Core[] = modelCore(
+        reflect.typeName(sample),
+        reflect.fields(sample),
+        reflect.fieldTags(sample, "db"),
+        name,
+        reflect.has(sample, "createdAt"),
+        reflect.has(sample, "updatedAt")
+    )
+    return Query<T> { core: c, sample: sample, loader: none, read: read }
+}
+
+private fn modelCore(
+    shape: string,
+    all: string[],
+    allTags: string[],
+    name: string,
+    created: bool,
+    updated: bool
+): Core[] {
+    let model: string = shape
     let dot: int = model.indexOf(".")
     if (dot >= 0) {
         model = model.substring(dot + 1, model.len())
     }
 
-    let all: string[] = reflect.fields(sample)
-    let allTags: string[] = reflect.fieldTags(sample, "db")
     let names: string[] = []
     let tags: string[] = []
     for (let i: int = 0; i < all.len(); i++) {
@@ -1499,32 +1719,23 @@ fn model<T>(sample: T, name: string = ""): Query<T> {
         from = Str.table(model)
     }
 
-    let read: fn(int, string[]): T = fn(st: int, picked: string[]): T {
-        let row: T = sample
-        db.fill(row, st)
-        return row
-    }
-
-    let none: fn(Relations<T>): void = fn(r: Relations<T>): void {}
-
-    return Query<T> {
+    let c: Core = Core {
         from: from,
-        sample: sample,
+        model: model,
+        typed: true,
+        created: created,
+        updated: updated,
+        shape: shape,
+        declared: all,
+        declaredTags: allTags,
         fields: names,
         tags: tags,
         narrow: newConstraint(),
         eager: [],
         eagerBy: [],
-        loader: none,
-        reader: Reader<T> {
-            model: model,
-            typed: true,
-            created: reflect.has(sample, "createdAt"),
-            updated: reflect.has(sample, "updatedAt"),
-            read: read
-        },
         clauses: newClauses()
     }
+    return [c]
 }
 
 struct Row {
@@ -1533,149 +1744,165 @@ struct Row {
 
 // A query whose rows are JSON objects of every column.
 struct Table {
-    q: Query<Row>
+    core: Core[]
+    read: fn(int, string[]): Row
 
     fn where<V>(column: string, value: V): Table throws Exception {
-        return Table { q: q.where(column, value) }
+        return on(core[0].where(column, json.of(value)))
     }
 
     fn orWhere<V>(column: string, value: V): Table throws Exception {
-        return Table { q: q.orWhere(column, value) }
+        return on(core[0].orWhere(column, json.of(value)))
     }
 
     fn whereExpr(cond: sql.Expr): Table {
-        return Table { q: q.whereExpr(cond) }
+        return on(core[0].whereExpr(cond.node))
     }
 
     fn whereIn<V>(column: string, values: V[]): Table throws Exception {
-        return Table { q: q.whereIn(column, values) }
+        return on(core[0].whereIn(column, json.of(values)))
     }
 
     fn whereNull(column: string): Table {
-        return Table { q: q.whereNull(column) }
+        return on(core[0].whereNull(column))
     }
 
     fn whereNotNull(column: string): Table {
-        return Table { q: q.whereNotNull(column) }
+        return on(core[0].whereNotNull(column))
     }
 
     fn select(names: string[]): Table {
-        return Table { q: q.select(names) }
+        return on(core[0].select(names))
     }
 
     fn orderBy(column: string, direction: string = "asc"): Table {
-        return Table { q: q.orderBy(column, direction) }
+        return on(core[0].orderBy(column, direction))
     }
 
     fn latest(column: string = "created_at"): Table {
-        return Table { q: q.latest(column) }
+        return orderBy(column, "desc")
     }
 
     fn oldest(column: string = "created_at"): Table {
-        return Table { q: q.oldest(column) }
+        return orderBy(column, "asc")
     }
 
     fn limit(n: int): Table {
-        return Table { q: q.limit(n) }
+        return on(core[0].limit(n))
     }
 
     fn offset(n: int): Table {
-        return Table { q: q.offset(n) }
+        return on(core[0].offset(n))
     }
 
     fn join(table: string, first: string, op: string = "", second: string = ""): Table throws Exception {
-        return Table { q: q.join(table, first, op, second) }
+        return on(core[0].joining("JOIN", table, first, op, second))
     }
 
     fn leftJoin(table: string, first: string, op: string = "", second: string = ""): Table throws Exception {
-        return Table { q: q.leftJoin(table, first, op, second) }
+        return on(core[0].joining("LEFT JOIN", table, first, op, second))
     }
 
     fn whereAny<V>(columns: string[], value: V): Table throws Exception {
-        return Table { q: q.whereAny(columns, value) }
+        return on(core[0].whereAny(columns, json.of(value)))
     }
 
     fn whereRaw(sql: string, bindings: json.Value = {}): Table throws Exception {
-        return Table { q: q.whereRaw(sql, bindings) }
+        return on(core[0].whereRaw(sql, bindings))
     }
 
     fn withoutTimestamps(): Table {
-        return Table { q: q.withoutTimestamps() }
+        return on(core[0].withoutTimestamps())
     }
 
     fn setRaw(column: string, sql: string): Table throws Exception {
-        return Table { q: q.setRaw(column, sql) }
+        return on(core[0].setRaw(column, sql))
     }
 
     fn orderByRaw(sql: string): Table {
-        return Table { q: q.orderByRaw(sql) }
+        return on(core[0].orderByRaw(sql))
     }
 
     fn groupBy(columns: string[]): Table {
-        return Table { q: q.groupBy(columns) }
+        return on(core[0].groupBy(columns))
     }
 
     fn havingRaw(sql: string, bindings: json.Value = {}): Table throws Exception {
-        return Table { q: q.havingRaw(sql, bindings) }
+        return on(core[0].havingRaw(sql, bindings))
     }
 
     fn get(): json.Value throws Exception {
-        return json.decode(joined(q.get()))
+        return json.decode(joined(rows()))
     }
 
     fn first(): json.Value throws Exception {
-        let rows: Row[] = q.limit(1).get()
-        if (rows.len() == 0) {
+        let found: Row[] = limit(1).rows()
+        if (found.len() == 0) {
             return json.of(null)
         }
 
-        return json.decode(rows[0].raw)
+        return json.decode(found[0].raw)
     }
 
     fn find(id: long): json.Value throws Exception {
-        let keyed: Table = Table { q: q.byId(id) }
-        return keyed.first()
+        return on(core[0].byId(id)).first()
     }
 
     fn paginate(req: http.HttpRequest, perPage: int = 15, maxPerPage: int = 100): json.Value throws Exception {
-        let page: Page<Row> = q.paginate(req, perPage, maxPerPage)
-        let rows: string = joined(page.data)
-        page.data = []
-        // The page encodes data first, so the empty list is swapped for the rows.
-        let meta: string = json.encode(page)
-        return json.decode("{\"data\":" + rows + meta.substring(10, meta.len()))
+        let p: Paging = core[0].paging(req, perPage, maxPerPage)
+        let found: Row[] = on(core[0].page(p)).rows()
+        let meta: string = json.encode(p.holding(found.len()))
+        // A page encodes data first, so the rows go in front of the rest.
+        return json.decode("{\"data\":" + joined(found) + "," + meta.substring(1, meta.len()))
     }
 
     fn count(): long throws Exception {
-        return q.count()
+        return core[0].count()
     }
 
     fn exists(): bool throws Exception {
-        return q.exists()
+        return core[0].exists()
     }
 
     fn insert(values: json.Value): long throws Exception {
-        return q.insert(values)
+        return core[0].insert(values)
     }
 
     fn create(values: json.Value): json.Value throws Exception {
-        return find(q.insert(stamped(snaked(values), q.reader.created, q.reader.updated)))
+        return find(core[0].insert(stamped(snaked(values), core[0].created, core[0].updated)))
     }
 
     fn update(values: json.Value): int throws Exception {
-        return q.update(values)
+        return core[0].update(values)
     }
 
     fn upsert(values: json.Value, uniqueBy: string[], update: string[] = []): int throws Exception {
-        return q.upsert(values, uniqueBy, update)
+        return core[0].upsert(values, uniqueBy, update)
     }
 
     fn delete(): int throws Exception {
-        return q.delete()
+        return core[0].delete()
     }
 
     fn toSql(): string throws Exception {
-        return q.toSql()
+        return core[0].toSql()
+    }
+
+    private fn rows(): Row[] throws Exception {
+        let none: dexqu.Expr[] = []
+        let r: Reading = core[0].reading("get", none)
+        let out: Row[] = []
+        let readRow: fn(int, string[]): Row = read
+        while (db.next(r.st)) {
+            out.push(readRow(r.st, r.picked))
+        }
+
+        connection.finalize(r.st)
+        return out
+    }
+
+    private fn on(c: Core[]): Table {
+        return Table { core: c, read: read }
     }
 }
 
@@ -1728,27 +1955,27 @@ fn table(name: string): Table throws Exception {
         return Row { raw: out.toString() }
     }
 
-    let none: fn(Relations<Row>): void = fn(r: Relations<Row>): void {}
-
+    let none: string[] = []
     return Table {
-        q: Query<Row> {
-            from: name,
-            sample: Row { raw: "" },
-            fields: names,
-            tags: blank,
-            narrow: newConstraint(),
-            eager: [],
-            eagerBy: [],
-            loader: none,
-            reader: Reader<Row> {
+        core: [
+            Core {
+                from: name,
                 model: name,
                 typed: false,
                 created: names.contains("created_at"),
                 updated: names.contains("updated_at"),
-                read: read
-            },
-            clauses: newClauses()
-        }
+                shape: "",
+                declared: none,
+                declaredTags: none,
+                fields: names,
+                tags: blank,
+                narrow: newConstraint(),
+                eager: [],
+                eagerBy: [],
+                clauses: newClauses()
+            }
+        ],
+        read: read
     }
 }
 
@@ -2267,17 +2494,28 @@ private fn columnName(name: string): string throws Exception {
     return name
 }
 
-// Every relationship's loader side by side, all finished before any returns; the first failure is thrown. The last
-// runs on the calling thread, which would only wait otherwise: under load each spawn is a trip through the runtime's
-// shared queue and a wake-up.
+// Every relationship's loader side by side, all finished before any returns; the first failure is thrown.
 fn readTogether<T>(define: fn(Relations<T>): void, pending: Relations<T>[]): void throws Exception {
+    let reads: Assign[] = []
+    foreach (pending as r) {
+        reads.push(fn(): void {
+            define(r)
+        })
+    }
+
+    together(reads)
+}
+
+// The last runs on the calling thread, which would only wait otherwise: under load each spawn is a trip through the
+// runtime's shared queue and a wake-up.
+private fn together(reads: Assign[]): void throws Exception {
     let done = channel(string)
-    let last: int = pending.len() - 1
+    let last: int = reads.len() - 1
     for (let i: int = 0; i < last; i++) {
-        let r: Relations<T> = pending[i]
+        let read: Assign = reads[i]
         spawn {
             try {
-                define(r)
+                read()
                 send(done, "")
             } catch (e: Exception) {
                 send(done, e.message)
@@ -2287,7 +2525,8 @@ fn readTogether<T>(define: fn(Relations<T>): void, pending: Relations<T>[]): voi
 
     let failure: string = ""
     try {
-        define(pending[last])
+        let read: Assign = reads[last]
+        read()
     } catch (e: Exception) {
         failure = e.message
     }

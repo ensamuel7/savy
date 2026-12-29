@@ -295,7 +295,7 @@ fn throughPivot<P, C>(
         return grouped(none, keys)
     }
 
-    let words: string[] = related.from.trim().split(" ")
+    let words: string[] = related.core[0].from.trim().split(" ")
     let table: string = words[words.len() - 1]
     let found: query.Along<C> =
         related.join(pivot + " savy_pivot", "savy_pivot." + relatedPivotKey, "=", table + "." + relatedKey)
