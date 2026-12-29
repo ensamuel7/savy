@@ -233,6 +233,11 @@ fn run(): void throws Exception {
         DB.scalar("SELECT count(*) FROM tasks WHERE COALESCE(due_on, '-') = COALESCE(:due, '-')", { due: none }) == 1
     )
     assert(DB.scalar("SELECT count(*) FROM tasks") == 2)
+    assert(DB.scalar("SELECT count(*) FROM tasks WHERE points >= CAST(:p1 AS integer)", { p1: 1 }) == 2)
+    assert(
+        DB.scalar("SELECT count(*) FROM tasks WHERE title = 'a:b' OR title = \"x:y\" OR title = :t", { t: "alpha" }) ==
+        1
+    )
     assert(tasks.whereRaw("points > :a AND points < :b", { a: 0, b: 6 }).count() == 1)
     assert(refused(fn(): void {
         DB.scalar("SELECT count(*) FROM tasks WHERE id = :id", { other: 1 })

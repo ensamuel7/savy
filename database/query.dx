@@ -2084,40 +2084,42 @@ fn rawSql(sql: string, bindings: json.Value): dexqu.Expr throws Exception {
         throw Exception("Bindings are an object of names, as { team: teamId } for :team")
     }
 
-    let out = StringBuilder()
     let args: dexqu.Expr[] = []
-    let quote: string = ""
+    if (sql.indexOf(":") < 0) {
+        return dexqu.rawWith(sql, args)
+    }
+
+    // Read by character and copied a run at a time: a string per character cost every raw query its length in
+    // allocations.
+    let out = StringBuilder()
+    let n: int = sql.len()
+    let quoted: bool = false
+    let quote: char = '\''
+    let copied: int = 0
     let i: int = 0
-    while (i < sql.len()) {
-        let c: string = sql.substring(i, i + 1)
-        if (!quote.isEmpty()) {
-            if (c == quote) {
-                quote = ""
-            }
-
-            out.append(c)
+    while (i < n) {
+        let c: char = sql.charAt(i)
+        if (quoted) {
+            quoted = c != quote
             i++
             continue
         }
 
-        if (c == "'" || c == "\"") {
+        if (c == '\'' || c == '"') {
+            quoted = true
             quote = c
-            out.append(c)
             i++
             continue
         }
 
-        let named: bool = c == ":" && i + 1 < sql.len() && startsName(sql.substring(i + 1, i + 2))
-        if (!named || i > 0 && sql.substring(i - 1, i) == ":") {
-            out.append(c)
+        let named: bool = c == ':' && i + 1 < n && startsName(sql.charAt(i + 1))
+        if (!named || i > 0 && sql.charAt(i - 1) == ':') {
             i++
             continue
         }
 
         let end: int = i + 1
-        while (
-            end < sql.len() && (startsName(sql.substring(end, end + 1)) || sql.substring(end, end + 1).isAlphanumeric())
-        ) {
+        while (end < n && (startsName(sql.charAt(end)) || isDigit(sql.charAt(end)))) {
             end++
         }
 
@@ -2126,6 +2128,7 @@ fn rawSql(sql: string, bindings: json.Value): dexqu.Expr throws Exception {
             throw Exception("No binding for :" + name)
         }
 
+        out.append(sql.substring(copied, i))
         let value: json.Value = bindings[name]
         if (value.isArray()) {
             if (value.len() == 0) {
@@ -2146,13 +2149,19 @@ fn rawSql(sql: string, bindings: json.Value): dexqu.Expr throws Exception {
         }
 
         i = end
+        copied = end
     }
 
+    out.append(sql.substring(copied, n))
     return dexqu.rawWith(out.toString(), args)
 }
 
-private fn startsName(c: string): bool {
-    return c == "_" || c.isAlpha()
+private fn startsName(c: char): bool {
+    return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+private fn isDigit(c: char): bool {
+    return c >= '0' && c <= '9'
 }
 
 fn literal(v: json.Value): dexqu.Expr {
