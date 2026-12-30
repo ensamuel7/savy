@@ -12,6 +12,16 @@ import "@/http/request"
 import "@/http/response"
 import "@/support/str" as "Str"
 
+const KEEP_SELECTS: int = 4096
+
+// A model's core and the select list of each projection, worked out once: both come from the struct's declaration and
+// the query's text, never from the database, so they hold for the life of the process. Values are bound in the WHERE
+// clause and never kept here.
+let models: map[string, int] = {}
+let modelCores: Core[] = []
+let selects: map[string, string] = {}
+let knownLock: mutex = mutex
+
 struct Page<T> {
     data: T[]
     currentPage: int
@@ -1251,20 +1261,47 @@ struct Core {
         return picked
     }
 
-    private fn built(picked: string[]): dexqu.Select {
-        let reads: string[] = picked
-        if (clauses.joins.len() > 0) {
-            reads = []
-            for (let i: int = 0; i < fields.len(); i++) {
-                if (picked[i].isEmpty()) {
-                    reads.push(own(Str.snake(fields[i])))
-                } else {
-                    reads.push(picked[i])
-                }
+    private fn built(picked: string[]): dexqu.Select throws Exception {
+        if (!typed) {
+            return ordered(filtered().fields(fields, reads(picked)))
+        }
+
+        let key: string = dialectKey() + shape + "\t" + from + "\t" + clauses.joins.len() + "\t" + Str.join(picked, "\t")
+        let known: string? = knownSelect(key)
+        let list: string = ""
+        if (known != null) {
+            list = known
+        } else {
+            let none: dexqu.Expr[] = []
+            let rendered: dexqu.Query = dexqu.select(none).fields(fields, reads(picked)).build(connection.grammar())
+            // A ? left in the list is a literal one, which the list would read as a placeholder.
+            if (rendered.sql.contains("?")) {
+                return ordered(filtered().fields(fields, reads(picked)))
+            }
+
+            list = rendered.sql.substring(7, rendered.sql.len())
+            rememberSelect(key, list)
+        }
+
+        return ordered(filtered().select([dexqu.raw(list)]))
+    }
+
+    // The expression each field reads: its column through the alias once other tables are joined.
+    private fn reads(picked: string[]): string[] {
+        if (clauses.joins.len() == 0) {
+            return picked
+        }
+
+        let out: string[] = []
+        for (let i: int = 0; i < fields.len(); i++) {
+            if (picked[i].isEmpty()) {
+                out.push(own(Str.snake(fields[i])))
+            } else {
+                out.push(picked[i])
             }
         }
 
-        return ordered(filtered().fields(fields, reads))
+        return out
     }
 
     // The query's order, limit and offset on sel.
@@ -1680,15 +1717,79 @@ fn model<T>(sample: T, name: string = ""): Query<T> {
 
     let none: fn(Relations<T>): void = fn(r: Relations<T>): void {}
 
-    let c: Core[] = modelCore(
-        reflect.typeName(sample),
-        reflect.fields(sample),
-        reflect.fieldTags(sample, "db"),
-        name,
-        reflect.has(sample, "createdAt"),
-        reflect.has(sample, "updatedAt")
-    )
+    let shape: string = reflect.typeName(sample)
+    let c: Core[] = knownModel(shape, name)
+    if (c.len() == 0) {
+        c = modelCore(
+            shape,
+            reflect.fields(sample),
+            reflect.fieldTags(sample, "db"),
+            name,
+            reflect.has(sample, "createdAt"),
+            reflect.has(sample, "updatedAt")
+        )
+        rememberModel(shape, name, c[0])
+    }
+
     return Query<T> { core: c, sample: sample, loader: none, read: read }
+}
+
+private fn knownModel(shape: string, name: string): Core[] {
+    let key: string = shape + "\t" + name
+    let out: Core[] = []
+    knownLock.lock()
+    if (models.has(key)) {
+        out.push(modelCores[models.get(key)])
+    }
+
+    knownLock.unlock()
+    return out
+}
+
+private fn rememberModel(shape: string, name: string, c: Core): void {
+    let key: string = shape + "\t" + name
+    knownLock.lock()
+    if (!models.has(key)) {
+        models.set(key, modelCores.len())
+        modelCores.push(c)
+    }
+
+    knownLock.unlock()
+}
+
+private fn knownSelect(key: string): string? {
+    let found: string? = null
+    knownLock.lock()
+    if (selects.has(key)) {
+        found = selects.get(key)
+    }
+
+    knownLock.unlock()
+    return found
+}
+
+// Past KEEP_SELECTS, as when an app selects whatever columns a request names, a new projection is rendered each time
+// rather than kept.
+private fn rememberSelect(key: string, list: string): void {
+    knownLock.lock()
+    if (selects.len() < KEEP_SELECTS) {
+        selects.set(key, list)
+    }
+
+    knownLock.unlock()
+}
+
+private fn dialectKey(): string {
+    let d: dexqu.Dialect = connection.grammar()
+    if (d == dexqu.Dialect.MySQL) {
+        return "m\t"
+    }
+
+    if (d == dexqu.Dialect.SQLite) {
+        return "s\t"
+    }
+
+    return "p\t"
 }
 
 private fn modelCore(

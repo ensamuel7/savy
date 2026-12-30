@@ -113,6 +113,16 @@ fn run(): void throws Exception {
         `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM "invoices" WHERE (1 = 0)`
     )
 
+    // The select list is kept per model, table, alias and projection; the values stay out of it.
+    expect(
+        DB.model(Invoice {}, "invoices v").join("teams t", "t.id", "=", "v.team_id").where("t.name", "A").toSql(),
+        `SELECT v.id AS "id", v.team_id AS "teamId", v.total AS "total", v.status AS "status", v.paid_at AS "paidAt", v.created_at AS "createdAt", v.updated_at AS "updatedAt" FROM "invoices" AS "v" JOIN "teams" AS "t" ON t.id = v.team_id WHERE "t"."name" = ?`
+    )
+    expect(
+        DB.model(Invoice {}, "invoices").toSql(),
+        `SELECT "id", "team_id", "total", "status", "paid_at", "created_at", "updated_at" FROM "invoices"`
+    )
+
     let listed: builder.Query<Listed> = DB.model(Listed {}, "invoices i")
         .join("teams t", "t.id", "=", "i.team_id")
         .leftJoin("lines l", "l.invoice_id = i.id AND l.kind = 'item'")
@@ -174,6 +184,13 @@ fn run(): void throws Exception {
     )
     invoices.deleteOrFail(99)
     assert(DB.table("invoices").where("status", "late").delete() == 1 && invoices.count() == 1)
+
+    invoices.insert({ team_id: 5, total: 5.0, status: "draft" })
+    invoices.insert({ team_id: 6, total: 7.0, status: "spoilt" })
+    let draft: Invoice? = invoices.where("status", "draft").first()
+    let spoilt: Invoice? = invoices.where("status", "spoilt").first()
+    assert(draft != null && draft.teamId == 5)
+    assert(spoilt != null && spoilt.teamId == 6)
 }
 
 fn main(): void {
